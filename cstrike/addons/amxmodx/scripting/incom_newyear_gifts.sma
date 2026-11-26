@@ -175,15 +175,19 @@ public plugin_precache()
                 continue;
             formatex(g_View[index], charsmax(g_View[]), "models/incom/newyear/%s/%s/v_%s_%s.mdl",
                      SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix);
-            precache_model(g_View[index]);
+            if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
+                replace(g_View[index], charsmax(g_View[]), ".mdl", "s1.mdl");
             if (weapon == CASE_WEAPON_BUTTERFLY)
                 PrecacheKnifePlayerModel(index);
             else
             {
                 formatex(g_Player[index], charsmax(g_Player[]), "models/incom/newyear/%s/%s/p_%s_%sp%s.mdl",
                          SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix, weapon == CASE_WEAPON_AWP ? "2" : "");
+                if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
+                    replace(g_Player[index], charsmax(g_Player[]), ".mdl", "s1.mdl");
                 precache_model(g_Player[index]);
             }
+            precache_model(g_View[index]);
         }
     }
     for (new slot; slot < PALETTE_SKIN_COUNT; slot++)
@@ -193,8 +197,7 @@ public plugin_precache()
         if (CollectionSkinRetired(index))
             continue;
         new revision[3];
-        if (slot >= 9)
-            copy(revision, charsmax(revision), "g7");
+        copy(revision, charsmax(revision), slot < 9 ? "s2" : (slot == 9 ? "ga" : "g8"));
         formatex(g_View[index], charsmax(g_View[]), "models/incom/palette/v_palette_%d%s.mdl", slot, revision);
         formatex(g_Player[index], charsmax(g_Player[]), "models/incom/palette/p_palette_%d%s.mdl", slot, revision);
         precache_model(g_View[index]);
@@ -235,6 +238,12 @@ PrecacheKnifePlayerModel(index)
     else if (variant >= 16)
         copy(revision, charsmax(revision), "h8.mdl");
     replace(g_Player[index], charsmax(g_Player[]), ".mdl", revision);
+    new family = variant / 8;
+    if (family == 0 || family == 2)
+    {
+        replace(g_View[index], charsmax(g_View[]), ".mdl", "s1.mdl");
+        replace(g_Player[index], charsmax(g_Player[]), ".mdl", "s1.mdl");
+    }
     precache_model(g_Player[index]);
 }
 

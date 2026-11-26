@@ -1,9 +1,11 @@
 """Build both GoldSrc model variants and the case thumbnails for Palette."""
+from bisect import bisect_right
+from colorsys import hsv_to_rgb, rgb_to_hsv
+from functools import lru_cache
 from math import exp, sin
 from struct import pack_into, unpack_from
 from pathlib import Path
 
-from build_newyear_player_knives import third_person
 from build_newyear_skins import (MODELS, enlarge_atlases, isolate_player_awp_scope,
                                   nearest, painted_texture, texture_records, write_model)
 from goldsrc_skin_geometry import bone_transforms, dot, print_projection, projection, studio_meshes, triangles
@@ -13,9 +15,9 @@ from preview_newyear_skins import png, render
 
 OUTPUT = MODELS / "incom/palette"
 CARDS = MODELS.parent / "motd/newyear/skins"
-COLORS = ((78,88,100), (129,130,112), (183,175,157),
-          (31,107,168), (20,139,128), (104,68,164),
-          (206,47,74), (236,91,25), (148,196,43))
+COLORS = ((92,150,212), (160,182,22), (255,219,106),
+          (0,112,255), (0,240,219), (175,28,255),
+          (255,26,77), (255,101,0), (159,255,0))
 RAMP = ((24,162,195), (22,119,255), (129,42,246), (241,46,215),
         (255,45,123), (255,67,49), (255,163,27), (130,43,104))
 AWP_STOPS = (0., .125, .23, .32, .40, .47, .55, .63, .71, .78, .90, 1.)
@@ -31,8 +33,106 @@ RETIRED = {1, 4, 6, 10}
 
 
 def model_name(prefix, skin):
-    revision = "g7" if skin in (9,11,12) else ""
+    revision = "ga" if skin == 9 else "g8" if skin in (11,12) else "s2"
     return f"{prefix}_palette_{skin}{revision}.mdl"
+
+
+STOCK_AWP_PARTS = {
+    "scope.bmp", "scope_clamps.bmp", "awp_scope_stock.bmp", "newparts2.bmp",
+    "magazine.bmp", "bolt_handle.bmp", "ejector_port.bmp", "awp_bipod_legs_stock.bmp",
+}
+
+
+def solid_awp_source(prefix):
+    reference = MODELS / f"incom/newyear/awp/legendary/{prefix}_awp_r13"
+    return reference.with_name(reference.name + ("s1.mdl" if prefix == "v" else "p2s1.mdl")).read_bytes()
+
+
+def paint_solid_awp(model, color, prefix):
+    stock = enlarge_atlases((MODELS/f"{prefix}_awp.mdl").read_bytes())
+    donors = {record[0]: record for record in texture_records(stock)}
+    result = bytearray(model)
+    for record in texture_records(model):
+        name, _, width, height, offset = record
+        end = offset + width * height
+        if name == "newparts2.bmp":
+            _, _, _, _, donor = donors[name]
+            result[offset:end+768] = stock[donor:donor+width*height+768]
+        if not painted_texture(record) or name in STOCK_AWP_PARTS:
+            continue
+        region = {
+            "buttstock.bmp": ((294,132,330,156),),
+            "base.bmp": ((290,98,460,127),),
+            "newparts.bmp": ((0,0,511,84),(132,85,511,511),(0,231,131,511)),
+            "w_awp.bmp": ((164,66,208,82),(166,36,236,46),(316,48,338,64)),
+        }.get(name, ())
+        result[offset:end] = bytes(width*height)
+        if not region:
+            result[end:end+768] = bytes(color)*256
+            continue
+        _, _, sw, sh, donor = donors[name]
+        assert (width,height)==(sw,sh)
+        palette_start = donor+width*height
+        colors = {bytes(color): 0}
+        for left, top, right, bottom in region:
+            for y in range(top,bottom+1):
+                for x in range(left,right+1):
+                    point = y*width+x
+                    index = stock[donor+point]
+                    rgb = stock[palette_start+index*3:palette_start+index*3+3]
+                    result[offset+point] = colors.setdefault(rgb,len(colors))
+        palette = b"".join(colors).ljust(768,b"\0")
+        assert len(palette)==768
+        result[end:end+768] = palette
+    return result
+
+
+def saturated_color(color):
+    hue, saturation, value = rgb_to_hsv(*(c / 255 for c in color))
+    saturation = min(1., saturation + (1-saturation)*.77*saturation**.56)
+    return tuple(round(c*255) for c in hsv_to_rgb(hue,saturation,value))
+
+
+def continuous_awp_color(position):
+    last = len(AWP_STOPS)-1
+    segment = max(0,min(last-1,bisect_right(AWP_STOPS,position)-1))
+    left,right = AWP_STOPS[segment:segment+2]
+    t = max(0.,min(1.,(position-left)/(right-left)))
+    stops = [AWP_RAMP[i] for i in (max(0,segment-1),segment,segment+1,min(segment+2,last))]
+    return tuple(max(0.,min(255.,b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)))))
+                 for a,b,c,d in zip(*stops))
+
+
+@lru_cache(maxsize=16)
+def smooth_awp_atlas(width, height):
+    columns = []
+    for x in range(width):
+        u = x/(width-1)
+        columns.append((continuous_awp_color(u), .39+.045*sin(u*7.1)))
+    values = []
+    for y in range(height):
+        v = y/(height-1)
+        for base,crest in columns:
+            d = v-crest
+            shine = min(.80,.84*(.19*exp(-(d/.085)**2)+.41*exp(-((d+.05)/.035)**2)))
+            values.append(tuple(round(c*.94+(255-c*.94)*shine) for c in base))
+    samples = values[::max(1,len(values)//16000)]
+    if len(samples)<256:
+        samples=(samples*256)[:256]
+    palette = material_palette(samples,256)
+    @lru_cache(maxsize=None)
+    def index(color):
+        return nearest(color,palette)
+    pixels = bytes(index(tuple((c//2)*2 for c in color)) for color in values)
+    return pixels + bytes(c for rgb in palette for c in saturated_color(rgb))
+
+
+def paint_smooth_awp(model, records, maps):
+    result = bytearray(model)
+    for i in maps:
+        _,_,width,height,offset = records[i]
+        result[offset:offset+width*height+768] = smooth_awp_atlas(width,height)
+    return result
 
 
 def paint(model, records, maps, skin):
@@ -180,26 +280,27 @@ def main():
     OUTPUT.mkdir(parents=True,exist_ok=True)
     for prefix in ("v","p"):
         view = prefix == "v"
-        data = geometry(MODELS/f"{prefix}_awp.mdl",view,optic=True)
+        stock = solid_awp_source(prefix)
         for skin in range(11):
             if skin in RETIRED:
                 continue
-            texture = geometry(MODELS/f"{prefix}_awp.mdl",view,optic=True,projected=True) if skin == 9 else data
-            model = paint(*texture,skin)
-            write_model(OUTPUT/model_name(prefix,skin),model)
+            target = OUTPUT/model_name(prefix,skin)
+            if skin == 9:
+                # The approved gradient uses a custom mesh split for the stock bipod.
+                model = target.read_bytes()
+            else:
+                model = paint_solid_awp(stock, COLORS[skin], prefix)
+                model[8:72] = target.name.encode().ljust(64, b"\0")
+                write_model(target,model)
             if view:
                 png(CARDS/f"{110+skin}.png",480,224,render(model,480,224,idle=True))
             print(prefix,skin,flush=True)
-    stock = (MODELS/"p_knife.mdl").read_bytes()
-    sources = (("butterfly","crimson_web"),("karambit","doppler_emerald_v2"))
-    for skin,(family,variant) in enumerate(sources,11):
-        data = geometry(MODELS/f"incom/knife/{family}/{variant}/v_knife.mdl",True)
-        view = paint(*data,skin)
-        write_model(OUTPUT/model_name("v",skin),view)
-        player = model_name("p",skin)
-        write_model(OUTPUT/player,third_person(view,stock,player,family))
+    for skin in (11,12):
+        # The approved gradient knife models carry matching hand fits and grip materials.
+        view = (OUTPUT/model_name("v",skin)).read_bytes()
+        (OUTPUT/model_name("p",skin)).read_bytes()
         png(CARDS/f"{110+skin}.png",480,224,render(view,480,224,idle=True))
-        print(family,skin,flush=True)
+
 
 
 if __name__ == "__main__":
