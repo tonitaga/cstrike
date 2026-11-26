@@ -34,6 +34,7 @@ InitGiftEffects()
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "GiftEffectDamagePre");
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "GiftEffectDamagePost", true);
     RegisterHookChain(RG_CBasePlayer_Killed, "GiftEffectKilledPost", true);
+    RegisterHookChain(RG_CBasePlayer_Spawn, "GiftEffectSpawnPost", true);
     RegisterHookChain(RG_CBasePlayerWeapon_DefaultReload, "GiftEffectReload");
     RegisterHookChain(RG_CBasePlayerWeapon_DefaultShotgunReload, "GiftEffectShotgunReload");
     RegisterHookChain(RG_CBasePlayerWeapon_ItemPostFrame, "GiftFireRatePre");
@@ -42,7 +43,7 @@ InitGiftEffects()
 
 bool:GiftEffectActive(id, effect)
 {
-    return id >= 1 && id <= MaxClients && get_pcvar_num(g_Enable)
+    return id >= 1 && id <= MaxClients && is_user_alive(id) && get_pcvar_num(g_Enable)
         && get_pcvar_num(g_GiftEffectDuration) > 0 && get_gametime() < g_GiftEffectEnd[id][effect];
 }
 
@@ -84,7 +85,7 @@ ApplyGiftEffect(id, effect, duration)
 public GiftEffectTick(task)
 {
     new id = task - TASK_GIFT_EFFECT;
-    if (!is_user_alive(id) || !get_pcvar_num(g_Enable) || get_pcvar_num(g_GiftEffectDuration) <= 0)
+    if (!is_user_connected(id) || !get_pcvar_num(g_Enable) || get_pcvar_num(g_GiftEffectDuration) <= 0)
     {
         ClearGiftEffect(id, true);
         return;
@@ -101,7 +102,7 @@ public GiftEffectTick(task)
             continue;
         }
         g_GiftEffectEnd[id][effect] = 0.0;
-        if (effect == GIFT_EFFECT_SPEED)
+        if (effect == GIFT_EFFECT_SPEED && is_user_alive(id))
             rg_reset_maxspeed(id);
     }
     if (!any)
@@ -181,7 +182,16 @@ public GiftEffectDamagePost(id)
 
 public GiftEffectKilledPost(id)
 {
-    ClearGiftEffect(id, false);
+    // Clear state from the last movement/weapon frame, keep all effect deadlines.
+    g_GiftJumpGrounded[id] = false;
+    g_GiftShotClip[id] = 0;
+    return HC_CONTINUE;
+}
+
+public GiftEffectSpawnPost(id)
+{
+    if (GiftEffectActive(id, GIFT_EFFECT_SPEED))
+        rg_reset_maxspeed(id);
     return HC_CONTINUE;
 }
 
