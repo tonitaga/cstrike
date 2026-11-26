@@ -12,7 +12,10 @@
 #define GIFT_FIREARM_END (GIFT_BASE_SKINS + CASE_WEAPON_COUNT * GIFT_EXTRA_SKINS)
 #define GIFT_LEGACY_KNIFE_VARIANTS 24
 #define GIFT_KNIFE_VARIANTS 32
-#define GIFT_COLLECTION_SIZE (GIFT_FIREARM_END + GIFT_KNIFE_VARIANTS - CASE_RARITY_COUNT)
+#define GIFT_WINTER_SKINS (GIFT_FIREARM_END + GIFT_KNIFE_VARIANTS - CASE_RARITY_COUNT)
+#define PALETTE_AWP_COUNT 11
+#define PALETTE_SKIN_COUNT 13
+#define GIFT_COLLECTION_SIZE (GIFT_WINTER_SKINS + PALETTE_SKIN_COUNT)
 
 new const GIFT_EXTRA_TIERS[GIFT_EXTRA_SKINS] = {0, 0, 0, 1, 1, 1, 2, 2, 3};
 
@@ -47,8 +50,24 @@ stock GiftVariantIndex(weapon, variant)
     return GIFT_BASE_SKINS + weapon * GIFT_EXTRA_SKINS + variant - CASE_RARITY_COUNT;
 }
 
+stock CollectionVariantCount(weapon)
+{
+    return GiftVariantCount(weapon) + (weapon == CASE_WEAPON_AWP ? PALETTE_AWP_COUNT
+        : (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_SKIN_COUNT - PALETTE_AWP_COUNT : 0));
+}
+
+stock CollectionVariantIndex(weapon, variant)
+{
+    new count = GiftVariantCount(weapon);
+    if (variant < count)
+        return GiftVariantIndex(weapon, variant);
+    return GIFT_WINTER_SKINS + variant - count + (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_AWP_COUNT : 0);
+}
+
 stock GiftSkinWeapon(index)
 {
+    if (index >= GIFT_WINTER_SKINS)
+        return index < GIFT_WINTER_SKINS + PALETTE_AWP_COUNT ? CASE_WEAPON_AWP : CASE_WEAPON_BUTTERFLY;
     if (index >= GIFT_FIREARM_END)
         return CASE_WEAPON_BUTTERFLY;
     return index < GIFT_BASE_SKINS ? index / CASE_RARITY_COUNT
@@ -57,6 +76,12 @@ stock GiftSkinWeapon(index)
 
 stock GiftSkinVariant(index)
 {
+    if (index >= GIFT_WINTER_SKINS)
+    {
+        new slot = index - GIFT_WINTER_SKINS;
+        return slot < PALETTE_AWP_COUNT ? GIFT_WEAPON_VARIANTS + slot
+            : GIFT_KNIFE_VARIANTS + slot - PALETTE_AWP_COUNT;
+    }
     if (index >= GIFT_FIREARM_END)
         return CASE_RARITY_COUNT + index - GIFT_FIREARM_END;
     return index < GIFT_BASE_SKINS ? index % CASE_RARITY_COUNT
@@ -65,17 +90,33 @@ stock GiftSkinVariant(index)
 
 stock GiftSkinRarity(index)
 {
+    if (index >= GIFT_WINTER_SKINS)
+        return min((index - GIFT_WINTER_SKINS) / 3, CASE_RARITY_LEGENDARY);
     new variant = GiftSkinVariant(index);
     if (GiftSkinWeapon(index) == CASE_WEAPON_BUTTERFLY)
         return variant < 8 ? variant % CASE_RARITY_COUNT : ((variant - 8) % 8) / 2;
     return variant < CASE_RARITY_COUNT ? variant : GIFT_EXTRA_TIERS[variant - CASE_RARITY_COUNT];
 }
 
+// Preserve inventory IDs and queue codes for skins retired from active drops.
+stock bool:CollectionSkinRetired(index)
+{
+    switch (index)
+    {
+        case 2, 13, 18, 20, 30, 31, 38, 42, 44, 46, 49, 52, 56, 61, 66, 67, 77, 79,
+             GIFT_WINTER_SKINS + 1, GIFT_WINTER_SKINS + 4, GIFT_WINTER_SKINS + 6, GIFT_WINTER_SKINS + 10: return true;
+    }
+    return false;
+}
+
 stock GiftRollSkin(weapon, rarity)
 {
     new variants[GIFT_KNIFE_VARIANTS], count;
     for (new variant = 0; variant < GiftVariantCount(weapon); variant++)
-        if (GiftSkinRarity(GiftVariantIndex(weapon, variant)) == rarity)
+    {
+        new index = GiftVariantIndex(weapon, variant);
+        if (GiftSkinRarity(index) == rarity && !CollectionSkinRetired(index))
             variants[count++] = variant;
+    }
     return GiftVariantIndex(weapon, variants[random_num(0, count - 1)]);
 }

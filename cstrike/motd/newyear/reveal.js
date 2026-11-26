@@ -29,13 +29,17 @@
         return item.knife ? mysteryKnife : item.image;
     }
 
+    function imageUrl(path) {
+        return path.indexOf("?") >= 0 ? path : path + "?v=13";
+    }
+
     function showItem(block, item, reveal) {
         var picture = block.firstChild;
         var resultCard = block.className.indexOf("result-card") !== -1;
         var concealed = item.knife && !resultCard && !reveal;
         block.className = "card " + item.tier + (resultCard ? " result-card" : "")
             + (concealed ? " knife-mystery" : "");
-        picture.src = (concealed ? mysteryKnife : item.image) + "?v=13";
+        picture.src = imageUrl(concealed ? mysteryKnife : item.image);
         picture.alt = concealed ? "Нож" : item.weapon;
         picture.nextSibling.textContent = concealed ? "Нож" : item.weapon + " · " + item.name;
         block.lastChild.textContent = item.rarity;
@@ -71,7 +75,10 @@
     var balance = Number(request[4]);
     var spinTime = Number(request[5]);
     var credits = request[6].split(",");
-    var allowedCards = caseSkinIds[Number(request[7])];
+    var caseId = Number(request[7]);
+    var allowedCards = caseSkinIds[caseId];
+    var tokens = typeof caseTokenGroups !== "undefined" && caseTokenGroups[caseId] === true;
+    if (tokens) heading.textContent = "ПАЛИТРА";
     var rails = [];
     var preload = {};
     if (!allowedCards || encoded.length > 5 || encoded.length !== credits.length || startIndex < 1
@@ -105,19 +112,19 @@
             var image = rollingImage(item);
             if (!preload[image]) {
                 preload[image] = new Image();
-                preload[image].src = image + "?v=13";
+                preload[image].src = imageUrl(image);
             }
         }
         rails.push({roller: roller, rail: rail, items: items, first: -1});
         var winner = card(items[targetIndex], true);
         if (Number(credits[row]) > 0) {
-            var note = text("div", "Дубликат: +" + Number(credits[row]) + " снежинок");
+            var note = text("div", "Дубликат: +" + Number(credits[row]) + (tokens ? " жетонов" : " снежинок"));
             note.className = "sale";
             winner.appendChild(note);
         }
         resultContent.appendChild(winner);
     }
-    var count = text("div", "Снежинок: " + balance);
+    var count = text("div", (tokens ? "Жетонов: " : "Снежинок: ") + balance);
     count.className = "balance";
     resultContent.appendChild(count);
     var requestFrame = window.requestAnimationFrame || window.msRequestAnimationFrame;
