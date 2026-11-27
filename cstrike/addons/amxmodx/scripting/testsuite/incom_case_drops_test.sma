@@ -21,8 +21,8 @@ public plugin_init()
 
         for (new w = 0; w <= CASE_WEAPON_COUNT; w++)
         {
-            new const main[] = {7500, 1950, 300, 50};
-            new const knife[] = {120, 60, 18, 2};
+            new const main[] = {7500, 2110, 300, 50};
+            new const knife[] = {0, 0, 30, 10};
             new const grouped[][2] = {
                 {CASE_WEAPON_M4A1, CASE_WEAPON_USP},
                 {CASE_WEAPON_AK47, CASE_WEAPON_GLOCK},
@@ -49,14 +49,14 @@ public plugin_init()
         || CaseDropResolve(0, 10000, weapon, rarity))
         set_fail_state("Accepted invalid case or roll");
 
-    new const weaponCredit[] = {4, 17, 116, 700};
-    new const knifeCredit[] = {291, 583, 1944, 17500};
+    new const weaponCredit[] = {3, 13, 91, 550};
+    new const knifeCredit[] = {229, 458, 916, 2750};
     for (new r = 0; r < CASE_RARITY_COUNT; r++)
     {
         if (CaseDuplicateValue(CASE_WEAPON_AK47, CASE_WEAPON_AK47, r) != weaponCredit[r]
             || CaseDuplicateValue(CASE_WEAPON_AK47, CASE_WEAPON_BUTTERFLY, r) != knifeCredit[r]
             || CaseDuplicateValue(CASE_WEAPON_AK47, CASE_WEAPON_DEAGLE, r) != 0
-            || CaseDuplicateValue(CASE_TYPE_CT, CASE_WEAPON_USP, r) != 35000 / (CASE_DROP_WEIGHTS[0][r] / 2)
+            || CaseDuplicateValue(CASE_TYPE_CT, CASE_WEAPON_USP, r) != 27500 / (CASE_DROP_WEIGHTS[0][r] / 2)
             || CaseDuplicateValue(CASE_TYPE_CT, CASE_WEAPON_BUTTERFLY, r) != knifeCredit[r]
             || CaseDuplicateValue(CASE_TYPE_CT, CASE_WEAPON_AK47, r) != 0)
             set_fail_state("Case duplicate sale price is wrong");

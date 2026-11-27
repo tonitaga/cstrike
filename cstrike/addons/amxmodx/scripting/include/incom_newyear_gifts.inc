@@ -115,8 +115,12 @@ stock GiftRollSkin(weapon, rarity)
     for (new variant = 0; variant < GiftVariantCount(weapon); variant++)
     {
         new index = GiftVariantIndex(weapon, variant);
-        if (GiftSkinRarity(index) == rarity && !CollectionSkinRetired(index))
-            variants[count++] = variant;
+        if (GiftSkinRarity(index) != rarity || CollectionSkinRetired(index))
+            continue;
+        if (weapon == CASE_WEAPON_BUTTERFLY && rarity != CASE_RARITY_EPIC
+            && (rarity != CASE_RARITY_LEGENDARY || (variant != 3 && variant != 15 && variant != 22 && variant != 31)))
+            continue;
+        variants[count++] = variant;
     }
     return GiftVariantIndex(weapon, variants[random_num(0, count - 1)]);
 }

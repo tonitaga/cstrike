@@ -33,7 +33,7 @@ RETIRED = {1, 4, 6, 10}
 
 
 def model_name(prefix, skin):
-    revision = "ga" if skin == 9 else "g8" if skin in (11,12) else "s2"
+    revision = "gb" if skin == 9 else "g8" if skin in (11,12) else "s2"
     return f"{prefix}_palette_{skin}{revision}.mdl"
 
 

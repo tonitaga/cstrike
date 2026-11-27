@@ -55,8 +55,8 @@ native bool:incom_case_roll(caseId, &weapon, &rarity);
 // The firearm row is split evenly between the weapons in a grouped case.
 // Values are outcomes out of CASE_DROP_ROLL_COUNT.
 new const CASE_DROP_WEIGHTS[2][CASE_RARITY_COUNT] = {
-    {7500, 1950, 300, 50},
-    {120, 60, 18, 2}
+    {7500, 2110, 300, 50},
+    {0, 0, 30, 10}
 };
 
 stock CaseDropWeight(caseId, weapon, rarity)
@@ -73,6 +73,14 @@ stock CaseDropWeight(caseId, weapon, rarity)
 stock CaseDuplicateValue(caseId, weapon, rarity)
 {
     new weight = CaseDropWeight(caseId, weapon, rarity);
+    // Stored cases bought under the old rules may still contain these knives.
+    if (!weight && caseId >= 0 && caseId < CASE_TYPE_COUNT && weapon == CASE_WEAPON_BUTTERFLY)
+    {
+        if (rarity == CASE_RARITY_COMMON)
+            weight = 120;
+        else if (rarity == CASE_RARITY_RARE)
+            weight = 60;
+    }
     // 2.75 / (weight / 10000), rounded down.
     return weight ? 27500 / weight : 0;
 }

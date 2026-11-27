@@ -73,7 +73,7 @@ new const SKIN_NAMES[CASE_WEAPON_BUTTERFLY + 1][CASE_RARITY_COUNT][] = {
     {"Кобальтовый иней", "Пряничный городок", "Стеклянные игрушки", "Ледяной витраж"},
     {"Альпийский снег", "Подарки под ёлкой", "Северное сияние", "Ледяные куранты"},
     {"Остролист", "Сахарная глазурь", "Серебряные сосульки", "Изумрудная ёлка"},
-    {"Морозная гравировка", "Карамельная бабочка", "Ледяные узоры", "Полярный экспресс"}
+    {"Морозная гравировка", "Карамельная бабочка", "Ледяные узоры", "Гирляндовый градиент"}
 };
 new const SKIN_EXTRA_NAMES[CASE_WEAPON_COUNT][GIFT_EXTRA_SKINS][] = {
     {"Еловая гравюра", "Морозные перья", "Бечёвка", "Северный свитер", "Мятный кристалл", "Медные колокола", "Ледяной дворец", "Бархатные розетки", "Изумрудный бант"},
@@ -197,7 +197,7 @@ public plugin_precache()
         if (CollectionSkinRetired(index))
             continue;
         new revision[3];
-        copy(revision, charsmax(revision), slot < 9 ? "s2" : (slot == 9 ? "ga" : "g8"));
+        copy(revision, charsmax(revision), slot < 9 ? "s2" : (slot == 9 ? "gb" : "g8"));
         formatex(g_View[index], charsmax(g_View[]), "models/incom/palette/v_palette_%d%s.mdl", slot, revision);
         formatex(g_Player[index], charsmax(g_Player[]), "models/incom/palette/p_palette_%d%s.mdl", slot, revision);
         precache_model(g_View[index]);
@@ -241,8 +241,9 @@ PrecacheKnifePlayerModel(index)
     new family = variant / 8;
     if (family == 0 || family == 2)
     {
-        replace(g_View[index], charsmax(g_View[]), ".mdl", "s1.mdl");
-        replace(g_Player[index], charsmax(g_Player[]), ".mdl", "s1.mdl");
+        copy(revision, charsmax(revision), variant == 3 ? "s3.mdl" : "s1.mdl");
+        replace(g_View[index], charsmax(g_View[]), ".mdl", revision);
+        replace(g_Player[index], charsmax(g_Player[]), ".mdl", revision);
     }
     precache_model(g_Player[index]);
 }
