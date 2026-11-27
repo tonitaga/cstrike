@@ -14,7 +14,7 @@ TARGETS = ("$2000$_jungle", "$2000$_xmas", "$2002$", "$3000$_b3",
            "de_dust2_2x2", "de_dust2_2x2_xmas", "de_dust2_2x2_xmas_incom", "fy_xmas")
 HEADER = Struct("<8sii32s32s")
 WAYPOINT = Struct("<ii3ff4f8h8H24f8iI")
-T, CT, GOAL = 1 << 29, 1 << 30, 1 << 4
+T, CT, GOAL, LADDER = 1 << 29, 1 << 30, 1 << 4, 1 << 5
 SAFE_CONTENTS = {-1, -3}  # Empty or water; reject solid, sky, slime and lava.
 MAX_NODES = 1024
 
@@ -45,6 +45,7 @@ class Map:
         self.spawns = []
         self.goals = []
         self.hazards = []
+        self.ladders = []
         for block in re.findall(rb'\{([^{}]*)\}', lump(0)):
             entity = dict(re.findall(rb'"([^"]*)"\s*"([^"]*)"',block))
             classname = entity.get(b"classname")
@@ -62,6 +63,8 @@ class Map:
                 self.goals.append(tuple((a+b)/2 for a,b in zip(bounds[:3],bounds[3:])))
             elif classname == b"trigger_hurt" and float(entity.get(b"dmg", b"10")) > 0:
                 self.hazards.append(bounds)
+            elif classname == b"func_ladder":
+                self.ladders.append(bounds)
             elif classname in (b"func_wall", b"func_wall_toggle", b"func_breakable", b"func_train", b"func_plat"):
                 if brush[10] >= 0:
                     self.solids.append(Hull(brush[10], point, bounds))
@@ -223,10 +226,54 @@ def build(level, spacing):
             if level.walk(nodes[i],nodes[j]):
                 link(i,j)
 
+    # Keep the climbing line on the face of the ladder. The upper endpoint can
+    # be above open air, so connect it directly to a nearby landing.
+    walk_nodes = len(nodes)
+    for bounds in level.ladders:
+        if len(nodes) + 2 > MAX_NODES:
+            break
+        center = [(bounds[i] + bounds[i+3]) / 2 for i in range(2)]
+        width = [bounds[i+3] - bounds[i] for i in range(2)]
+        normal = min(range(2), key=width.__getitem__)
+        across = 1 - normal
+        options = []
+        for face in (-1, 1):
+            for offset in (6, 10, 14, 16, 17):
+                for fraction in (0, -.28, .28):
+                    xy = center.copy()
+                    xy[normal] += face * (width[normal] / 2 + offset)
+                    xy[across] += width[across] * fraction
+                    low = level.floor_at(*xy, bounds[2] + 38, rise=8, drop=35)
+                    if low is None or bounds[5] + 38 - low[2] < 45:
+                        continue
+                    lower_approaches = []
+                    upper_landings = []
+                    for i, point in enumerate(nodes[:walk_nodes]):
+                        if len(edges[i]) == 8:
+                            continue
+                        if abs(point[2] - low[2]) <= 22 and dist(low, point) <= 125 and level.walk(low, point):
+                            lower_approaches.append((dist(low, point), i))
+                        if abs(point[2] - bounds[5] - 38) <= 10:
+                            top = (*xy, point[2])
+                            distance = dist(top, point)
+                            if (distance <= 85 and level.safe(top) and not list(level.first_hit(low, top))
+                                    and not list(level.first_hit(top, point))):
+                                upper_landings.append((distance, i, top))
+                    if lower_approaches and upper_landings:
+                        low_dist, lower = min(lower_approaches)
+                        high_dist, upper, top = min(upper_landings)
+                        options.append((offset, low_dist + high_dist, lower, upper, low, top))
+        if options:
+            _, _, a, b, low, high = min(options)
+            bottom, top = add(low, LADDER), add(high, LADDER)
+            link(a, bottom)
+            link(bottom, top)
+            link(top, b)
+
     # Some aim maps intentionally separate the teams. Each island gets
     # roaming destinations, and no connection implies an impossible jump.
     playable = [part for part in connected_components()
-                if len(part) >= 3 and any(flags[i] for i in part)]
+                if len(part) >= 3 and any(flags[i] & (T | CT) for i in part)]
     selected = sorted(i for part in playable for i in part)
     if not {T,CT} <= {flags[i] for i in selected}:
         raise ValueError("No navigable waypoints for both teams")
@@ -250,8 +297,9 @@ def build(level, spacing):
                 goals.add(i)
     kept = set(selected)
     new_index = {i:n for n,i in enumerate(selected)}
+    excluded = sum(bool(flag & (T | CT)) for i, flag in enumerate(flags) if i not in kept)
     return [(nodes[i],flags[i] | (GOAL if i in goals else 0),
-             sorted(new_index[j] for j in edges[i]&kept)) for i in selected], sum(bool(f) for f in flags)-sum(bool(flags[i]) for i in selected)
+             sorted(new_index[j] for j in edges[i]&kept)) for i in selected], excluded
 
 
 def write(path,graph):

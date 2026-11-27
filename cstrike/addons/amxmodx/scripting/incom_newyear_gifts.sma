@@ -20,8 +20,10 @@
 #define PROFILE_SIZE ((GIFT_COLLECTION_SIZE + 1) * 7 + sizeof CASE_TYPES * (CASE_STOCK_MAX + 1) + QUEST_DATA + 1)
 #define MIN_POINT_DISTANCE 48.0
 #define TASK_CASE_REVEAL 7100
-#define CASE_BOX_OPEN_TIME 0.90
+#define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
+#define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
+#define CASE_RESULT_HOLD 1.85
 
 enum
 {
@@ -99,7 +101,8 @@ new g_CaseMotdUrl, g_CaseSceneSerial;
 new bool:g_Revealing[MAX_PLAYERS + 1];
 new g_RevealStep[MAX_PLAYERS + 1];
 new g_RevealCount[MAX_PLAYERS + 1];
-new g_RevealReward[MAX_PLAYERS + 1][CASE_BATCH_MAX], g_RevealCredit[MAX_PLAYERS + 1][CASE_BATCH_MAX];
+new g_RevealReward[MAX_PLAYERS + 1][CASE_STOCK_MAX], g_RevealCredit[MAX_PLAYERS + 1][CASE_STOCK_MAX];
+new g_RevealShown[MAX_PLAYERS + 1];
 new g_RevealName[MAX_PLAYERS + 1][32];
 new Float:g_RevealDeadline[MAX_PLAYERS + 1];
 new const WEAPON_NAMES[][] = {"M4A1", "AK-47", "Glock", "Deagle", "AWP", "USP", "Ножи"};
@@ -919,7 +922,7 @@ public client_disconnected(id)
     if (g_Revealing[id])
     {
         g_Revealing[id] = false;
-        for (new i = 0; i < g_RevealCount[id]; i++)
+        for (new i = g_RevealShown[id]; i < g_RevealCount[id]; i++)
             AnnounceCaseDrop(id, g_RevealReward[id][i]);
     }
     g_RevealCount[id] = 0;
@@ -1296,6 +1299,12 @@ ShowCaseQuantity(id, type, bool:purchase)
             formatex(label, charsmax(label), "\wОткрыть \y%d \wшт.", count);
         menu_additem(menu, label, data);
     }
+    if (!purchase)
+    {
+        formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL);
+        formatex(label, charsmax(label), "\yОткрыть все \w(%d шт.)", stored);
+        menu_additem(menu, label, data);
+    }
     formatex(data, charsmax(data), "%d 0", type);
     menu_additem(menu, "\dНазад", data);
     menu_display(id, menu);
@@ -1311,7 +1320,8 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
     parse(data, typeText, charsmax(typeText), countText, charsmax(countText));
     type = str_to_num(typeText);
     count = str_to_num(countText);
-    return type >= 0 && type < sizeof CASE_TYPES && count >= 0 && count <= CASE_BATCH_MAX;
+    return type >= 0 && type < sizeof CASE_TYPES
+        && ((count >= 0 && count <= CASE_BATCH_MAX) || count == CASE_OPEN_ALL);
 }
 
 CaseStoredSkin(type, code)
@@ -1350,7 +1360,7 @@ CaseSkinCode(type, skin)
 public BuyCaseQuantity(id, menu, item)
 {
     new type, count;
-    if (!ReadCaseQuantity(menu, item, type, count) || !CASE_TYPES[type][CaseAvailable])
+    if (!ReadCaseQuantity(menu, item, type, count) || count > CASE_BATCH_MAX || !CASE_TYPES[type][CaseAvailable])
         return PLUGIN_HANDLED;
     if (!count)
         return ShowEventCases(id, CASE_TYPES[type][CaseEvent]);
@@ -1498,7 +1508,10 @@ public OpenCaseQuantity(id, menu, item)
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
     new stored = strlen(cases[type]);
-    if (stored < count)
+    new bool:sequential = count == CASE_OPEN_ALL;
+    if (sequential)
+        count = stored;
+    if (!count || stored < count)
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
 
     new bool:tokens = type == CASE_TYPE_PALETTE;
@@ -1558,6 +1571,15 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
     return true;
 }
 
+CaseFillerSkin(caseId)
+{
+    new roll = random_num(0, CASE_DROP_ROLL_COUNT - 1);
+    if (caseId == CASE_TYPE_PALETTE)
+        return PaletteRoll(roll);
+    new weapon, rarity;
+    return CaseDropResolve(caseId, roll, weapon, rarity) ? GiftRollSkin(weapon, rarity) : -1;
+}
+
 bool:ShowCaseScene(id, caseId, balance)
 {
     new url[256];
@@ -1576,40 +1598,63 @@ bool:ShowCaseScene(id, caseId, balance)
     if ((!equali(url, "http://", 7) && !equali(url, "https://", 8)) || contain(url, "#") >= 0)
         return false;
 
-    // Use case-local skin IDs to keep five full rails within the MOTD URL limit.
-    new encoded[CASE_BATCH_MAX * (CASE_MOTD_ITEMS + 1) + 1], credits[CASE_BATCH_MAX * 8 + 1];
-    new length, creditLength;
-    for (new row = 0; row < g_RevealCount[id]; row++)
+    new packet[CASE_STOCK_MAX * 3 + 1], filler[CASE_MOTD_ITEMS + 1];
+    new epic[CASE_STOCK_MAX + 1], legendary[CASE_STOCK_MAX + 1], epicCount, legendaryCount;
+    new epicWeight, legendaryWeight;
+    if (caseId == CASE_TYPE_PALETTE)
     {
-        if (row)
-            encoded[length++] = ',';
-        for (new i = 0; i < CASE_MOTD_ITEMS; i++)
+        for (new slot = 11; slot < PALETTE_SKIN_COUNT; slot++)
         {
-            new item = g_RevealReward[id][row];
-            if (i != CASE_MOTD_TARGET)
-            {
-                new roll = random_num(0, CASE_DROP_ROLL_COUNT - 1);
-                if (caseId == CASE_TYPE_PALETTE)
-                    item = PaletteRoll(roll);
-                else
-                {
-                    new weapon, rarity;
-                    if (!CaseDropResolve(caseId, roll, weapon, rarity))
-                        return false;
-                    item = GiftRollSkin(weapon, rarity);
-                }
-            }
-            encoded[length++] = CaseSkinCode(caseId, item);
+            new skin = GIFT_WINTER_SKINS + slot;
+            if (!CollectionSkinRetired(skin))
+                legendary[legendaryCount++] = CaseSkinCode(caseId, skin);
         }
-        creditLength += formatex(credits[creditLength], charsmax(credits) - creditLength,
-                                 "%s%d", row ? "," : "", g_RevealCredit[id][row]);
+        legendaryWeight = PALETTE_WEIGHTS[sizeof PALETTE_WEIGHTS - 1];
+    }
+    else
+    {
+        for (new variant; variant < GiftVariantCount(CASE_WEAPON_BUTTERFLY); variant++)
+        {
+            new skin = GiftVariantIndex(CASE_WEAPON_BUTTERFLY, variant);
+            if (CollectionSkinRetired(skin))
+                continue;
+            new rarity = GiftSkinRarity(skin);
+            if (rarity == CASE_RARITY_EPIC)
+                epic[epicCount++] = CaseSkinCode(caseId, skin);
+            else if (rarity == CASE_RARITY_LEGENDARY)
+                legendary[legendaryCount++] = CaseSkinCode(caseId, skin);
+        }
+        epicWeight = CaseDropWeight(caseId, CASE_WEAPON_BUTTERFLY, CASE_RARITY_EPIC);
+        legendaryWeight = CaseDropWeight(caseId, CASE_WEAPON_BUTTERFLY, CASE_RARITY_LEGENDARY);
+    }
+    new base = sizeof CASE_ALPHABET - 1;
+    for (new i; i < g_RevealCount[id]; i++)
+    {
+        new credit = g_RevealCredit[id][i];
+        if (credit >= base * base)
+            return false;
+        packet[3 * i] = CaseSkinCode(caseId, g_RevealReward[id][i]);
+        packet[3 * i + 1] = CASE_ALPHABET[credit / base];
+        packet[3 * i + 2] = CASE_ALPHABET[credit % base];
+    }
+    for (new i; i < CASE_MOTD_ITEMS; i++)
+    {
+        new skin;
+        do
+        {
+            skin = CaseFillerSkin(caseId);
+            if (skin < 0)
+                return false;
+        } while (GiftSkinWeapon(skin) == CASE_WEAPON_BUTTERFLY);
+        filler[i] = CaseSkinCode(caseId, skin);
     }
     new address[511];
-    if (strlen(url) + length + creditLength + 70 >= charsmax(address))
+    if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 85 >= charsmax(address))
         return false;
-    formatex(address, charsmax(address), "%s%ccaseview=13&turn=%d-%d#%s;%d;%d;%d;%d;%s;%d",
-             url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial, encoded,
-             CASE_MOTD_START, CASE_MOTD_TARGET, balance, CASE_MOTD_SPIN_MS, credits, caseId);
+    formatex(address, charsmax(address), "%s%ccaseview=17&turn=%d-%d#!%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d",
+             url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
+             packet, filler, CASE_MOTD_START, CASE_MOTD_TARGET, balance, CASE_MOTD_SPIN_MS, caseId,
+             epic, legendary, epicWeight, legendaryWeight);
     show_motd(id, address, caseId == CASE_TYPE_PALETTE ? "Палитра" : "Новогодние кейсы");
     return true;
 }
@@ -1617,6 +1662,7 @@ bool:ShowCaseScene(id, caseId, balance)
 StartCaseReveal(id, caseId, balance)
 {
     g_Revealing[id] = true;
+    g_RevealShown[id] = 0;
     get_user_name(id, g_RevealName[id], charsmax(g_RevealName[]));
     g_RevealStep[id] = -1;
     g_RevealDeadline[id] = get_gametime() + CASE_BOX_OPEN_TIME + float(CASE_MOTD_SPIN_MS) / 1000.0;
@@ -1643,6 +1689,15 @@ public CaseMotdTick(taskId)
     new Float:remaining = g_RevealDeadline[id] - get_gametime();
     if (remaining <= 0.0)
     {
+        PrintCaseResult(id, g_RevealShown[id]++);
+        if (g_RevealShown[id] < g_RevealCount[id])
+        {
+            g_RevealStep[id] = -1;
+            g_RevealDeadline[id] = get_gametime() + CASE_RESULT_HOLD + CASE_BOX_OPEN_TIME
+                + float(CASE_MOTD_SPIN_MS) / 1000.0;
+            set_task(CASE_RESULT_HOLD + CASE_BOX_OPEN_TIME, "CaseMotdTick", taskId);
+            return;
+        }
         FinishCaseReveal(id);
         return;
     }
@@ -1661,8 +1716,13 @@ public CaseMotdTick(taskId)
 FinishCaseReveal(id)
 {
     g_Revealing[id] = false;
-    for (new i = 0; i < g_RevealCount[id]; i++)
-    {
+    for (new i = g_RevealShown[id]; i < g_RevealCount[id]; i++)
+        PrintCaseResult(id, i);
+    g_RevealCount[id] = 0;
+}
+
+PrintCaseResult(id, i)
+{
         new reward = g_RevealReward[id][i];
         new rarity = GiftSkinRarity(reward), weaponName[24];
         SkinWeaponLabel(reward, weaponName, charsmax(weaponName));
@@ -1672,8 +1732,6 @@ FinishCaseReveal(id)
         client_print_color(id, WinterRarityColor(rarity), "^4[Кейсы]^1 #%d ^3[%s]^1 %s · ^4%s^1%s",
                            i + 1, RARITY_NAMES[rarity], weaponName, g_SkinNames[reward], sale);
         AnnounceCaseDrop(id, reward);
-    }
-    g_RevealCount[id] = 0;
 }
 
 AnnounceCaseDrop(id, reward)

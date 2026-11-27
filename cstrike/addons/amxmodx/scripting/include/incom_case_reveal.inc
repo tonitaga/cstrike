@@ -8,7 +8,7 @@
 #define CASE_MOTD_START 2
 #define CASE_MOTD_TARGET 30
 #define CASE_MOTD_ITEMS 35
-#define CASE_MOTD_SPIN_MS 6960
+#define CASE_MOTD_SPIN_MS 6000
 
 stock CaseRevealItem(position, target, decoy, reward)
 {

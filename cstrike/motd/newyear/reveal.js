@@ -1,6 +1,6 @@
 (function () {
     "use strict";
-    var openingTime = 900, resultTime = 3000, landingTime = 350;
+    var openingTime = 500, resultTime = 1500, knifeResultTime = 3000, landingTime = 350;
     var heading = document.getElementsByTagName("h1")[0];
     var intro = document.getElementById("intro");
     var roulette = document.getElementById("roulette");
@@ -10,13 +10,14 @@
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var mysteryKnife = "knife-mystery.png";
     var request = /^#([0-9a-zA-V,]+);(\d+);(\d+);(\d+);(\d+);([0-9,]+);(\d+)$/.exec(location.hash);
+    var sequence = /^#!([0-9a-zA-V]+);([0-9a-zA-V]+);(\d+);(\d+);(\d+);(\d+);(\d+)(?:;([0-9a-zA-V]*);([0-9a-zA-V]*);(\d+);(\d+))?$/.exec(location.hash);
 
     function show(element) {
         element.className = element.className.replace(/\s*hidden\b/, "");
     }
 
     function hide(element) {
-        element.className += " hidden";
+        if (!/\bhidden\b/.test(element.className)) element.className += " hidden";
     }
 
     function text(tag, value) {
@@ -64,29 +65,59 @@
         saved.lastElementChild.textContent = "Закрой окно и открой /skins. Предмет уже выдан.";
     }
 
-    if (!request || typeof caseCards === "undefined" || typeof caseSkinIds === "undefined") {
+    if ((!request && !sequence) || typeof caseCards === "undefined" || typeof caseSkinIds === "undefined") {
         showFallback();
         return;
     }
 
-    var encoded = request[1].split(",");
-    var startIndex = Number(request[2]);
-    var targetIndex = Number(request[3]);
-    var balance = Number(request[4]);
-    var spinTime = Number(request[5]);
-    var credits = request[6].split(",");
-    var caseId = Number(request[7]);
+    var encoded = sequence ? [] : request[1].split(",");
+    var startIndex = Number(sequence ? sequence[3] : request[2]);
+    var targetIndex = Number(sequence ? sequence[4] : request[3]);
+    var balance = Number(sequence ? sequence[5] : request[4]);
+    var spinTime = Number(sequence ? sequence[6] : request[5]);
+    var credits = sequence ? [] : request[6].split(",");
+    var caseId = Number((sequence || request)[7]);
     var allowedCards = caseSkinIds[caseId];
     var tokens = typeof caseTokenGroups !== "undefined" && caseTokenGroups[caseId] === true;
     if (tokens) heading.textContent = "ПАЛИТРА";
+    var headingText = heading.textContent;
     var rails = [];
+    var sequenceItems = [];
+    var sequenceIndex = 0;
+    var currentBalance = balance;
     var preload = {};
-    if (!allowedCards || encoded.length > 5 || encoded.length !== credits.length || startIndex < 1
+    if (sequence) {
+        var packet = sequence[1], filler = sequence[2];
+        var epicKnives = sequence[8] || "", legendaryKnives = sequence[9] || "";
+        var epicWeight = Number(sequence[10] || 0), legendaryWeight = Number(sequence[11] || 0);
+        if (packet.length % 3 || packet.length > 150 || targetIndex >= filler.length - 1) {
+            showFallback();
+            return;
+        }
+        for (var pos = 0; pos < packet.length; pos += 3) {
+            var shift = (pos * 7) % filler.length;
+            var strip = (filler.slice(shift) + filler.slice(0, shift)).split("");
+            for (var cell = 0; cell < strip.length; cell++) {
+                if (Math.abs(cell - targetIndex) <= 2) continue;
+                var roll = Math.floor(Math.random() * 10000);
+                var pool = roll < epicWeight ? epicKnives
+                    : (roll < epicWeight + legendaryWeight ? legendaryKnives : "");
+                if (pool.length) strip[cell] = pool.charAt(Math.floor(Math.random() * pool.length));
+            }
+            strip[targetIndex] = packet.charAt(pos);
+            encoded.push(strip.join(""));
+            var credit = alphabet.indexOf(packet.charAt(pos + 1)) * alphabet.length
+                + alphabet.indexOf(packet.charAt(pos + 2));
+            credits.push(String(credit));
+            currentBalance -= credit;
+        }
+    }
+    if (!allowedCards || encoded.length > (sequence ? 50 : 5) || encoded.length !== credits.length || startIndex < 1
         || targetIndex <= startIndex || spinTime < 1000 || spinTime > 15000) {
         showFallback();
         return;
     }
-    if (encoded.length > 1) {
+    if (!sequence && encoded.length > 1) {
         result.className += " batch-result";
     }
     for (var row = 0; row < encoded.length; row++) {
@@ -95,15 +126,6 @@
             showFallback();
             return;
         }
-        var roller = document.createElement("div");
-        var marker = document.createElement("div");
-        var rail = document.createElement("div");
-        roller.className = "roller";
-        marker.className = "marker";
-        rail.className = "rail";
-        roller.appendChild(marker);
-        roller.appendChild(rail);
-        roulette.appendChild(roller);
         var items = [];
         for (var i = 0; i < encoded[row].length; i++) {
             var item = caseCards[allowedCards[alphabet.indexOf(encoded[row].charAt(i))]];
@@ -115,18 +137,47 @@
                 preload[image].src = imageUrl(image);
             }
         }
-        rails.push({roller: roller, rail: rail, items: items, first: -1});
-        var winner = card(items[targetIndex], true);
-        if (Number(credits[row]) > 0) {
-            var note = text("div", "Дубликат: +" + Number(credits[row]) + (tokens ? " жетонов" : " снежинок"));
+        if (sequence) sequenceItems.push(items);
+        if (items[targetIndex].knife) preloadImage(items[targetIndex].image);
+        if (!sequence || row === 0) {
+            var roller = document.createElement("div");
+            var marker = document.createElement("div");
+            var rail = document.createElement("div");
+            roller.className = "roller";
+            marker.className = "marker";
+            rail.className = "rail";
+            roller.appendChild(marker);
+            roller.appendChild(rail);
+            roulette.appendChild(roller);
+            rails.push({roller: roller, rail: rail, items: items, first: -1});
+        }
+        if (!sequence) appendWinner(items[targetIndex], Number(credits[row]));
+    }
+    if (rails.length === 1) roulette.className += " single-rail";
+
+    function preloadImage(path) {
+        if (!preload[path]) {
+            preload[path] = new Image();
+            preload[path].src = imageUrl(path);
+        }
+    }
+
+    function appendWinner(item, credit) {
+        var winner = card(item, true);
+        if (credit > 0) {
+            var note = text("div", "Дубликат: +" + credit + (tokens ? " жетонов" : " снежинок"));
             note.className = "sale";
             winner.appendChild(note);
         }
         resultContent.appendChild(winner);
     }
-    var count = text("div", (tokens ? "Жетонов: " : "Снежинок: ") + balance);
-    count.className = "balance";
-    resultContent.appendChild(count);
+
+    function appendBalance(value) {
+        var count = text("div", (tokens ? "Жетонов: " : "Снежинок: ") + value);
+        count.className = "balance";
+        resultContent.appendChild(count);
+    }
+    if (!sequence) appendBalance(balance);
     var requestFrame = window.requestAnimationFrame || window.msRequestAnimationFrame;
     var railStyle = document.createElement("div").style;
     var transformProperty = "transform" in railStyle ? "transform"
@@ -152,6 +203,16 @@
 
     var spinPosition = 0;
     var cardGap = 7;
+    var resizePending = false;
+
+    function queueResize() {
+        if (resizePending) return;
+        resizePending = true;
+        window.setTimeout(function () {
+            resizePending = false;
+            sizeRails();
+        }, 32);
+    }
 
     function placeRails() {
         for (var i = 0; i < rails.length; i++) {
@@ -175,7 +236,7 @@
             // The strip stays a viewport wide even when far along the sequence.
             x += first * row.step;
             if (transformProperty) {
-                row.rail.style[transformProperty] = "translateX(" + x + "px)";
+                row.rail.style[transformProperty] = "translateX(" + (spinPosition === 1 ? x : Math.round(x)) + "px)";
             } else {
                 row.rail.style.left = x + "px";
             }
@@ -192,23 +253,25 @@
         var gap = Math.max(0, Math.min(14, Math.floor(height / (count * 12))));
         var usable = height - gap * (count - 1);
         var width = roulette.clientWidth;
-        var widthLimit = Math.max(150, Math.floor(width * (count <= 2 ? 0.36 : 0.39)));
+        var widthLimit = count === 1
+            ? Math.max(110, Math.min(340, Math.floor(width * 0.27)))
+            : Math.max(150, Math.floor(width * (count === 2 ? 0.36 : 0.39)));
         for (var i = 0; i < count; i++) {
             var row = rails[i];
             var start = Math.floor(i * usable / count);
             var laneHeight = Math.floor((i + 1) * usable / count) - start;
             var font = Math.max(10, Math.min(19, Math.floor(laneHeight / 9)));
             var padding = laneHeight < 65 ? 2 : 6;
-            var compact = laneHeight < 100;
+            var compact = count > 1 && laneHeight < 100;
             var pictureLimit = widthLimit - 2 * padding - (compact ? 104 : 2);
             var imageHeight = Math.max(1, Math.min(
                 laneHeight - 2 * padding - (compact ? 5 : 3 * font + 8),
                 Math.floor(pictureLimit * 224 / 480)));
             var imageWidth = Math.round(imageHeight * 480 / 224);
-            var cardHeight = compact ? laneHeight
+            var cardHeight = count === 1 || compact ? laneHeight
                 : Math.min(laneHeight, imageHeight + 3 * font + 2 * padding + 8);
             var cardWidth = Math.min(widthLimit,
-                Math.max(110, imageWidth + 2 * padding + (compact ? 104 : 2)));
+                Math.max(count === 1 ? 94 : 110, imageWidth + 2 * padding + (compact ? 104 : 2)));
             row.roller.className = compact ? "roller compact" : "roller";
             row.roller.style.top = (start + i * gap) + "px";
             row.roller.style.height = laneHeight + "px";
@@ -253,24 +316,70 @@
 
     function stop() {
         highlightWinner();
+        var knifeButton;
+        if (sequence) {
+            var credit = Number(credits[sequenceIndex]);
+            var winner = sequenceItems[sequenceIndex][targetIndex];
+            var knifeWinner = winner.knife;
+            currentBalance += credit;
+            while (resultContent.firstChild) resultContent.removeChild(resultContent.firstChild);
+            if (knifeWinner) {
+                result.className += " knife-result " + winner.tier;
+                var banner = text("div", "ВЫПАЛ НОЖ");
+                banner.className = "knife-banner";
+                resultContent.appendChild(banner);
+            }
+            resultContent.appendChild(text("div", "Кейс " + (sequenceIndex + 1) + " из " + sequenceItems.length));
+            appendWinner(winner, credit);
+            appendBalance(currentBalance);
+            if (knifeWinner) {
+                var button = text("button", sequenceIndex + 1 < sequenceItems.length ? "Продолжить открытие" : "Завершить");
+                button.type = "button";
+                button.className = "knife-continue";
+                button.disabled = true;
+                button.onclick = function () {
+                    button.disabled = true;
+                    advance();
+                };
+                resultContent.appendChild(button);
+                knifeButton = button;
+            }
+        }
         window.setTimeout(function () {
-            window.removeEventListener("resize", sizeRails, false);
+            window.removeEventListener("resize", queueResize, false);
             hide(roulette);
             hide(heading);
             show(result);
-            window.setTimeout(function () {
-                hide(result);
-                show(heading);
-                show(saved);
-            }, resultTime);
+            if (knifeButton) {
+                window.setTimeout(function () { knifeButton.disabled = false; }, knifeResultTime);
+            } else {
+                window.setTimeout(advance, resultTime);
+            }
         }, landingTime);
+    }
+
+    function advance() {
+        hide(result);
+        result.className = result.className.replace(/\s+(knife-result|epic|legendary)\b/g, "");
+        show(heading);
+        if (sequence && ++sequenceIndex < sequenceItems.length) {
+            rails[0].items = sequenceItems[sequenceIndex];
+            openBox();
+        } else {
+            heading.textContent = headingText;
+            show(saved);
+        }
     }
 
     function spin() {
         hide(intro);
+        spinPosition = 0;
+        if (sequence) {
+            while (rails[0].rail.firstChild) rails[0].rail.removeChild(rails[0].rail.firstChild);
+        }
         show(roulette);
         sizeRails();
-        window.addEventListener("resize", sizeRails, false);
+        window.addEventListener("resize", queueResize, false);
         animate(spinTime, function (progress) {
             var left = 1 - progress;
             spinPosition = 0.14 * progress + 0.86 * (1 - left * left * left);
@@ -279,11 +388,43 @@
     }
 
     var lid = intro.getElementsByClassName("lid")[0];
+    var box = intro.getElementsByClassName("box")[0];
+    var wash = document.getElementById("opening-wash");
+    var aura = intro.getElementsByClassName("box-aura")[0];
     var glow = intro.getElementsByClassName("glow")[0];
-    animate(openingTime, function (progress) {
-        var lift = progress * progress;
-        lid.style.top = (16 - 42 * lift) + "px";
-        lid.style.height = (32 - 12 * lift) + "px";
-        glow.style.opacity = String(.82 * lift);
-    }, spin);
+    var seam = intro.getElementsByClassName("box-seam")[0];
+    var sparks = intro.getElementsByClassName("box-sparks")[0].children;
+    var sparkX = [-116, -87, -56, -34, -12, 18, 39, 59, 87, 116];
+    var sparkY = [-17, -45, -70, -94, -56, -88, -68, -93, -49, -20];
+    function openBox() {
+        if (sequence) heading.textContent = headingText + " · " + (sequenceIndex + 1) + "/" + sequenceItems.length;
+        show(intro);
+        animate(openingTime, function (progress) {
+            var release = Math.max(0, (progress - .14) / .86);
+            var lift = 1 - Math.pow(1 - release, 3);
+            var flash = Math.sin(Math.PI * release);
+            var bloom = Math.pow(flash, 1.3);
+            lid.style.top = (16 - 54 * lift) + "px";
+            lid.style.opacity = String(1 - .45 * release * release);
+            if (transformProperty) {
+                box.style[transformProperty] = "scale(" + (1 - .10 * Math.sin(Math.PI * progress) + .14 * lift) + ")";
+                lid.style[transformProperty] = "translateX(" + (16 * lift) + "px) rotate(" + (-21 * lift) + "deg)";
+                glow.style[transformProperty] = "scale(" + (.7 + .65 * lift) + ")";
+                aura.style[transformProperty] = "scale(" + (.45 + 2.5 * lift) + ")";
+            }
+            wash.style.opacity = String(.60 * bloom);
+            aura.style.opacity = String(flash * (1 - .45 * release));
+            glow.style.opacity = String(flash);
+            seam.style.opacity = String(flash);
+            for (var i = 0; i < sparks.length; i++) {
+                sparks[i].style.left = (sparkX[i] * lift) + "px";
+                sparks[i].style.top = (sparkY[i] * lift + 14 * release * release) + "px";
+                sparks[i].style.opacity = String(flash * (i % 2 ? .95 : .68));
+            }
+        }, function () {
+            wash.style.opacity = "0";
+            spin();
+        });
+    }
+    openBox();
 }());
