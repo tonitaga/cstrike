@@ -182,6 +182,8 @@ public plugin_precache()
                      SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix);
             if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
                 replace(g_View[index], charsmax(g_View[]), ".mdl", "s1.mdl");
+            if (weapon == CASE_WEAPON_AWP)
+                replace(g_View[index], charsmax(g_View[]), ".mdl", rarity == CASE_RARITY_LEGENDARY ? "b2.mdl" : "b1.mdl");
             if (weapon == CASE_WEAPON_BUTTERFLY)
                 PrecacheKnifePlayerModel(index);
             else
@@ -190,6 +192,8 @@ public plugin_precache()
                          SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix, weapon == CASE_WEAPON_AWP ? "2" : "");
                 if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
                     replace(g_Player[index], charsmax(g_Player[]), ".mdl", "s1.mdl");
+                if (weapon == CASE_WEAPON_AWP)
+                    replace(g_Player[index], charsmax(g_Player[]), ".mdl", rarity == CASE_RARITY_LEGENDARY ? "b2.mdl" : "b1.mdl");
                 precache_model(g_Player[index]);
             }
             precache_model(g_View[index]);
@@ -212,6 +216,11 @@ public plugin_precache()
         precache_model(g_View[index]);
         if (slot == 12)
             replace(g_Player[index], charsmax(g_Player[]), "g8.mdl", "g9.mdl");
+        if (slot <= 9)
+        {
+            replace(g_View[index], charsmax(g_View[]), ".mdl", "b1.mdl");
+            replace(g_Player[index], charsmax(g_Player[]), ".mdl", "b1.mdl");
+        }
         precache_model(g_Player[index]);
     }
 

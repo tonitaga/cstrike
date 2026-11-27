@@ -9,6 +9,7 @@
 #define QUEST_ALL ((1 << QUEST_WEAPONS) - 1)
 #define QUEST_EXPLICIT_EXCLUDED ((1 << 4) | (1 << 5))
 #define QUEST_CATALOG_UPDATED (1 << QUEST_SLOTS)
+#define QUEST_MAP_ANY_BASE (QUEST_WEAPONS * QUEST_SLOTS)
 
 enum { QUEST_MAP, QUEST_DAY, QUEST_WEEK };
 enum { QUEST_TOTAL, QUEST_EACH, QUEST_ANY };
@@ -41,15 +42,15 @@ InitQuests()
 
     new map[64];
     get_mapname(map, charsmax(map));
-    g_QuestMapMask = QUEST_ALL & ~QUEST_EXPLICIT_EXCLUDED;
-    if (containi(map, "35hp") == 0 || containi(map, "ka_") == 0)
+    g_QuestMapMask = QUEST_ALL & ~(QUEST_EXPLICIT_EXCLUDED | 64);
+    if (containi(map, "35hp") == 0)
         g_QuestMapMask = 64;
-    else if (containi(map, "aim_usp") == 0)
-        g_QuestMapMask = 64;
-    else if (containi(map, "aim_deagle") == 0)
-        g_QuestMapMask = 8 | 64;
-    else if (containi(map, "awp_") == 0)
+    else if (containi(map, "awp") >= 0)
         g_QuestMapMask = 4 | 64;
+    else if (containi(map, "ka_") == 0 || containi(map, "aim_usp") == 0)
+        g_QuestMapMask = 0;
+    else if (containi(map, "aim_deagle") == 0)
+        g_QuestMapMask = 8;
 }
 
 bool:QuestsEnabled()
@@ -133,6 +134,12 @@ QuestAssignments(const key[], epoch, period, picks[QUEST_SLOTS])
     new pool[sizeof QUEST_RULES], count;
     if (period == QUEST_MAP)
     {
+        if (!g_QuestMapMask)
+        {
+            for (new slot; slot < QUEST_SLOTS; slot++)
+                picks[slot] = QUEST_MAP_ANY_BASE + slot;
+            return 0;
+        }
         for (new weapon; weapon < QUEST_WEAPONS; weapon++)
             if (g_QuestMapMask & (1 << weapon))
                 pool[count++] = weapon;
@@ -187,11 +194,21 @@ QuestGoal(period, rule, &mask, &mode, &amount, &kinds, &snow, &cases)
 {
     if (period == QUEST_MAP)
     {
-        mask = 1 << (rule % QUEST_WEAPONS);
+        new level;
+        if (rule >= QUEST_MAP_ANY_BASE)
+        {
+            mask = QUEST_ALL;
+            level = rule - QUEST_MAP_ANY_BASE;
+        }
+        else
+        {
+            mask = 1 << (rule % QUEST_WEAPONS);
+            level = rule / QUEST_WEAPONS;
+        }
         mode = QUEST_TOTAL;
-        amount = 3 + (rule / QUEST_WEAPONS) * 3;
+        amount = 3 + level * 3;
         kinds = 1;
-        snow = 7 + (rule / QUEST_WEAPONS) * 4;
+        snow = 7 + level * 4;
         cases = 0;
     }
     else

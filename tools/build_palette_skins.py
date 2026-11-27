@@ -40,18 +40,21 @@ def model_name(prefix, skin):
         revision = "s3"
     if skin == 7:
         revision = "s4"
+    if skin <= 9:
+        revision += "b1"
     return f"{prefix}_palette_{skin}{revision}.mdl"
 
 
 STOCK_AWP_PARTS = {
     "scope.bmp", "scope_clamps.bmp", "awp_scope_stock.bmp", "newparts2.bmp",
     "magazine.bmp", "bolt_handle.bmp", "ejector_port.bmp", "awp_bipod_legs_stock.bmp",
+    "barrel.bmp", "awp_barrel_stock_0.bmp", "awp_barrel_stock_12.bmp",
 }
 
 
 def solid_awp_source(prefix):
     reference = MODELS / f"incom/newyear/awp/legendary/{prefix}_awp_r13"
-    return reference.with_name(reference.name + ("s1.mdl" if prefix == "v" else "p2s1.mdl")).read_bytes()
+    return reference.with_name(reference.name + ("s1b2.mdl" if prefix == "v" else "p2s1b2.mdl")).read_bytes()
 
 
 def paint_solid_awp(model, color, prefix):
