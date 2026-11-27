@@ -213,7 +213,6 @@ public plugin_precache()
         formatex(g_Player[index], charsmax(g_Player[]), "models/incom/palette/p_palette_%d%s.mdl", slot, revision);
         if (slot < 9)
             replace(g_Player[index], charsmax(g_Player[]), "s2.mdl", "s3.mdl");
-        precache_model(g_View[index]);
         if (slot == 12)
             replace(g_Player[index], charsmax(g_Player[]), "g8.mdl", "g9.mdl");
         if (slot <= 9)
@@ -221,6 +220,7 @@ public plugin_precache()
             replace(g_View[index], charsmax(g_View[]), ".mdl", "b1.mdl");
             replace(g_Player[index], charsmax(g_Player[]), ".mdl", "b1.mdl");
         }
+        precache_model(g_View[index]);
         precache_model(g_Player[index]);
     }
 
