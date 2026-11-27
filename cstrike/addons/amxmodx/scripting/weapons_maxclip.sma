@@ -216,7 +216,7 @@ public Item_PostFrame(iEnt)
 		{
 			if( iBpAmmo )
 			{
-				new Float:reloadDelay = g_fDelay[iId] * GiftReloadScale(id)
+				new Float:reloadDelay = g_fDelay[iId]
 				set_pdata_float(id, m_flNextAttack, reloadDelay, XTRA_OFS_PLAYER)
 
 				if( SILENT_BS & (1<<iId) && get_pdata_int(iEnt, m_fSilent, XTRA_OFS_WEAPON) )
@@ -342,7 +342,7 @@ Shotgun_Reload(iEnt, iId, iMaxClip, iClip, iBpAmmo, id)
 	{
 		case 0:
 		{
-			new Float:startDelay = 0.55 * GiftReloadScale(id)
+			new Float:startDelay = 0.55
 			SendWeaponAnim( id , start_reload )
 			set_pdata_int(iEnt, m_fInSpecialReload, 1, XTRA_OFS_WEAPON)
 			set_pdata_float(id, m_flNextAttack, startDelay, XTRA_OFS_PLAYER)
@@ -361,7 +361,7 @@ Shotgun_Reload(iEnt, iId, iMaxClip, iClip, iBpAmmo, id)
 			emit_sound(id, CHAN_ITEM, random_num(0,1) ? "weapons/reload1.wav" : "weapons/reload3.wav", 1.0, ATTN_NORM, 0, 85 + random_num(0,0x1f))
 			SendWeaponAnim( id, insert )
 
-			set_pdata_float(iEnt, m_flTimeWeaponIdle, (iId == CSW_XM1014 ? 0.30 : 0.45) * GiftReloadScale(id), XTRA_OFS_WEAPON)
+			set_pdata_float(iEnt, m_flTimeWeaponIdle, (iId == CSW_XM1014 ? 0.30 : 0.45), XTRA_OFS_WEAPON)
 		}
 		default:
 		{
@@ -370,13 +370,4 @@ Shotgun_Reload(iEnt, iId, iMaxClip, iClip, iBpAmmo, id)
 			set_pdata_int(iEnt, m_fInSpecialReload, 1, XTRA_OFS_WEAPON)
 		}
 	}
-}
-
-Float:GiftReloadScale(id)
-{
-	if (callfunc_begin("IncomGiftHasQuickReload", "incom_newyear_gifts.amxx") != 1)
-		return 1.0
-
-	callfunc_push_int(id)
-	return callfunc_end() ? 0.5 : 1.0
 }

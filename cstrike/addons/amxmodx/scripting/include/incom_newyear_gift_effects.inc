@@ -7,14 +7,14 @@ enum
     GIFT_EFFECT_JUMP,
     GIFT_EFFECT_SPEED,
     GIFT_EFFECT_COCOA,
-    GIFT_EFFECT_WARM_GLOVES,
     GIFT_EFFECT_FIRE_RATE,
+    GIFT_EFFECT_ICE_VEST,
     GIFT_EFFECT_COUNT
 };
 
 new const GIFT_EFFECT_NAMES[][] =
 {
-    "", "Высокий прыжок", "Скорость +25%", "Горячий какао", "Тёплые перчатки", "Искра салюта"
+    "", "Сила прыжка +40%", "Скорость +40%", "Горячий какао", "Искра салюта", "Ледяной жилет"
 };
 
 new g_GiftEffectChance, g_GiftEffectDuration;
@@ -35,8 +35,6 @@ InitGiftEffects()
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "GiftEffectDamagePost", true);
     RegisterHookChain(RG_CBasePlayer_Killed, "GiftEffectKilledPost", true);
     RegisterHookChain(RG_CBasePlayer_Spawn, "GiftEffectSpawnPost", true);
-    RegisterHookChain(RG_CBasePlayerWeapon_DefaultReload, "GiftEffectReload");
-    RegisterHookChain(RG_CBasePlayerWeapon_DefaultShotgunReload, "GiftEffectShotgunReload");
     RegisterHookChain(RG_CBasePlayerWeapon_ItemPostFrame, "GiftFireRatePre");
     RegisterHookChain(RG_CBasePlayerWeapon_ItemPostFrame, "GiftFireRatePost", true);
 }
@@ -78,8 +76,25 @@ ApplyGiftEffect(id, effect, duration)
 
     if (!task_exists(TASK_GIFT_EFFECT + id))
         set_task(0.2, "GiftEffectTick", TASK_GIFT_EFFECT + id, .flags = "b");
+    if (effect == GIFT_EFFECT_ICE_VEST)
+    {
+        new added = GiveGiftIceVestArmor(id);
+        client_print_color(id, print_team_blue, "^4[Новый год]^1 %s: ^3+%d^1 брони. На ^4%d сек.^1.",
+            GIFT_EFFECT_NAMES[effect], added, duration);
+        return;
+    }
     client_print_color(id, print_team_blue, "^4[Новый год]^1 Эффект: ^3%s^1. На ^4%d сек.^1.",
         GIFT_EFFECT_NAMES[effect], duration);
+}
+
+GiveGiftIceVestArmor(id)
+{
+    new ArmorType:armorType;
+    new current = rg_get_user_armor(id, armorType);
+    new added = min(50, max(0, 100 - current));
+    if (added)
+        rg_set_user_armor(id, current + added, armorType == ARMOR_NONE ? ARMOR_KEVLAR : armorType);
+    return added;
 }
 
 public GiftEffectTick(task)
@@ -127,7 +142,7 @@ public GiftEffectSpeedPost(id)
     new Float:speed = get_entvar(id, var_maxspeed);
     // Keep the game's freeze and immobilisation speed.
     if (speed > 10.0)
-        set_entvar(id, var_maxspeed, speed * 1.25);
+        set_entvar(id, var_maxspeed, speed * 1.40);
     return HC_CONTINUE;
 }
 
@@ -151,7 +166,7 @@ public GiftEffectJumpPost(id)
         get_pmove(pm_velocity, velocity);
         if (velocity[2] > 0.0)
         {
-            velocity[2] *= 1.12;
+            velocity[2] *= 1.40;
             set_pmove(pm_velocity, velocity);
         }
     }
@@ -192,29 +207,8 @@ public GiftEffectSpawnPost(id)
 {
     if (GiftEffectActive(id, GIFT_EFFECT_SPEED))
         rg_reset_maxspeed(id);
-    return HC_CONTINUE;
-}
-
-// Queried by weapons_maxclip for reloads it starts without the game reload hooks.
-public IncomGiftHasQuickReload(id)
-{
-    return GiftEffectActive(id, GIFT_EFFECT_WARM_GLOVES);
-}
-
-public GiftEffectReload(weapon, clipSize, animation, Float:delay)
-{
-    if (GiftEffectActive(get_member(weapon, m_pPlayer), GIFT_EFFECT_WARM_GLOVES))
-        SetHookChainArg(4, ATYPE_FLOAT, delay * 0.5);
-    return HC_CONTINUE;
-}
-
-public GiftEffectShotgunReload(weapon, animation, startAnimation, Float:delay, Float:startDelay)
-{
-    if (GiftEffectActive(get_member(weapon, m_pPlayer), GIFT_EFFECT_WARM_GLOVES))
-    {
-        SetHookChainArg(4, ATYPE_FLOAT, delay * 0.5);
-        SetHookChainArg(5, ATYPE_FLOAT, startDelay * 0.5);
-    }
+    if (GiftEffectActive(id, GIFT_EFFECT_ICE_VEST))
+        GiveGiftIceVestArmor(id);
     return HC_CONTINUE;
 }
 
