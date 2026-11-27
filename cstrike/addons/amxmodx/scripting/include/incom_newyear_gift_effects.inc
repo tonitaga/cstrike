@@ -131,7 +131,7 @@ public GiftEffectTick(task)
     g_CocoaNextHeal[id] = now + 1.0;
     new Float:health = get_entvar(id, var_health);
     if (health < 100.0)
-        set_entvar(id, var_health, floatmin(100.0, health + 2.0));
+        set_entvar(id, var_health, floatmin(100.0, health + 5.0));
 }
 
 public GiftEffectSpeedPost(id)
@@ -191,7 +191,7 @@ public GiftEffectDamagePost(id)
         && Float:get_entvar(id, var_armorvalue) >= g_GiftArmorBefore[id])
         return HC_CONTINUE;
 
-    g_CocoaNextHeal[id] = get_gametime() + 3.0;
+    g_CocoaNextHeal[id] = get_gametime() + 5.0;
     return HC_CONTINUE;
 }
 
@@ -200,6 +200,9 @@ public GiftEffectKilledPost(id)
     // Clear state from the last movement/weapon frame, keep all effect deadlines.
     g_GiftJumpGrounded[id] = false;
     g_GiftShotClip[id] = 0;
+    new Float:now = get_gametime();
+    if (g_GiftEffectEnd[id][GIFT_EFFECT_COCOA] > now)
+        g_CocoaNextHeal[id] = now + 5.0;
     return HC_CONTINUE;
 }
 

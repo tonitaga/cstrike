@@ -54,8 +54,8 @@ new const CASE_TYPES[CASE_TYPE_COUNT + 1][CaseType] = {
 new const CASE_ALPHABET[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
 
 new const PALETTE_NAMES[PALETTE_SKIN_COUNT][] = {
-    "Графит", "Олива", "Песок", "Кобальт", "Бирюза", "Аметист",
-    "Кармин", "Мандарин", "Лайм", "Градиент", "Градиент", "Градиент", "Градиент"
+    "Графит", "Олива", "Песок", "Кобальт", "Бирюза", "Фуксия",
+    "Кармин", "Бордо", "Лайм", "Градиент", "Градиент", "Градиент", "Градиент"
 };
 new const PALETTE_WEIGHTS[] = {7000, 2430, 500, 50, 20};
 new const PALETTE_START[] = {0, 3, 6, 9, 11, PALETTE_SKIN_COUNT};
@@ -202,10 +202,16 @@ public plugin_precache()
         if (CollectionSkinRetired(index))
             continue;
         new revision[3];
-        copy(revision, charsmax(revision), slot < 9 ? "s2" : (slot == 9 ? "gb" : "g8"));
+        copy(revision, charsmax(revision), slot < 9 ? (slot == 5 ? "s3" : "s2") : (slot == 9 ? "gb" : "g8"));
+        if (slot == 7)
+            copy(revision, charsmax(revision), "s4");
         formatex(g_View[index], charsmax(g_View[]), "models/incom/palette/v_palette_%d%s.mdl", slot, revision);
         formatex(g_Player[index], charsmax(g_Player[]), "models/incom/palette/p_palette_%d%s.mdl", slot, revision);
+        if (slot < 9)
+            replace(g_Player[index], charsmax(g_Player[]), "s2.mdl", "s3.mdl");
         precache_model(g_View[index]);
+        if (slot == 12)
+            replace(g_Player[index], charsmax(g_Player[]), "g8.mdl", "g9.mdl");
         precache_model(g_Player[index]);
     }
 
@@ -241,7 +247,7 @@ PrecacheKnifePlayerModel(index)
     else if (variant >= GIFT_LEGACY_KNIFE_VARIANTS)
         copy(revision, charsmax(revision), "h2.mdl");
     else if (variant >= 16)
-        copy(revision, charsmax(revision), "h8.mdl");
+        copy(revision, charsmax(revision), "h9.mdl");
     replace(g_Player[index], charsmax(g_Player[]), ".mdl", revision);
     new family = variant / 8;
     if (family == 0 || family == 2)
@@ -1512,11 +1518,16 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         new reward = CaseStoredSkin(type, queue[i]);
         if (reward < 0)
             return false;
-        if (type != CASE_TYPE_PALETTE && GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY
-            && GiftSkinRarity(reward) < CASE_RARITY_EPIC)
+        if (type != CASE_TYPE_PALETTE && GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY)
         {
-            new position = CaseFirearm(type, 1) < 0 ? 0 : random_num(0, 1);
-            reward = GiftRollSkin(CaseFirearm(type, position), CASE_RARITY_EPIC);
+            new replacement = ReplacedLegendaryKnifeVariant(GiftSkinVariant(reward));
+            if (replacement >= 0)
+                reward = GiftVariantIndex(CASE_WEAPON_BUTTERFLY, replacement);
+            else if (GiftSkinRarity(reward) < CASE_RARITY_EPIC)
+            {
+                new position = CaseFirearm(type, 1) < 0 ? 0 : random_num(0, 1);
+                reward = GiftRollSkin(CaseFirearm(type, position), CASE_RARITY_EPIC);
+            }
         }
         g_RevealReward[id][i] = reward;
         g_RevealCredit[id][i] = 0;

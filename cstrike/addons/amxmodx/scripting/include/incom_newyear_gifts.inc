@@ -98,11 +98,24 @@ stock GiftSkinRarity(index)
     return variant < CASE_RARITY_COUNT ? variant : GIFT_EXTRA_TIERS[variant - CASE_RARITY_COUNT];
 }
 
+stock ReplacedLegendaryKnifeVariant(variant)
+{
+    switch (variant)
+    {
+        case 7: return 3;
+        case 14: return 15;
+        case 23: return 22;
+        case 30: return 31;
+    }
+    return -1;
+}
+
 // Preserve inventory IDs and queue codes for skins retired from active drops.
 stock bool:CollectionSkinRetired(index)
 {
     if (index < GIFT_WINTER_SKINS && GiftSkinWeapon(index) == CASE_WEAPON_BUTTERFLY
-        && GiftSkinRarity(index) < CASE_RARITY_EPIC)
+        && (GiftSkinRarity(index) < CASE_RARITY_EPIC
+            || ReplacedLegendaryKnifeVariant(GiftSkinVariant(index)) >= 0))
         return true;
     switch (index)
     {
@@ -119,9 +132,6 @@ stock GiftRollSkin(weapon, rarity)
     {
         new index = GiftVariantIndex(weapon, variant);
         if (GiftSkinRarity(index) != rarity || CollectionSkinRetired(index))
-            continue;
-        if (weapon == CASE_WEAPON_BUTTERFLY && rarity != CASE_RARITY_EPIC
-            && (rarity != CASE_RARITY_LEGENDARY || (variant != 3 && variant != 15 && variant != 22 && variant != 31)))
             continue;
         variants[count++] = variant;
     }

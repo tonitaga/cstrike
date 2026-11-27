@@ -16,8 +16,8 @@ from preview_newyear_skins import png, render
 OUTPUT = MODELS / "incom/palette"
 CARDS = MODELS.parent / "motd/newyear/skins"
 COLORS = ((92,150,212), (160,182,22), (255,219,106),
-          (0,112,255), (0,240,219), (175,28,255),
-          (255,26,77), (255,101,0), (159,255,0))
+          (0,112,255), (0,240,219), (255,25,164),
+          (255,26,77), (153,12,49), (159,255,0))
 RAMP = ((24,162,195), (22,119,255), (129,42,246), (241,46,215),
         (255,45,123), (255,67,49), (255,163,27), (130,43,104))
 AWP_STOPS = (0., .125, .23, .32, .40, .47, .55, .63, .71, .78, .90, 1.)
@@ -34,6 +34,12 @@ RETIRED = {1, 4, 6, 10}
 
 def model_name(prefix, skin):
     revision = "gb" if skin == 9 else "g8" if skin in (11,12) else "s2"
+    if prefix == "p" and skin == 12:
+        revision = "g9"
+    if skin == 5 or (prefix == "p" and skin < 9):
+        revision = "s3"
+    if skin == 7:
+        revision = "s4"
     return f"{prefix}_palette_{skin}{revision}.mdl"
 
 
@@ -80,6 +86,9 @@ def paint_solid_awp(model, color, prefix):
                     point = y*width+x
                     index = stock[donor+point]
                     rgb = stock[palette_start+index*3:palette_start+index*3+3]
+                    # The player atlas packs olive furniture next to the steel.
+                    if name == "w_awp.bmp" and min(rgb[0], rgb[1]) - rgb[2] > 5:
+                        continue
                     result[offset+point] = colors.setdefault(rgb,len(colors))
         palette = b"".join(colors).ljust(768,b"\0")
         assert len(palette)==768

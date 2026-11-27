@@ -12,7 +12,7 @@ VERTEX_LIMIT = 1900
 GRIP_PROFILES = {
     "butterfly": (.23, .77),
     "skeleton": (.25, .76),
-    "karambit": (.365, .627),
+    "karambit": (.365, .6897),
     "bayonet": (.19, .76),
 }
 
@@ -53,7 +53,7 @@ def grip_center(mesh, axis, up, side, position):
 
 
 def player_model_path(view):
-    revision = {"bayonet": "h2", "karambit": "h8", "butterfly": "h5", "skeleton": "h10"}[view.parent.parent.name]
+    revision = {"bayonet": "h2", "karambit": "h9", "butterfly": "h5", "skeleton": "h10"}[view.parent.parent.name]
     return view.with_name("p" + view.stem[1:] + revision + ".mdl")
 
 
