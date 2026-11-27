@@ -23,6 +23,7 @@ try {
         }
     }
     for ($index = 0; $index -lt 28; $index++) {
+        if ($index -in 24, 25) { continue }
         $path = "motd/newyear/skins/$index.png"
         if (-not (Test-Path -LiteralPath (Join-Path $game $path) -PathType Leaf)) {
             throw "Missing case image: $path"

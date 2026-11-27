@@ -152,6 +152,11 @@ public plugin_precache()
                          KNIFE_FOLDERS[variant / 8], SKIN_TIERS[rarity], variant,
                          KnifeModelSuffix(variant, rarity));
                 copy(g_SkinNames[index], charsmax(g_SkinNames[]), KNIFE_EXTRA_NAMES[variant - CASE_RARITY_COUNT]);
+                if (CollectionSkinRetired(index))
+                {
+                    g_View[index][0] = 0;
+                    continue;
+                }
                 PrecacheKnifePlayerModel(index);
                 precache_model(g_View[index]);
                 continue;
@@ -1507,6 +1512,12 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         new reward = CaseStoredSkin(type, queue[i]);
         if (reward < 0)
             return false;
+        if (type != CASE_TYPE_PALETTE && GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY
+            && GiftSkinRarity(reward) < CASE_RARITY_EPIC)
+        {
+            new position = CaseFirearm(type, 1) < 0 ? 0 : random_num(0, 1);
+            reward = GiftRollSkin(CaseFirearm(type, position), CASE_RARITY_EPIC);
+        }
         g_RevealReward[id][i] = reward;
         g_RevealCredit[id][i] = 0;
         if (inventory[reward])

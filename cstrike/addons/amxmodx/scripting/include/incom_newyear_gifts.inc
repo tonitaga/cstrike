@@ -101,6 +101,9 @@ stock GiftSkinRarity(index)
 // Preserve inventory IDs and queue codes for skins retired from active drops.
 stock bool:CollectionSkinRetired(index)
 {
+    if (index < GIFT_WINTER_SKINS && GiftSkinWeapon(index) == CASE_WEAPON_BUTTERFLY
+        && GiftSkinRarity(index) < CASE_RARITY_EPIC)
+        return true;
     switch (index)
     {
         case 2, 13, 18, 20, 30, 31, 38, 42, 44, 46, 49, 52, 56, 61, 66, 67, 77, 79,
