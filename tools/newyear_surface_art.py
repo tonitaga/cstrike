@@ -81,8 +81,6 @@ def artwork(weapon, tier):
     legendary_knife = {
         ("butterfly", 3): ("butterfly", 0),
         ("butterfly-extra", 3): ("butterfly", 1),
-        ("skeleton", 6): ("skeleton", 0),
-        ("skeleton", 7): ("skeleton", 1),
         ("karambit", 6): ("karambit", 0),
         ("karambit", 7): ("karambit", 1),
     }.get((weapon, tier))
@@ -91,7 +89,7 @@ def artwork(weapon, tier):
         width, height, rows = artwork_sheet(f"{family}-legendary")
         middle = height // 2
         return width, middle-24, rows[stripe*middle+12:(stripe+1)*middle-12]
-    if weapon in {"butterfly-extra", "skeleton", "karambit"}:
+    if weapon in {"butterfly-extra", "karambit"}:
         width, height, rows = artwork_sheet(f"{weapon}-winter")
         columns, row_count = 2, 2 if weapon == "butterfly-extra" else 4
         width, height = width // columns, height // row_count

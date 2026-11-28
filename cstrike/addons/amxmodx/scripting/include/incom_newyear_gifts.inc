@@ -18,6 +18,16 @@
 #define GIFT_COLLECTION_SIZE (GIFT_WINTER_SKINS + PALETTE_SKIN_COUNT)
 
 new const GIFT_EXTRA_TIERS[GIFT_EXTRA_SKINS] = {0, 0, 0, 1, 1, 1, 2, 2, 3};
+// Keep the old collection IDs and migrate their ownership and queued rewards.
+new const GIFT_SKIN_REPLACEMENTS[][2] = {
+    {28, 0}, {33, 1}, {37, 4}, {41, 40}, {48, 8}, {51, 50},
+    {12, 55}, {60, 59}, {64, 16}, {69, 68}, {75, 73}, {21, 76}, {63, 15},
+    {92, 27}, {93, 27},
+    {34, 35}, {43, 6}, {10, 53}, {62, 14}, {71, 70}, {80, 22},
+    {GIFT_WINTER_SKINS + 7, GIFT_WINTER_SKINS + 8},
+    {GIFT_WINTER_SKINS + 10, GIFT_WINTER_SKINS + 9}
+};
+new const GIFT_WINTER_KNIFE_VARIANTS[] = {3, 22, 31};
 
 stock GiftWaveSize(requested, active, cap, freePoints)
 {
@@ -103,20 +113,33 @@ stock ReplacedLegendaryKnifeVariant(variant)
     switch (variant)
     {
         case 7: return 3;
-        case 14: return 15;
         case 23: return 22;
         case 30: return 31;
     }
     return -1;
 }
 
+stock GiftSkinReplacement(index)
+{
+    for (new i; i < sizeof GIFT_SKIN_REPLACEMENTS; i++)
+        if (GIFT_SKIN_REPLACEMENTS[i][0] == index)
+            return GIFT_SKIN_REPLACEMENTS[i][1];
+    return index;
+}
+
 // Preserve inventory IDs and queue codes for skins retired from active drops.
 stock bool:CollectionSkinRetired(index)
 {
-    if (index < GIFT_WINTER_SKINS && GiftSkinWeapon(index) == CASE_WEAPON_BUTTERFLY
-        && (GiftSkinRarity(index) < CASE_RARITY_EPIC
-            || ReplacedLegendaryKnifeVariant(GiftSkinVariant(index)) >= 0))
+    if (GiftSkinReplacement(index) != index)
         return true;
+    if (index < GIFT_WINTER_SKINS && GiftSkinWeapon(index) == CASE_WEAPON_BUTTERFLY)
+    {
+        new variant = GiftSkinVariant(index);
+        for (new i; i < sizeof GIFT_WINTER_KNIFE_VARIANTS; i++)
+            if (GIFT_WINTER_KNIFE_VARIANTS[i] == variant)
+                return false;
+        return true;
+    }
     switch (index)
     {
         case 2, 13, 18, 20, 30, 31, 38, 42, 44, 46, 49, 52, 56, 61, 66, 67, 77, 79,

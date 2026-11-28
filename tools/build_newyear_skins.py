@@ -1,6 +1,7 @@
 """Build the INCOMSYSTEM winter collection from the checked-in GoldSrc models."""
 from functools import lru_cache
 from pathlib import Path
+import re
 from struct import pack, pack_into, unpack_from
 from tempfile import NamedTemporaryFile
 from time import sleep
@@ -12,9 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "cstrike/models"
 OUTPUT = MODELS / "incom/newyear"
 WEAPONS = ("m4a1", "ak47", "glock18", "deagle", "knife", "awp", "usp")
+FIREARM_WEAPONS = tuple(weapon for weapon in WEAPONS if weapon != "knife")
 TIERS = ("common", "rare", "epic", "legendary")
 VARIANT_TIERS = (0, 0, 0, 1, 1, 1, 2, 2, 3)
 INVERTED_PLAYER_MODELS = {"m4a1", "glock18", "deagle", "usp"}
+STOCK_PART_WEAPONS = {"m4a1", "ak47", "glock18"}
 BUTTERFLY = MODELS / "incom/knife/butterfly/crimson_web/v_knife.mdl"
 KNIFE_FAMILIES = (
     ("butterfly", BUTTERFLY, 4, 4),
@@ -36,6 +39,15 @@ MOTIF_PLACEMENT = {
 }
 
 
+def winter_catalog_policy():
+    path = ROOT / "cstrike/addons/amxmodx/scripting/include/incom_newyear_gifts.inc"
+    source = path.read_text(encoding="utf-8")
+    aliases = source.split("new const GIFT_SKIN_REPLACEMENTS[][2] = {", 1)[1].split("};", 1)[0]
+    knives = source.split("new const GIFT_WINTER_KNIFE_VARIANTS[] = {", 1)[1].split("};", 1)[0]
+    replacements = {int(a): int(b) for a, b in re.findall(r"\{(\d+),\s*(\d+)\}", aliases)}
+    return replacements, set(map(int, re.findall(r"\d+", knives)))
+
+
 def model_filename(prefix, weapon, variant=0, *, tier=None):
     if variant:
         revision = "f"
@@ -47,9 +59,11 @@ def model_filename(prefix, weapon, variant=0, *, tier=None):
     else:
         suffix = "r11a4" if weapon == "knife" else "r13"
         if tier == 3 and weapon == "deagle":
-            suffix = "r14"
+            suffix = "r14s7"
         if tier == 3 and weapon == "knife":
             suffix = "r15a4"
+    if weapon in STOCK_PART_WEAPONS:
+        suffix += "s7" if weapon == "m4a1" and not variant and tier == 3 else "s5"
     if prefix == "p":
         suffix += "p2" if weapon == "awp" else "p"
     return f"{prefix}_{weapon}_{suffix}.mdl"
@@ -351,13 +365,19 @@ def knife_model_path(variant):
 
 def build_knife_family(family, lighting, variants=None):
     name, source_path, first, size = family
+    _, active_knives = winter_catalog_policy()
+    variants = tuple(variant for variant in (
+        range(first, first + size) if variants is None else variants
+    ) if variant in active_knives)
+    if not variants:
+        return 0
     source = source_path.read_bytes()
     artwork_family = "butterfly-extra" if name == "butterfly" else name
     count = 0
-    for variant in range(first, first+size) if variants is None else variants:
+    for variant in variants:
         path = knife_model_path(variant)
         # The two legendary Karambits use separately authored blade projections.
-        if variant in (22, 23) and path.is_file():
+        if variant in (22, 23) and (path.is_file() or path.with_stem(path.stem + "s1").is_file()):
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         data = recolor(source, artwork_family, variant-first, "v", rarity=knife_art_rarity(variant))
@@ -368,8 +388,10 @@ def build_knife_family(family, lighting, variants=None):
 
 def main(*, variants_only=False):
     from newyear_form_lighting import FormLighting
+    from newyear_stock_parts import restore_stock_parts
 
     lighting = FormLighting()
+    replacements, active_knives = winter_catalog_policy()
     total = 0
     for weapon in WEAPONS:
         if variants_only and weapon == "knife":
@@ -377,23 +399,40 @@ def main(*, variants_only=False):
         sources = (("v", BUTTERFLY),) if weapon == "knife" else (
             ("v", MODELS / f"v_{weapon}.mdl"), ("p", MODELS / f"p_{weapon}.mdl"))
         for prefix, source_path in sources:
-            source = source_path.read_bytes()
+            stock = source_path.read_bytes()
+            source = stock
             if weapon != "knife":
                 source = enlarge_atlases(source)
             if not variants_only:
                 for tier, rarity in enumerate(TIERS):
+                    if weapon == "knife":
+                        if tier not in active_knives:
+                            continue
+                    elif FIREARM_WEAPONS.index(weapon) * len(TIERS) + tier in replacements:
+                        continue
                     folder = OUTPUT / ("butterfly" if weapon == "knife" else weapon) / rarity
+                    path = folder / model_filename(prefix, weapon, tier=tier)
+                    # These two finishes use individually authored model textures.
+                    if weapon in {"m4a1", "deagle"} and tier == 3 and path.is_file():
+                        continue
+                    if weapon == "knife" and tier == 3 and path.with_stem(path.stem + "s3").is_file():
+                        continue
                     folder.mkdir(parents=True, exist_ok=True)
                     model = recolor(source, weapon, tier, prefix)
                     model = lighting.apply(model, idle=prefix == "v")
-                    write_model(folder / model_filename(prefix, weapon, tier=tier), checked_model(model))
+                    model = restore_stock_parts(weapon, prefix, stock, model)
+                    write_model(path, checked_model(model))
                     total += 1
             if weapon != "knife":
+                first = len(WEAPONS) * len(TIERS) + FIREARM_WEAPONS.index(weapon) * len(VARIANT_TIERS)
                 for variant, tier in enumerate(VARIANT_TIERS, 1):
+                    if first + variant - 1 in replacements:
+                        continue
                     folder = OUTPUT / weapon / TIERS[tier]
                     folder.mkdir(parents=True, exist_ok=True)
                     model = recolor(source, weapon, variant + 3, prefix)
                     model = lighting.apply(model, idle=prefix == "v")
+                    model = restore_stock_parts(weapon, prefix, stock, model)
                     write_model(folder / model_filename(prefix, weapon, variant), checked_model(model))
                     total += 1
     if not variants_only:

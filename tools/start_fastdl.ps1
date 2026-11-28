@@ -22,9 +22,17 @@ try {
             throw "Missing case file: $path"
         }
     }
-    for ($index = 0; $index -lt 28; $index++) {
-        if ($index -in 24, 25) { continue }
-        $path = "motd/newyear/skins/$index.png"
+    $catalog = Get-Content -LiteralPath (Join-Path $game 'motd/newyear/catalog.js') -Raw -Encoding UTF8
+    $cardsMatch = [regex]::Match($catalog, '(?m)^var caseCards = (\[.*\]);\r?$')
+    if (-not $cardsMatch.Success) {
+        throw 'Could not read the case card catalog.'
+    }
+    $images = $cardsMatch.Groups[1].Value | ConvertFrom-Json |
+        Where-Object { $_ -and $_.image } |
+        ForEach-Object { ($_.image -split '\?', 2)[0] } |
+        Sort-Object -Unique
+    foreach ($image in $images) {
+        $path = "motd/newyear/$image"
         if (-not (Test-Path -LiteralPath (Join-Path $game $path) -PathType Leaf)) {
             throw "Missing case image: $path"
         }

@@ -55,8 +55,8 @@ native bool:incom_case_roll(caseId, &weapon, &rarity);
 // The firearm row is split evenly between the weapons in a grouped case.
 // Values are outcomes out of CASE_DROP_ROLL_COUNT.
 new const CASE_DROP_WEIGHTS[2][CASE_RARITY_COUNT] = {
-    {7500, 2110, 300, 50},
-    {0, 0, 30, 10}
+    {7530, 2110, 300, 50},
+    {0, 0, 0, 10}
 };
 
 stock CaseDropWeight(caseId, weapon, rarity)

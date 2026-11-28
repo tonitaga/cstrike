@@ -69,10 +69,10 @@ new const GIFT_SPARKS[][] = {"sprites/incom/newyear/gift_spark.spr", "sprites/in
 new const GIFT_CHIME[] = "incom/newyear/gift_wave.wav";
 new const CASE_TICK[] = "incom/newyear/case_tick.wav";
 new const SKIN_NAMES[CASE_WEAPON_BUTTERFLY + 1][CASE_RARITY_COUNT][] = {
-    {"Хвойная гравировка", "Северная вязь", "Ледяная геометрия", "Бархатный подарок"},
+    {"Хвойная гравировка", "Северная вязь", "Ледяная геометрия", "Изумрудный карнавал"},
     {"Медные шишки", "Морозная рябина", "Еловые огни", "Зимняя жар-птица"},
     {"Мятная звезда", "Карамельная трость", "Праздничные лампочки", "Парад конфетти"},
-    {"Кобальтовый иней", "Пряничный городок", "Стеклянные игрушки", "Ледяной витраж"},
+    {"Кобальтовый иней", "Пряничный городок", "Стеклянные игрушки", "Полуночная гирлянда"},
     {"Альпийский снег", "Подарки под ёлкой", "Северное сияние", "Ледяные куранты"},
     {"Остролист", "Сахарная глазурь", "Серебряные сосульки", "Изумрудная ёлка"},
     {"Морозная гравировка", "Карамельная бабочка", "Ледяные узоры", "Гирляндовый градиент"}
@@ -167,7 +167,7 @@ public plugin_precache()
             if (variant < CASE_RARITY_COUNT)
             {
                 if (rarity == CASE_RARITY_LEGENDARY && (weapon == CASE_WEAPON_DEAGLE || weapon == CASE_WEAPON_BUTTERFLY))
-                    copy(suffix, charsmax(suffix), weapon == CASE_WEAPON_BUTTERFLY ? "r15a4" : "r14");
+                    copy(suffix, charsmax(suffix), weapon == CASE_WEAPON_BUTTERFLY ? "r15a4" : "r14s7");
                 else
                     copy(suffix, charsmax(suffix), weapon == CASE_WEAPON_BUTTERFLY ? "r11a4" : "r13");
                 copy(g_SkinNames[index], charsmax(g_SkinNames[]), SKIN_NAMES[weapon][variant]);
@@ -181,6 +181,8 @@ public plugin_precache()
             }
             if (CollectionSkinRetired(index))
                 continue;
+            if (weapon == CASE_WEAPON_M4A1 || weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
+                add(suffix, charsmax(suffix), weapon == CASE_WEAPON_M4A1 && variant == CASE_RARITY_LEGENDARY ? "s7" : "s5");
             formatex(g_View[index], charsmax(g_View[]), "models/incom/newyear/%s/%s/v_%s_%s.mdl",
                      SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix);
             if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
@@ -982,6 +984,7 @@ bool:GetPlayerKey(id, key[], length)
 LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
 {
     new record[PROFILE_SIZE], offset;
+    new bool:migratedSkins;
     nvault_get(g_Vault, key, record, charsmax(record));
     new tail = contain(record, "|");
     if (tail >= 0)
@@ -995,6 +998,15 @@ LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof
             offset++;
         inventory[i] = clamp(str_to_num(record[offset]), 0, GIFT_MAX_BALANCE);
     }
+    for (new i; i < sizeof GIFT_SKIN_REPLACEMENTS; i++)
+    {
+        new old = GIFT_SKIN_REPLACEMENTS[i][0], current = GIFT_SKIN_REPLACEMENTS[i][1];
+        if (!inventory[old])
+            continue;
+        inventory[current] = max(inventory[current], inventory[old]);
+        inventory[old] = 0;
+        migratedSkins = true;
+    }
     for (new type = 0; type < CASE_TYPE_COUNT; type++)
     {
         new length;
@@ -1002,9 +1014,19 @@ LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof
         {
             while (record[tail] && record[tail] != '|')
             {
-                if (length < CASE_STOCK_MAX && CaseStoredSkin(type, record[tail]) >= 0)
-                    cases[type][length++] = record[tail];
-                tail++;
+                new code = record[tail++];
+                if (length >= CASE_STOCK_MAX)
+                    continue;
+                new reward = CaseStoredSkin(type, code);
+                if (reward < 0)
+                    continue;
+                new replacement = GiftSkinReplacement(reward);
+                if (replacement != reward)
+                {
+                    code = CaseSkinCode(type, replacement);
+                    migratedSkins = true;
+                }
+                cases[type][length++] = code;
             }
             if (record[tail] == '|')
                 tail++;
@@ -1013,19 +1035,37 @@ LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof
     }
     new owned;
     incom_tokens_palette_load(key, cases[CASE_TYPE_PALETTE], CASE_STOCK_MAX, owned);
-    // Earlier purchases and owners of the glossy variant move to the unified Gradient.
-    if (owned & (1 << 10))
-        owned = (owned & ~(1 << 10)) | (1 << 9);
-    replace_all(cases[CASE_TYPE_PALETTE], CASE_STOCK_MAX, "a", "9");
-
+    new originalOwned = owned;
+    new bool:migratedPaletteCases;
+    for (new i; cases[CASE_TYPE_PALETTE][i]; i++)
+    {
+        new reward = CaseStoredSkin(CASE_TYPE_PALETTE, cases[CASE_TYPE_PALETTE][i]);
+        new replacement = GiftSkinReplacement(reward);
+        if (replacement != reward)
+        {
+            cases[CASE_TYPE_PALETTE][i] = CaseSkinCode(CASE_TYPE_PALETTE, replacement);
+            migratedPaletteCases = true;
+        }
+    }
+    for (new slot; slot < PALETTE_SKIN_COUNT; slot++)
+    {
+        new skin = GIFT_WINTER_SKINS + slot;
+        new replacement = GiftSkinReplacement(skin);
+        if (replacement != skin && (originalOwned & (1 << slot)))
+            owned = (owned & ~(1 << slot)) | (1 << (replacement - GIFT_WINTER_SKINS));
+    }
+    if (originalOwned != owned || migratedPaletteCases)
+        incom_tokens_palette_commit(key, 0, cases[CASE_TYPE_PALETTE], owned);
     for (new slot; slot < PALETTE_SKIN_COUNT; slot++)
         inventory[GIFT_WINTER_SKINS + slot] = (owned & (1 << slot)) != 0;
 
+    if (migratedSkins)
+        SaveProfile(key, balance, inventory, cases);
 }
 
 SaveProfile(const key[], balance, const inventory[GIFT_COLLECTION_SIZE], const cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1], const quests[] = "")
 {
-    new record[PROFILE_SIZE];
+    static record[PROFILE_SIZE], previous[PROFILE_SIZE];
     new length = num_to_str(balance, record, charsmax(record));
     for (new i = 0; i < GIFT_WINTER_SKINS; i++)
         length += formatex(record[length], charsmax(record) - length, " %d", inventory[i]);
@@ -1035,7 +1075,7 @@ SaveProfile(const key[], balance, const inventory[GIFT_COLLECTION_SIZE], const c
         add(record, charsmax(record), quests);
     else
     {
-        new previous[PROFILE_SIZE];
+        previous[0] = 0;
         nvault_get(g_Vault, key, previous, charsmax(previous));
         new offset = contain(previous, QUEST_MARKER);
         if (offset >= 0)
@@ -1545,7 +1585,7 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
             new replacement = ReplacedLegendaryKnifeVariant(GiftSkinVariant(reward));
             if (replacement >= 0)
                 reward = GiftVariantIndex(CASE_WEAPON_BUTTERFLY, replacement);
-            else if (GiftSkinRarity(reward) < CASE_RARITY_EPIC)
+            else if (GiftSkinRarity(reward) < CASE_RARITY_LEGENDARY)
             {
                 new position = CaseFirearm(type, 1) < 0 ? 0 : random_num(0, 1);
                 reward = GiftRollSkin(CaseFirearm(type, position), CASE_RARITY_EPIC);
@@ -1651,7 +1691,7 @@ bool:ShowCaseScene(id, caseId, balance)
     new address[511];
     if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 85 >= charsmax(address))
         return false;
-    formatex(address, charsmax(address), "%s%ccaseview=17&turn=%d-%d#!%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d",
+    formatex(address, charsmax(address), "%s%ccaseview=23&turn=%d-%d#!%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d",
              url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
              packet, filler, CASE_MOTD_START, CASE_MOTD_TARGET, balance, CASE_MOTD_SPIN_MS, caseId,
              epic, legendary, epicWeight, legendaryWeight);
@@ -1917,13 +1957,25 @@ bool:LoadSelections(id)
     new length = nvault_get(g_Vault, vaultKey, record, charsmax(record));
     if (length)
     {
+        new bool:migratedSkins;
         for (new i = 0; i < sizeof g_Selected[] && record[i]; i++)
         {
             new selection = record[i] - '0';
-            if (i == CASE_WEAPON_AWP && selection == GIFT_WEAPON_VARIANTS + 11)
-                selection--;
+            if (selection >= 1 && selection <= CollectionVariantCount(i))
+            {
+                new skin = CollectionVariantIndex(i, selection - 1);
+                new replacement = GiftSkinReplacement(skin);
+                if (replacement != skin)
+                {
+                    selection = GiftSkinVariant(replacement) + 1;
+                    record[i] = '0' + selection;
+                    migratedSkins = true;
+                }
+            }
             g_Selected[id][i] = selection >= 1 && selection <= CollectionVariantCount(i) ? selection : 0;
         }
+        if (migratedSkins)
+            nvault_set(g_Vault, vaultKey, record);
     }
     g_SelectionLoaded[id] = true;
     return true;

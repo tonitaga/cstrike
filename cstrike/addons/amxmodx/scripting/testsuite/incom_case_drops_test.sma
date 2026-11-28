@@ -21,8 +21,8 @@ public plugin_init()
 
         for (new w = 0; w <= CASE_WEAPON_COUNT; w++)
         {
-            new const main[] = {7500, 2110, 300, 50};
-            new const knife[] = {0, 0, 30, 10};
+            new const main[] = {7530, 2110, 300, 50};
+            new const knife[] = {0, 0, 0, 10};
             new const grouped[][2] = {
                 {CASE_WEAPON_M4A1, CASE_WEAPON_USP},
                 {CASE_WEAPON_AK47, CASE_WEAPON_GLOCK},
@@ -50,7 +50,7 @@ public plugin_init()
         set_fail_state("Accepted invalid case or roll");
 
     new const weaponCredit[] = {3, 13, 91, 550};
-    new const knifeCredit[] = {229, 458, 916, 2750};
+    new const knifeCredit[] = {229, 458, 0, 2750};
     for (new r = 0; r < CASE_RARITY_COUNT; r++)
     {
         if (CaseDuplicateValue(CASE_WEAPON_AK47, CASE_WEAPON_AK47, r) != weaponCredit[r]
