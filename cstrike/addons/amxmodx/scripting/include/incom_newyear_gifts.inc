@@ -15,7 +15,40 @@
 #define GIFT_WINTER_SKINS (GIFT_FIREARM_END + GIFT_KNIFE_VARIANTS - CASE_RARITY_COUNT)
 #define PALETTE_AWP_COUNT 11
 #define PALETTE_SKIN_COUNT 13
-#define GIFT_COLLECTION_SIZE (GIFT_WINTER_SKINS + PALETTE_SKIN_COUNT)
+#define HERITAGE_FIRST_SKIN (GIFT_WINTER_SKINS + PALETTE_SKIN_COUNT)
+#define HERITAGE_SKIN_COUNT 18
+#define GIFT_COLLECTION_SIZE (HERITAGE_FIRST_SKIN + HERITAGE_SKIN_COUNT)
+
+enum _:HeritageSkinData
+{
+    HeritageWeapon,
+    HeritageRarity,
+    HeritageName[24],
+    HeritageFile[32],
+    HeritageKnifeFamily
+};
+
+// Slot order is part of the stored case reward format.
+new const HERITAGE_SKINS[HERITAGE_SKIN_COUNT][HeritageSkinData] = {
+    {CASE_WEAPON_M4A1, CASE_RARITY_COMMON, "INCOM", "m4a1_incom", -1},
+    {CASE_WEAPON_AK47, CASE_RARITY_COMMON, "INCOM", "ak47_incom", -1},
+    {CASE_WEAPON_DEAGLE, CASE_RARITY_COMMON, "Christmas", "deagle_xmas", -1},
+    {CASE_WEAPON_AWP, CASE_RARITY_RARE, "Fever Dream", "awp_fever_dream", -1},
+    {CASE_WEAPON_AK47, CASE_RARITY_RARE, "Elite Build", "ak47_elite_build", -1},
+    {CASE_WEAPON_M4A1, CASE_RARITY_RARE, "Golden Coil", "m4a1_golden_coil", -1},
+    {CASE_WEAPON_AWP, CASE_RARITY_EPIC, "Lightning Strike", "awp_lightning_strike", -1},
+    {CASE_WEAPON_DEAGLE, CASE_RARITY_EPIC, "Blaze", "deagle_blaze", -1},
+    {CASE_WEAPON_M4A1, CASE_RARITY_EPIC, "Asiimov", "m4a1_asiimov", -1},
+    {CASE_WEAPON_AK47, CASE_RARITY_EPIC, "Bloodsport", "ak47_bloodsport", -1},
+    {CASE_WEAPON_AWP, CASE_RARITY_LEGENDARY, "Dragon Lore", "awp_dragon_lore", -1},
+    {CASE_WEAPON_GLOCK, CASE_RARITY_LEGENDARY, "Fade", "glock_fade", -1},
+    {CASE_WEAPON_AK47, CASE_RARITY_LEGENDARY, "Fire Serpent", "ak47_fire_serpent", -1},
+    {CASE_WEAPON_M4A1, CASE_RARITY_LEGENDARY, "Chantico's Fire", "m4a1_chanticos_fire", -1},
+    {CASE_WEAPON_USP, CASE_RARITY_LEGENDARY, "Kill Confirmed", "usp_kill_confirmed", -1},
+    {CASE_WEAPON_BUTTERFLY, CASE_RARITY_LEGENDARY, "Doppler Emerald", "karambit_emerald", 2},
+    {CASE_WEAPON_BUTTERFLY, CASE_RARITY_LEGENDARY, "Crimson Web", "butterfly_crimson_web", 0},
+    {CASE_WEAPON_BUTTERFLY, CASE_RARITY_LEGENDARY, "Case Hardened", "skeleton_case_hardened", 1}
+};
 
 new const GIFT_EXTRA_TIERS[GIFT_EXTRA_SKINS] = {0, 0, 0, 1, 1, 1, 2, 2, 3};
 // Keep the old collection IDs and migrate their ownership and queued rewards.
@@ -24,8 +57,10 @@ new const GIFT_SKIN_REPLACEMENTS[][2] = {
     {12, 55}, {60, 59}, {64, 16}, {69, 68}, {75, 73}, {21, 76}, {63, 15},
     {92, 27}, {93, 27},
     {34, 35}, {43, 6}, {10, 53}, {62, 14}, {71, 70}, {80, 22},
+    {36, 3}, {45, 7}, {54, 11}, {19, 72}, {81, 23},
     {GIFT_WINTER_SKINS + 7, GIFT_WINTER_SKINS + 8},
-    {GIFT_WINTER_SKINS + 10, GIFT_WINTER_SKINS + 9}
+    {GIFT_WINTER_SKINS + 10, GIFT_WINTER_SKINS + 9},
+    {HERITAGE_FIRST_SKIN + 2, HERITAGE_FIRST_SKIN}
 };
 new const GIFT_WINTER_KNIFE_VARIANTS[] = {3, 22, 31};
 
@@ -60,10 +95,19 @@ stock GiftVariantIndex(weapon, variant)
     return GIFT_BASE_SKINS + weapon * GIFT_EXTRA_SKINS + variant - CASE_RARITY_COUNT;
 }
 
+stock PaletteVariantCount(weapon)
+{
+    return weapon == CASE_WEAPON_AWP ? PALETTE_AWP_COUNT
+        : (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_SKIN_COUNT - PALETTE_AWP_COUNT : 0);
+}
+
 stock CollectionVariantCount(weapon)
 {
-    return GiftVariantCount(weapon) + (weapon == CASE_WEAPON_AWP ? PALETTE_AWP_COUNT
-        : (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_SKIN_COUNT - PALETTE_AWP_COUNT : 0));
+    new count = GiftVariantCount(weapon) + PaletteVariantCount(weapon);
+    for (new slot; slot < sizeof HERITAGE_SKINS; slot++)
+        if (HERITAGE_SKINS[slot][HeritageWeapon] == weapon)
+            count++;
+    return count;
 }
 
 stock CollectionVariantIndex(weapon, variant)
@@ -71,11 +115,21 @@ stock CollectionVariantIndex(weapon, variant)
     new count = GiftVariantCount(weapon);
     if (variant < count)
         return GiftVariantIndex(weapon, variant);
-    return GIFT_WINTER_SKINS + variant - count + (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_AWP_COUNT : 0);
+    variant -= count;
+    count = PaletteVariantCount(weapon);
+    if (variant < count)
+        return GIFT_WINTER_SKINS + variant + (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_AWP_COUNT : 0);
+    variant -= count;
+    for (new slot; slot < sizeof HERITAGE_SKINS; slot++)
+        if (HERITAGE_SKINS[slot][HeritageWeapon] == weapon && variant-- == 0)
+            return HERITAGE_FIRST_SKIN + slot;
+    return -1;
 }
 
 stock GiftSkinWeapon(index)
 {
+    if (index >= HERITAGE_FIRST_SKIN)
+        return HERITAGE_SKINS[index - HERITAGE_FIRST_SKIN][HeritageWeapon];
     if (index >= GIFT_WINTER_SKINS)
         return index < GIFT_WINTER_SKINS + PALETTE_AWP_COUNT ? CASE_WEAPON_AWP : CASE_WEAPON_BUTTERFLY;
     if (index >= GIFT_FIREARM_END)
@@ -86,6 +140,14 @@ stock GiftSkinWeapon(index)
 
 stock GiftSkinVariant(index)
 {
+    if (index >= HERITAGE_FIRST_SKIN)
+    {
+        new weapon = GiftSkinWeapon(index), variant = GiftVariantCount(weapon) + PaletteVariantCount(weapon);
+        for (new slot; slot < index - HERITAGE_FIRST_SKIN; slot++)
+            if (HERITAGE_SKINS[slot][HeritageWeapon] == weapon)
+                variant++;
+        return variant;
+    }
     if (index >= GIFT_WINTER_SKINS)
     {
         new slot = index - GIFT_WINTER_SKINS;
@@ -100,6 +162,8 @@ stock GiftSkinVariant(index)
 
 stock GiftSkinRarity(index)
 {
+    if (index >= HERITAGE_FIRST_SKIN)
+        return HERITAGE_SKINS[index - HERITAGE_FIRST_SKIN][HeritageRarity];
     if (index >= GIFT_WINTER_SKINS)
         return min((index - GIFT_WINTER_SKINS) / 3, CASE_RARITY_LEGENDARY);
     new variant = GiftSkinVariant(index);
@@ -148,15 +212,21 @@ stock bool:CollectionSkinRetired(index)
     return false;
 }
 
-stock GiftRollSkin(weapon, rarity)
+stock GiftRaritySkins(weapon, rarity, skins[GIFT_KNIFE_VARIANTS])
 {
-    new variants[GIFT_KNIFE_VARIANTS], count;
+    new count;
     for (new variant = 0; variant < GiftVariantCount(weapon); variant++)
     {
         new index = GiftVariantIndex(weapon, variant);
         if (GiftSkinRarity(index) != rarity || CollectionSkinRetired(index))
             continue;
-        variants[count++] = variant;
+        skins[count++] = index;
     }
-    return GiftVariantIndex(weapon, variants[random_num(0, count - 1)]);
+    return count;
+}
+
+stock GiftRollSkin(weapon, rarity)
+{
+    new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
+    return count ? skins[random_num(0, count - 1)] : -1;
 }

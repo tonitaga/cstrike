@@ -1,6 +1,7 @@
 (function () {
     "use strict";
-    var openingTime = 500, resultTime = 1500, knifeResultTime = 3000, landingTime = 350;
+    if (location.hash.indexOf("#!contents;") === 0) return;
+    var openingTime = 500, resultTime = 1500, specialResultTime = 3000, landingTime = 350;
     var heading = document.getElementsByTagName("h1")[0];
     var intro = document.getElementById("intro");
     var roulette = document.getElementById("roulette");
@@ -9,8 +10,10 @@
     var saved = document.getElementById("saved");
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var mysteryKnife = "knife-mystery.png";
-    var request = /^#([0-9a-zA-V,]+);(\d+);(\d+);(\d+);(\d+);([0-9,]+);(\d+)$/.exec(location.hash);
-    var sequence = /^#!([0-9a-zA-V]+);([0-9a-zA-V]+);(\d+);(\d+);(\d+);(\d+);(\d+)(?:;([0-9a-zA-V]*);([0-9a-zA-V]*);(\d+);(\d+))?$/.exec(location.hash);
+    var extended = location.hash.indexOf("#!.") === 0;
+    var hash = extended ? "#!" + location.hash.slice(3) : location.hash;
+    var request = /^#([0-9a-zA-V,]+);(\d+);(\d+);(\d+);(\d+);([0-9,]+);(\d+)$/.exec(hash);
+    var sequence = /^#!([0-9a-zA-V]+);([0-9a-zA-V]+);(\d+);(\d+);(\d+);(\d+);(\d+)(?:;([0-9a-zA-V]*);([0-9a-zA-V]*);(\d+);(\d+))?$/.exec(hash);
 
     function show(element) {
         element.className = element.className.replace(/\s*hidden\b/, "");
@@ -79,22 +82,26 @@
     var caseId = Number((sequence || request)[7]);
     var allowedCards = caseSkinIds[caseId];
     var tokens = typeof caseTokenGroups !== "undefined" && caseTokenGroups[caseId] === true;
-    if (tokens) heading.textContent = "ПАЛИТРА";
+    if (typeof caseNames !== "undefined" && caseNames[caseId]) {
+        heading.textContent = caseNames[caseId].toUpperCase();
+    }
     var headingText = heading.textContent;
     var rails = [];
     var sequenceItems = [];
     var sequenceIndex = 0;
     var currentBalance = balance;
     var preload = {};
+    var featuredBatchItem = null;
     if (sequence) {
         var packet = sequence[1], filler = sequence[2];
         var epicKnives = sequence[8] || "", legendaryKnives = sequence[9] || "";
         var epicWeight = Number(sequence[10] || 0), legendaryWeight = Number(sequence[11] || 0);
-        if (packet.length % 3 || packet.length > 150 || targetIndex >= filler.length - 1) {
+        var stride = extended ? 4 : 3;
+        if (packet.length % stride || packet.length > 50 * stride || targetIndex >= filler.length - 1) {
             showFallback();
             return;
         }
-        for (var pos = 0; pos < packet.length; pos += 3) {
+        for (var pos = 0; pos < packet.length; pos += stride) {
             var shift = (pos * 7) % filler.length;
             var strip = (filler.slice(shift) + filler.slice(0, shift)).split("");
             for (var cell = 0; cell < strip.length; cell++) {
@@ -106,8 +113,10 @@
             }
             strip[targetIndex] = packet.charAt(pos);
             encoded.push(strip.join(""));
-            var credit = alphabet.indexOf(packet.charAt(pos + 1)) * alphabet.length
-                + alphabet.indexOf(packet.charAt(pos + 2));
+            var credit = 0;
+            for (var digit = 1; digit < stride; digit++) {
+                credit = credit * alphabet.length + alphabet.indexOf(packet.charAt(pos + digit));
+            }
             credits.push(String(credit));
             currentBalance -= credit;
         }
@@ -151,7 +160,13 @@
             roulette.appendChild(roller);
             rails.push({roller: roller, rail: rail, items: items, first: -1});
         }
-        if (!sequence) appendWinner(items[targetIndex], Number(credits[row]));
+        if (!sequence) {
+            var batchItem = items[targetIndex];
+            if (needsSpecialResult(batchItem) && (!featuredBatchItem || batchItem.knife)) {
+                featuredBatchItem = batchItem;
+            }
+            appendWinner(batchItem, Number(credits[row]));
+        }
     }
     if (rails.length === 1) roulette.className += " single-rail";
 
@@ -316,51 +331,55 @@
 
     function stop() {
         highlightWinner();
-        var knifeButton;
+        var featured = featuredBatchItem;
         if (sequence) {
             var credit = Number(credits[sequenceIndex]);
             var winner = sequenceItems[sequenceIndex][targetIndex];
-            var knifeWinner = winner.knife;
+            featured = needsSpecialResult(winner) ? winner : null;
             currentBalance += credit;
             while (resultContent.firstChild) resultContent.removeChild(resultContent.firstChild);
-            if (knifeWinner) {
-                result.className += " knife-result " + winner.tier;
-                var banner = text("div", "ВЫПАЛ НОЖ");
-                banner.className = "knife-banner";
-                resultContent.appendChild(banner);
-            }
             resultContent.appendChild(text("div", "Кейс " + (sequenceIndex + 1) + " из " + sequenceItems.length));
             appendWinner(winner, credit);
             appendBalance(currentBalance);
-            if (knifeWinner) {
-                var button = text("button", sequenceIndex + 1 < sequenceItems.length ? "Продолжить открытие" : "Завершить");
-                button.type = "button";
-                button.className = "knife-continue";
-                button.disabled = true;
-                button.onclick = function () {
-                    button.disabled = true;
-                    advance();
-                };
-                resultContent.appendChild(button);
-                knifeButton = button;
-            }
         }
+        var button = featured ? showSpecialResult(featured) : null;
         window.setTimeout(function () {
             window.removeEventListener("resize", queueResize, false);
             hide(roulette);
             hide(heading);
             show(result);
-            if (knifeButton) {
-                window.setTimeout(function () { knifeButton.disabled = false; }, knifeResultTime);
+            if (button) {
+                window.setTimeout(function () { button.disabled = false; }, specialResultTime);
             } else {
                 window.setTimeout(advance, resultTime);
             }
         }, landingTime);
     }
 
+    function needsSpecialResult(item) {
+        return item.knife || item.tier === "legendary";
+    }
+
+    function showSpecialResult(item) {
+        result.className += " special-result " + item.tier;
+        var banner = text("div", item.knife ? "ВЫПАЛ НОЖ" : "ЛЕГЕНДАРНЫЙ СКИН");
+        banner.className = "special-banner";
+        resultContent.insertBefore(banner, resultContent.firstChild);
+        var button = text("button", sequenceIndex + 1 < sequenceItems.length ? "Продолжить открытие" : "Завершить");
+        button.type = "button";
+        button.className = "special-continue";
+        button.disabled = true;
+        button.onclick = function () {
+            button.disabled = true;
+            advance();
+        };
+        resultContent.appendChild(button);
+        return button;
+    }
+
     function advance() {
         hide(result);
-        result.className = result.className.replace(/\s+(knife-result|epic|legendary)\b/g, "");
+        result.className = result.className.replace(/\s+(special-result|epic|legendary)\b/g, "");
         show(heading);
         if (sequence && ++sequenceIndex < sequenceItems.length) {
             rails[0].items = sequenceItems[sequenceIndex];
@@ -396,19 +415,41 @@
     var sparks = intro.getElementsByClassName("box-sparks")[0].children;
     var sparkX = [-116, -87, -56, -34, -12, 18, 39, 59, 87, 116];
     var sparkY = [-17, -45, -70, -94, -56, -88, -68, -93, -49, -20];
+    // Theme, emblem, light, shadow, trim, lid drift/lift/turn, release point and spark spread.
+    var themes = [
+        ["m4a1", "M4A1", "#496b7c", "#15272e", "#97ddeb", 24, 49, -14, .16, 1, .8],
+        ["ak47", "AK-47", "#8b5635", "#3b2218", "#edb279", -27, 48, 27, .19, .9, 1.02],
+        ["glock", "GLOCK", "#716487", "#252537", "#d2a9fa", 32, 51, -28, .08, 1.13, .67],
+        ["deagle", "DEAGLE", "#84613d", "#302317", "#ffda8a", 18, 64, 19, .2, .75, 1.12],
+        ["awp", "AWP", "#42656a", "#12282b", "#7bf2ce", -20, 40, -6, .1, .91, .94],
+        ["usp", "USP", "#663954", "#2c1a30", "#f0a8cf", 33, 43, 9, .13, .86, .8],
+        ["ct", "CT", "#4a6379", "#192a3c", "#8bdbff", 30, 46, -6, .18, 1.15, .58],
+        ["t", "T", "#745233", "#392719", "#ffc276", -40, 58, 36, .22, .93, .86],
+        ["sniper", "⊕", "#474457", "#1f1d2a", "#ff7495", 0, 67, 3, .07, .55, 1.28],
+        ["palette", "◇", "#6469bb", "#292650", "#b1fff1", 74, 28, -12, .1, 1.32, .65],
+        ["heritage", "◆", "#8b6048", "#4a292b", "#ffdc87", 0, 59, -16, .24, .8, 1.14]
+    ];
+    var theme = themes[caseId] || themes[0];
+    var scene = document.getElementById("reveal-scene");
+    scene.setAttribute("data-case-theme", theme[0]);
+    scene.style.setProperty("--case-light", theme[2]);
+    scene.style.setProperty("--case-dark", theme[3]);
+    scene.style.setProperty("--case-trim", theme[4]);
+    box.getElementsByClassName("crate")[0].setAttribute("data-mark", theme[1]);
+
     function openBox() {
         if (sequence) heading.textContent = headingText + " · " + (sequenceIndex + 1) + "/" + sequenceItems.length;
         show(intro);
         animate(openingTime, function (progress) {
-            var release = Math.max(0, (progress - .14) / .86);
+            var release = Math.max(0, (progress - theme[8]) / (1 - theme[8]));
             var lift = 1 - Math.pow(1 - release, 3);
             var flash = Math.sin(Math.PI * release);
             var bloom = Math.pow(flash, 1.3);
-            lid.style.top = (16 - 54 * lift) + "px";
+            lid.style.top = (16 - theme[6] * lift) + "px";
             lid.style.opacity = String(1 - .45 * release * release);
             if (transformProperty) {
                 box.style[transformProperty] = "scale(" + (1 - .10 * Math.sin(Math.PI * progress) + .14 * lift) + ")";
-                lid.style[transformProperty] = "translateX(" + (16 * lift) + "px) rotate(" + (-21 * lift) + "deg)";
+                lid.style[transformProperty] = "translateX(" + (theme[5] * lift) + "px) rotate(" + (theme[7] * lift) + "deg)";
                 glow.style[transformProperty] = "scale(" + (.7 + .65 * lift) + ")";
                 aura.style[transformProperty] = "scale(" + (.45 + 2.5 * lift) + ")";
             }
@@ -417,8 +458,8 @@
             glow.style.opacity = String(flash);
             seam.style.opacity = String(flash);
             for (var i = 0; i < sparks.length; i++) {
-                sparks[i].style.left = (sparkX[i] * lift) + "px";
-                sparks[i].style.top = (sparkY[i] * lift + 14 * release * release) + "px";
+                sparks[i].style.left = (sparkX[i] * lift * theme[9]) + "px";
+                sparks[i].style.top = (sparkY[i] * lift * theme[10] + 14 * release * release) + "px";
                 sparks[i].style.opacity = String(flash * (i % 2 ? .95 : .68));
             }
         }, function () {

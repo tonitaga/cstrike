@@ -3,8 +3,17 @@
 #endif
 #define _incom_tokens_included
 
-// Palette's balance, unopened drops and ownership share a single wallet record.
+enum
+{
+    TOKEN_CASE_PALETTE,
+    TOKEN_CASE_HERITAGE,
+    TOKEN_CASE_COUNT
+};
+
+// Token balance, unopened drops and ownership share a single wallet record.
 native incom_tokens_balance(const key[]);
 native incom_tokens_limit();
 native incom_tokens_palette_load(const key[], queue[], length, &owned);
 native bool:incom_tokens_palette_commit(const key[], delta, const queue[], owned);
+native incom_tokens_case_load(const key[], type, queue[], length, &owned);
+native bool:incom_tokens_case_commit(const key[], type, delta, const queue[], owned);

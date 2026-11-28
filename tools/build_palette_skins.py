@@ -147,6 +147,10 @@ def paint_smooth_awp(model, records, maps):
     return result
 
 
+BUTTERFLY_GRADIENT_RAMP = ((255,167,25),(255,102,29),(255,55,52),(245,35,100),
+                           (255,48,151),(240,58,194),(207,39,224),(156,54,193))
+
+
 def paint(model, records, maps, skin):
     result = bytearray(model)
     colored = set()
@@ -188,8 +192,7 @@ def paint(model, records, maps, skin):
                     position = u + .017*(.5-v) + .005*sin(v*24 + u*9)
                 elif skin == 11:
                     position = u/.48
-                    ramp = ((255,167,25),(255,102,29),(255,55,52),(245,35,100),
-                            (255,48,151),(240,58,194),(207,39,224),(156,54,193))
+                    ramp = BUTTERFLY_GRADIENT_RAMP
                 elif ring:
                     position = .45 * (u / .22) + .55 * (1-v)
                     ramp = ((111,51,206),(182,48,236),(234,51,187),(255,58,138),
