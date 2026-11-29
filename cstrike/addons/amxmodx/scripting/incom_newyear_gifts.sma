@@ -86,7 +86,7 @@ new const SKIN_EXTRA_NAMES[CASE_WEAPON_COUNT][GIFT_EXTRA_SKINS][] = {
     {"Меловой снег", "Медный бор", "Зимняя рябина", "Бумажные снежинки", "Серебряная хвоя", "Латунная гирлянда", "Лиловая мишура", "Алый фейерверк", "Медная шкатулка"},
     {"Мятные звёзды", "Бирюзовый иней", "Мятные леденцы", "Карамельные полосы", "Стеклянные звёзды", "Еловые фонарики", "Розовый серпантин", "Сахарные кристаллы", "Зимний фарфор"},
     {"Синий фарфор", "Звёздный календарь", "Имбирное печенье", "Пряничная улица", "Золотые подвески", "Бордовые веера", "Аметистовые шары", "Серебряный механизм", "Бой курантов"},
-    {"Горная хвоя", "Ледяные контуры", "Снег над елями", "Алые коробки", "Полярная лента", "Кобальтовые сосульки", "Звёздное сияние", "Серебряная метель", "Фонари в зимнем лесу"},
+    {"Горная хвоя", "Ледяные контуры", "Снег над елями", "Алые коробки", "Полярная лента", "Кобальтовые сосульки", "Звёздное сияние", "Серебряная метель", "Новогодняя закалённая сталь"},
     {"Листья падуба", "Имбирная глазурь", "Снежный вечер", "Алые бубенцы", "Сахарные звёздочки", "Кобальтовые игрушки", "Изумрудный атлас", "Ленты в полночь", "Позолоченные игрушки"}
 };
 new const KNIFE_EXTRA_NAMES[][] = {
@@ -195,7 +195,7 @@ public plugin_precache()
             formatex(g_View[index], charsmax(g_View[]), "models/incom/newyear/%s/%s/v_%s_%s.mdl",
                      SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix);
             if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
-                replace(g_View[index], charsmax(g_View[]), ".mdl", "s1.mdl");
+                replace(g_View[index], charsmax(g_View[]), ".mdl", "s2.mdl");
             if (weapon == CASE_WEAPON_AWP)
                 replace(g_View[index], charsmax(g_View[]), ".mdl", rarity == CASE_RARITY_LEGENDARY ? "b2.mdl" : "b1.mdl");
             if (weapon == CASE_WEAPON_BUTTERFLY)
@@ -205,7 +205,7 @@ public plugin_precache()
                 formatex(g_Player[index], charsmax(g_Player[]), "models/incom/newyear/%s/%s/p_%s_%sp%s.mdl",
                          SKIN_FOLDERS[weapon], SKIN_TIERS[rarity], filename, suffix, weapon == CASE_WEAPON_AWP ? "2" : "");
                 if (weapon == CASE_WEAPON_AWP && rarity == CASE_RARITY_LEGENDARY)
-                    replace(g_Player[index], charsmax(g_Player[]), ".mdl", "s1.mdl");
+                    replace(g_Player[index], charsmax(g_Player[]), ".mdl", "s2.mdl");
                 if (weapon == CASE_WEAPON_AWP)
                     replace(g_Player[index], charsmax(g_Player[]), ".mdl", rarity == CASE_RARITY_LEGENDARY ? "b2.mdl" : "b1.mdl");
             }
