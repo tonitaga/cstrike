@@ -5,6 +5,9 @@
 
 #include <incom_case_drops>
 
+// Returns the amount of snowflakes added while the New Year event is enabled.
+native incom_newyear_snowflakes_credit(id, amount);
+
 #define GIFT_MAX_BALANCE 999999
 #define GIFT_BASE_SKINS 28
 #define GIFT_EXTRA_SKINS 9

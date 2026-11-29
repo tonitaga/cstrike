@@ -15,6 +15,7 @@ public plugin_natives()
     register_library("incom_tokens");
     register_native("incom_tokens_balance", "NativeTokenBalance");
     register_native("incom_tokens_limit", "NativeTokenLimit");
+    register_native("incom_tokens_credit", "NativeTokenCredit");
     register_native("incom_tokens_palette_load", "NativePaletteLoad");
     register_native("incom_tokens_palette_commit", "NativePaletteCommit");
     register_native("incom_tokens_case_load", "NativeCaseLoad");
@@ -67,6 +68,21 @@ public NativeTokenBalance(plugin, params)
     get_string(1, key, charsmax(key));
     LoadWallet(key, balance, stamp, queues, owned);
     return balance;
+}
+
+public NativeTokenCredit(plugin, params)
+{
+    new id = get_param(1), amount = get_param(2), key[40];
+    if (amount <= 0 || g_Vault == INVALID_HANDLE || !g_Enabled || !get_pcvar_num(g_Enabled)
+        || !GetTokenKey(id, key, charsmax(key)))
+        return 0;
+
+    new balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
+    LoadWallet(key, balance, stamp, queues, owned);
+    new award = min(amount, max(0, TokenLimit() - balance));
+    if (award)
+        SaveWallet(key, balance + award, stamp, queues, owned);
+    return award;
 }
 
 public NativePaletteLoad(plugin, params)

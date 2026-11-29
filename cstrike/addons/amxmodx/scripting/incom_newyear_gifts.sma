@@ -330,6 +330,12 @@ SetKnifePlayerModelPath(index)
     }
 }
 
+public plugin_natives()
+{
+    register_library("incom_newyear_gifts");
+    register_native("incom_newyear_snowflakes_credit", "NativeCreditSnowflakes");
+}
+
 public plugin_init()
 {
     InitQuests();
@@ -1039,6 +1045,20 @@ bool:GetPlayerKey(id, key[], length)
     get_user_authid(id, key, length);
     return (equali(key, "STEAM_", 6) || equali(key, "VALVE_", 6))
         && contain(key, ":") >= 0 && !equali(key, "STEAM_ID_PENDING");
+}
+
+public NativeCreditSnowflakes(plugin, params)
+{
+    new id = get_param(1), amount = get_param(2), key[40];
+    if (amount <= 0 || !g_Enable || !get_pcvar_num(g_Enable) || !GetPlayerKey(id, key, charsmax(key)))
+        return 0;
+
+    new balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    LoadProfile(key, balance, inventory, cases);
+    new total = GiftAddBalance(balance, min(amount, GIFT_MAX_BALANCE));
+    if (total != balance)
+        SaveProfile(key, total, inventory, cases);
+    return total - balance;
 }
 
 LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])

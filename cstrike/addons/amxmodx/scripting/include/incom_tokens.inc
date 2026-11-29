@@ -13,6 +13,8 @@ enum
 // Token balance, unopened drops and ownership share a single wallet record.
 native incom_tokens_balance(const key[]);
 native incom_tokens_limit();
+// Credits a connected player's wallet and returns the amount added.
+native incom_tokens_credit(id, amount);
 native incom_tokens_palette_load(const key[], queue[], length, &owned);
 native bool:incom_tokens_palette_commit(const key[], delta, const queue[], owned);
 native incom_tokens_case_load(const key[], type, queue[], length, &owned);

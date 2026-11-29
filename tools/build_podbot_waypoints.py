@@ -1,4 +1,4 @@
-"""Generate PODBot waypoints for arena and holiday maps from their BSP collision hulls."""
+"""Generate PODBot waypoints from GoldSrc BSP collision hulls."""
 import argparse
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -10,13 +10,18 @@ from struct import Struct, unpack_from
 ROOT = Path(__file__).resolve().parents[1] / "cstrike"
 TARGETS = ("$2000$_jungle", "$2000$_xmas", "$2002$", "$3000$_b3",
            "35hp_radija", "35hp_xmas", "aim_deagle", "aim_usp",
-           "awp_india", "awp_india_long", "awp_india_xmas", "awp_lego",
-           "de_dust2_2x2", "de_dust2_2x2_xmas", "de_dust2_2x2_xmas_incom", "fy_xmas")
+           "awp_india", "awp_india_long", "awp_india_xmas", "awp_lego", "cs_mansion",
+           "de_dust2_2x2", "de_dust2_2x2_xmas", "de_dust2_2x2_xmas_incom",
+           "de_mirage", "fy_pool_day", "fy_tuscan", "fy_xmas")
 HEADER = Struct("<8sii32s32s")
 WAYPOINT = Struct("<ii3ff4f8h8H24f8iI")
 T, CT, GOAL, LADDER = 1 << 29, 1 << 30, 1 << 4, 1 << 5
 SAFE_CONTENTS = {-1, -3}  # Empty or water; reject solid, sky, slime and lava.
 MAX_NODES = 1024
+# PODBot uses ground-level spawns on these maps. The raised spawns have
+# drop-only access to the arena and cannot be destinations in its route graph.
+PODBOT_SPAWN_CEILINGS = {"$2002$": -150, "$2000$_xmas": 0}
+MAP_GRID_SPACING = {"de_mirage": 56, "de_dust2_2x2_xmas_incom": 64}
 
 
 @dataclass(frozen=True)
@@ -302,6 +307,33 @@ def build(level, spacing):
              sorted(new_index[j] for j in edges[i]&kept)) for i in selected], excluded
 
 
+def connect_mansion_stairs(level, graph):
+    # The two spawn groups are separated by a narrow staircase with 16-unit risers.
+    # A uniform grid skips some steps, so sample the flight and its ground-floor hall.
+    stairs = [(-237.5, y, z) for y, z in (
+        (1, 230), (-31, 222), (-55, 206), (-79, 190), (-103, 174),
+        (-127, 158), (-151, 142), (-175, 126), (-199, 110), (-223, 94),
+    )]
+    stairs.extend([(-212.5, -205, 94), (-112.5, -200, 94), (-12.5, -250, 94),
+                   (62.5, -250, 94), (137.5, -225, 94), (162.5, -225, 86)])
+    anchors = []
+    for endpoint in (stairs[0], stairs[-1]):
+        candidates = (i for i, (point, _, links) in enumerate(graph)
+                      if len(links) < 8 and dist(endpoint, point) < 80 and level.walk(endpoint, point))
+        anchors.append(min(candidates, key=lambda i: dist(endpoint, graph[i][0])))
+
+    first, last = anchors
+    points = [graph[first][0], *stairs, graph[last][0]]
+    if len(graph) + len(stairs) > MAX_NODES or not all(level.walk(a, b) for a, b in zip(points, points[1:])):
+        raise ValueError("No safe staircase between the cs_mansion spawn groups")
+
+    indices = [first, *range(len(graph), len(graph) + len(stairs)), last]
+    graph[first][2].append(indices[1])
+    graph[last][2].append(indices[-2])
+    for i, point in enumerate(stairs, 1):
+        graph.append((point, 0, sorted((indices[i-1], indices[i+1]))))
+
+
 def write(path,graph):
     if len(path.stem.encode())>31:
         raise ValueError("Waypoint map name exceeds format")
@@ -325,10 +357,18 @@ def main():
         if Path(name).name != name:
             raise ValueError(f"Expected a map name: {name}")
         level=Map(ROOT/"maps"/f"{name}.bsp")
+        if name in PODBOT_SPAWN_CEILINGS:
+            level.spawns = [(point, team) for point, team in level.spawns
+                            if point[2] <= PODBOT_SPAWN_CEILINGS[name]]
         candidates=[]
-        for spacing in (75,56,42,32,24):
+        # These layouts need a finer grid to sample the passages between spawns.
+        preferred = MAP_GRID_SPACING.get(name, 75)
+        spacings = dict.fromkeys((preferred, 75, 56, 42, 32, 24))
+        for spacing in spacings:
             try:
                 graph,excluded=build(level,spacing)
+                if name == "cs_mansion":
+                    connect_mansion_stairs(level, graph)
             except ValueError:
                 continue
             candidates.append((excluded,len(graph),graph))

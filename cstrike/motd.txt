@@ -6,6 +6,7 @@
 body{ background:#000; color:#fff; font-family:'Courier New'; margin:10px; }
 .hdr{ color:#f00; font-weight:bold; font-size:22px; }
 .g{ color:#0f0; }
+a{ text-decoration:none; }
 .y{ color:#ff0; }
 .b{ color:#08f; }
 hr{ border:1px solid #444 ; width:60%; }
@@ -17,23 +18,23 @@ hr{ border:1px solid #444 ; width:60%; }
 <br>
 <div class="hdr">INCOMSYSTEM [DEV ZONE] ®</div>
 <br>
-<div>/* Powered by Tonitaga */</div>
-<div class="b">v0.13.0</div>
+<div>/* Автор Tonitaga */</div>
 <br>
-<span class="y">✰ GitHub</span> - <span class="g">github.com/tonitaga/incomsystem_cstrike</span>
-</a>
+<span class="y">✰ GitHub</span> - <a class="g" href="https://github.com/tonitaga/cstrike">github.com/tonitaga/cstrike</a>
 <br>
 <br><hr><br>
-<div class="b">✰ LOOKUP SERVER COMMANDS</div>
+<div class="b">✰ КОМАНДЫ СЕРВЕРА</div>
 <br>
-<div><span class="y">▫ /menu</span> - <span class="g">Lookup server commands</span></div>
+<div><span class="y">▫ /menu</span> - <span class="g">Меню сервера</span></div>
+<div><span class="y">▫ /case</span> - <span class="g">Покупка и открытие кейсов</span></div>
+<div><span class="y">▫ /quests</span> - <span class="g">Задания на карту, день и неделю</span></div>
 <br><hr><br>
-<div class=b>✰ CONTRIBUTORS</div>
+<div class=b>✰ КОНТРИБЬЮТОРЫ</div>
 <br>
 <span class="g">smayl1ks</span>
 <span class="g">e6aluga</span>
 <br><br><hr>
-<div class="ftr">© 2025 INCOMSYSTEM [DEV ZONE] | Powered by Tonitaga</div>
+<div class="ftr">© 2025 INCOMSYSTEM [DEV ZONE]</div>
 </center>
 </body>
 </html>
