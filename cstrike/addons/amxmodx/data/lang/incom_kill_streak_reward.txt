@@ -2,8 +2,12 @@
 INCOM_KILLSTREAK = ^3IncomKillStreak^1
 KILLSTREAK_NOTIFY = Лучшие игроки на ^4%s^1 и ^4%s^1!
 YOUR_BEST_STREAK = Ваша лучшая серия убийств в этой игре - ^4%d^1!
+KILLSTREAK_TOKENS = Серия ^3%d^1. Жетоны ^4+%d^1.
+KILLSTREAK_SNOWFLAKES = Серия ^3%d^1. Снежинки ^4+%d^1.
 
 [en]
 INCOM_KILLSTREAK = ^3IncomKillStreak^1 
 KILLSTREAK_NOTIFY = Best players on ^4%s^1 and ^4%s^1!
 YOUR_BEST_STREAK = Your best killstreak in this game - ^4%d^1!
+KILLSTREAK_TOKENS = Streak ^3%d^1. Tokens ^4+%d^1.
+KILLSTREAK_SNOWFLAKES = Streak ^3%d^1. Snowflakes ^4+%d^1.

@@ -1,0 +1,31 @@
+.contents-mode{overflow-y:auto;background:#111b26;color:#f8f4ee}
+.case-contents{max-width:1060px;margin:0 auto;padding:20px 22px 30px}
+.contents-header{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid #354153}
+.contents-header p{margin:0 0 4px;color:#adbbce;font-size:12px}
+.contents-header h1{color:#fff3d7;font-size:30px;line-height:1.1;letter-spacing:0;text-align:left}
+.contents-count{color:#adbbce;font-size:12px;white-space:nowrap}
+.contents-nav{display:flex;flex-wrap:wrap;margin:9px -3px 3px}
+.contents-nav button{font:inherit;font-size:12px;cursor:pointer;color:#f2eef1;background:#243245;border:1px solid #3b4b63;border-radius:4px;margin:3px;padding:6px 9px}
+.contents-nav button strong{color:#f6d499;margin-left:5px}
+.contents-nav button:focus,.contents-nav button:hover{background:#314660}
+.loot-group{padding-top:18px}
+.loot-group-title{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 9px;font-size:15px;line-height:1.25}
+.loot-group-title small{color:#aab8ca;font-size:11px;font-weight:normal}
+.loot-row{display:block;max-width:100%;overflow-x:auto;overflow-y:hidden;white-space:nowrap;padding-bottom:4px}
+.loot-row:focus{outline:1px solid #7186a0;outline-offset:2px}
+.loot-card{display:inline-block;vertical-align:top;width:148px;margin-right:8px;overflow:hidden;white-space:normal;border:1px solid #344256;border-radius:6px;background:#1b2939}
+.loot-card:last-child{margin-right:0}
+.loot-image{display:block;width:100%;height:auto;background:#2e333c}
+.loot-detail{padding:8px 9px 9px;border-top:2px solid currentColor}
+.loot-weapon{font-size:11px;color:#b7c5d6}
+.loot-name{display:block;margin:2px 0 7px;color:#f6f1ec;line-height:1.2;font-size:14px;overflow-wrap:break-word}
+.loot-meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:4px;row-gap:2px;font-size:11px}
+.loot-odds{font-size:14px;font-variant-numeric:tabular-nums;font-weight:bold;color:#fcf0db}
+.contents-error{color:#d5deec;font-size:14px}
+@media(max-width:480px){
+    .case-contents{padding:12px 12px 18px}
+    .contents-header h1{font-size:24px}
+    .loot-card{width:128px}
+    .loot-meta,.loot-weapon{font-size:10px}
+    .loot-name,.loot-odds{font-size:12px}
+}

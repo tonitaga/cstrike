@@ -4,6 +4,10 @@
 #include <reapi>
 #include <file>
 #include <sqlx>
+#include <incom_tokens>
+#include <incom_newyear_gifts>
+
+#define TASK_STREAK_ITEMS 15400
 
 #define SUPPORT_MOLOTOV    1
 #define SUPPORT_HEALTHNADE 1
@@ -39,10 +43,16 @@ new       amx_incom_kill_streak_reward_block_health_on_knife_maps;
 new g_Kills[33] = { 0, ... };
 new g_MaxKills[33] = { 0, ... };
 
-new Array:g_KillStreakAmounts;		 ///< Массив с серией убийств
-new Array:g_KillStreakRewardItems;	 ///< Массив с наградой в виде "Item" за серию убийств
-new Array:g_KillStreakRewardHealth;	 ///< Массив с наградой в виде "HP" за серию убийств
-new Array:g_KillStreakRewardArmor;	 ///< Массив с наградой в виде "Брони" за серию убийств
+enum _:StreakReward
+{
+	RewardKills,
+	RewardItem[32],
+	RewardHealth,
+	RewardArmor,
+	RewardTokens,
+	RewardSnowflakes
+};
+new Array:g_Rewards;
 
 new const MOLOTOV_GRENADE[] = "weapon_molotovgrenade"; ///< Фиктивное наименование для гранаты "Молотов"
 new const HEALTH_GRENADE[]  = "weapon_healthgrenade";  ///< Фиктивное наименование для гранаты "Хилка"
@@ -78,11 +88,23 @@ new const MAP_STREAK = 2;
 ///> ID таски для уведомления клиентов
 new g_NotifyTaskId = 15382;
 
+public plugin_natives()
+{
+	set_native_filter("FilterCurrencyNatives");
+}
+
+public FilterCurrencyNatives(const name[], index, trap)
+{
+	if (!trap && (equal(name, "incom_tokens_credit") || equal(name, "incom_newyear_snowflakes_credit")))
+		return PLUGIN_HANDLED;
+	return PLUGIN_CONTINUE;
+}
+
 public plugin_init()
 {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 
-	register_event("DeathMsg", "HandleDeathEvent", "a", "1>0");
+	register_event("DeathMsg", "HandleDeathEvent", "a");
 
 	register_clcmd(MAP_STREAK_COMMAND_SAY, "OnMapStreakCommand")
 	register_clcmd(MAP_STREAK_COMMAND_SAY_TEAM, "OnMapStreakCommand")
@@ -152,7 +174,7 @@ public plugin_precache()
 	new configDir[256];
 	get_configsdir(configDir, charsmax(configDir));
 
-	CreateArrays();
+	g_Rewards = ArrayCreate(StreakReward);
 	PrecacheKillStreakConfig(configDir);
 	PrecacheKillStreakMotdFile(configDir);
 
@@ -166,7 +188,7 @@ public plugin_end()
 		SQL_FreeHandle(g_DbHandle);
 	}
 
-	DestroyArrays();
+	ArrayDestroy(g_Rewards);
 }
 
 public client_connect(playerId)
@@ -177,6 +199,7 @@ public client_connect(playerId)
 
 public client_disconnected(playerId)
 {
+	remove_task(TASK_STREAK_ITEMS + playerId);
 	if (!amx_incom_kill_streak_enable)
 	{
 		return;
@@ -199,67 +222,76 @@ public NotifyAboutKillStreakCommands()
 
 public HandleDeathEvent()
 {
+	new victimId = read_data(2);
+	remove_task(TASK_STREAK_ITEMS + victimId);
 	if (!amx_incom_kill_streak_enable)
 	{
+		ResetKillStreak(victimId);
 		return;
 	}
 
 	new killerId = read_data(1);
-	new victimId = read_data(2);
-
-	// Обрабатываем убийцу только если он жив и не самоубийство
-	if (killerId != victimId && is_user_connected(killerId) && is_user_alive(killerId))
-	{
-		IncreaseKillStreak(killerId);
-
-		// Выдаем награды только если они включены
-		if (amx_incom_kill_streak_reward_enable)
-		{
-			// Используем небольшую задержку для выдачи награды
-			set_task(0.25, "HandleKillStreak", killerId);
-		}
-	}
-
 	SavePlayerKillStreak(victimId);
 	ResetKillStreak(victimId);
+
+	if (killerId < 1 || killerId > MaxClients || killerId == victimId || !is_user_alive(killerId)
+		|| is_user_bot(killerId) || is_user_bot(victimId) || is_user_hltv(victimId))
+		return;
+
+	new TeamName:killerTeam = get_member(killerId, m_iTeam);
+	new TeamName:victimTeam = get_member(victimId, m_iTeam);
+	if (!((killerTeam == TEAM_CT && victimTeam == TEAM_TERRORIST)
+		|| (killerTeam == TEAM_TERRORIST && victimTeam == TEAM_CT)))
+		return;
+
+	IncreaseKillStreak(killerId);
+	RewardKillStreak(killerId, GetKillStreak(killerId));
 }
 
-public HandleKillStreak(playerId)
+stock RewardKillStreak(playerId, kills)
 {
-	if (!is_user_connected(playerId) || !is_user_alive(playerId))
+	new reward[StreakReward], tokenAward, snowflakeAward;
+	new size = ArraySize(g_Rewards);
+	for (new i; i < size; i++)
 	{
-		return;
-	}
+		ArrayGetArray(g_Rewards, i, reward);
+		if (reward[RewardKills] != kills)
+			continue;
 
-	new currentKills = GetKillStreak(playerId);
-	new rewardsCount = ArraySize(g_KillStreakAmounts);
-
-	for (new i = 0; i < rewardsCount; ++i)
-	{
-		new requiredKills = ArrayGetCell(g_KillStreakAmounts, i);
-		if (currentKills == requiredKills)
+		if (reward[RewardTokens] && LibraryExists("incom_tokens", LibType_Library))
+			tokenAward += incom_tokens_credit(playerId, reward[RewardTokens]);
+		if (reward[RewardSnowflakes] && LibraryExists("incom_newyear_gifts", LibType_Library))
+			snowflakeAward += incom_newyear_snowflakes_credit(playerId, reward[RewardSnowflakes]);
+		if (amx_incom_kill_streak_reward_enable && (reward[RewardItem][0] || reward[RewardHealth] || reward[RewardArmor]))
 		{
-			new rewardItem[32];
-			ArrayGetString(g_KillStreakRewardItems, i, rewardItem, charsmax(rewardItem));
-
-			if (!equal(rewardItem, ""))
-			{
-				GiveRewardItem(playerId, rewardItem);
-			}
-
-			new rewardHealth = ArrayGetCell(g_KillStreakRewardHealth, i);
-			if (rewardHealth != 0)
-			{
-				GiveRewardHealth(playerId, rewardHealth);
-			}
-
-			new rewardArmor = ArrayGetCell(g_KillStreakRewardArmor, i);
-			if (rewardArmor != 0)
-			{
-				GiveRewardArmor(playerId, rewardArmor);
-			}
+			new row[1];
+			row[0] = i;
+			set_task(0.25, "GiveKillStreakItems", TASK_STREAK_ITEMS + playerId, row, sizeof(row));
 		}
 	}
+
+	if (tokenAward)
+		client_print_color(playerId, print_team_default, "[%L] %L", playerId, "INCOM_KILLSTREAK",
+			playerId, "KILLSTREAK_TOKENS", kills, tokenAward);
+	if (snowflakeAward)
+		client_print_color(playerId, print_team_default, "[%L] %L", playerId, "INCOM_KILLSTREAK",
+			playerId, "KILLSTREAK_SNOWFLAKES", kills, snowflakeAward);
+}
+
+public GiveKillStreakItems(const row[], taskId)
+{
+	new playerId = taskId - TASK_STREAK_ITEMS;
+	if (!amx_incom_kill_streak_enable || !amx_incom_kill_streak_reward_enable || !is_user_alive(playerId))
+		return;
+
+	new reward[StreakReward];
+	ArrayGetArray(g_Rewards, row[0], reward);
+	if (reward[RewardItem][0])
+		GiveRewardItem(playerId, reward[RewardItem]);
+	if (reward[RewardHealth])
+		GiveRewardHealth(playerId, reward[RewardHealth]);
+	if (reward[RewardArmor])
+		GiveRewardArmor(playerId, reward[RewardArmor]);
 }
 
 stock GiveRewardItem(playerId, const rewardItem[])
@@ -364,28 +396,35 @@ stock PrecacheKillStreakConfig(configDir[])
 	new rewardItem[32];
 	new rewardHealth[16];
 	new rewardArmor[16];
+	new tokens[16], snowflakes[16];
 
 	new lineNumber = 0;
 	while (!feof(file))
 	{
 		++lineNumber;
 		fgets(file, line, charsmax(line));
+		trim(line);
 
 		if (!line[0] || line[0] == ';' || line[0] == '^n')
 		{
 			continue;
 		}
 
-		if (parse(line, killstreak, charsmax(killstreak), rewardItem, charsmax(rewardItem), rewardHealth, charsmax(rewardHealth), rewardArmor, charsmax(rewardArmor)) >= 1)
+		new fields = parse(line, killstreak, charsmax(killstreak), rewardItem, charsmax(rewardItem),
+			rewardHealth, charsmax(rewardHealth), rewardArmor, charsmax(rewardArmor),
+			tokens, charsmax(tokens), snowflakes, charsmax(snowflakes));
+		new kills = fields ? str_to_num(killstreak) : 0;
+		if (kills > 0)
 		{
-			new kills  = str_to_num(killstreak);
-			new health = str_to_num(rewardHealth);
-			new armor  = str_to_num(rewardArmor);
-
-			ArrayPushCell(g_KillStreakAmounts, kills);
-			ArrayPushString(g_KillStreakRewardItems, rewardItem);
-			ArrayPushCell(g_KillStreakRewardHealth, health);
-			ArrayPushCell(g_KillStreakRewardArmor, armor);
+			new reward[StreakReward];
+			reward[RewardKills] = kills;
+			if (fields >= 2)
+				copy(reward[RewardItem], charsmax(rewardItem), rewardItem);
+			reward[RewardHealth] = fields >= 3 ? max(0, str_to_num(rewardHealth)) : 0;
+			reward[RewardArmor] = fields >= 4 ? max(0, str_to_num(rewardArmor)) : 0;
+			reward[RewardTokens] = fields >= 5 ? max(0, str_to_num(tokens)) : 0;
+			reward[RewardSnowflakes] = fields >= 6 ? max(0, str_to_num(snowflakes)) : 0;
+			ArrayPushArray(g_Rewards, reward);
 		}
 		else
 		{
@@ -394,7 +433,7 @@ stock PrecacheKillStreakConfig(configDir[])
 	}
 
 	fclose(file);
-	server_print("[IncomKillStreak] Load %d rewards from configuration file", ArraySize(g_KillStreakAmounts));
+	server_print("[IncomKillStreak] Load %d rewards from configuration file", ArraySize(g_Rewards));
 }
 
 stock PrecacheKillStreakMotdFile(configDir[])
@@ -436,29 +475,6 @@ stock PrecacheKillStreakMotdFile(configDir[])
 	
 	server_print("[IncomKillStreak] MOTD file loaded successfully: %s", motdFile);
 	server_print("[IncomKillStreak] Content length: %d characters", len);
-}
-
-stock CreateArrays()
-{
-	g_KillStreakAmounts		 = ArrayCreate();
-	g_KillStreakRewardItems	 = ArrayCreate(32);
-	g_KillStreakRewardHealth = ArrayCreate();
-	g_KillStreakRewardArmor	 = ArrayCreate();
-}
-
-stock DestroyArrays()
-{
-	if (g_KillStreakAmounts != Invalid_Array)
-		ArrayDestroy(g_KillStreakAmounts);
-
-	if (g_KillStreakRewardItems != Invalid_Array)
-		ArrayDestroy(g_KillStreakRewardItems);
-
-	if (g_KillStreakRewardHealth != Invalid_Array)
-		ArrayDestroy(g_KillStreakRewardHealth);
-
-	if (g_KillStreakRewardArmor != Invalid_Array)
-		ArrayDestroy(g_KillStreakRewardArmor);
 }
 
 stock GetKillStreak(playerId)

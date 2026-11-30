@@ -244,7 +244,13 @@ public client_disconnected(id)
 
 public CSGameRules_DeathNotice(const victim, const killer, pevInflictor)
 {
+	if (is_user_connected(victim) && cvar[CVAR_BONUS_ENABLE] && get_pcvar_num(cvar[CVAR_BONUS_ENABLE])
+		&& get_pcvar_num(cvar[CVAR_ANEW_REST]) == 1)
+		arrayset(g_Players[victim],0,STREAK_OPT);
+
 	if(!(0 < killer <= MaxClients) || killer == victim || !is_user_connected(victim) || !is_user_connected(killer))
+		return;
+	if(is_user_bot(victim) || is_user_bot(killer))
 		return;
 
 	if(!get_pcvar_num(cvar[CVAR_XP_FFA]) && (get_member(killer, m_iTeam) == get_member(victim, m_iTeam)))
@@ -256,6 +262,8 @@ public CSGameRules_DeathNotice(const victim, const killer, pevInflictor)
 		aes_add_player_exp_f(killer,get_pcvar_float(cvar[CVAR_XP_KILL]));
 
 	aes_add_player_exp_f(victim,get_pcvar_float(cvar[CVAR_XP_DEATH]));
+	if (get_member(victim, m_bIsVIP) && get_member(killer, m_iTeam) != get_member(victim, m_iTeam))
+		addExp(killer,CVAR_XP_VIP_KILLED);
 
 	// бонусы не включены или временно не работают
 	if(!cvar[CVAR_BONUS_ENABLE] || !get_pcvar_num(cvar[CVAR_BONUS_ENABLE]))
@@ -282,9 +290,6 @@ public CSGameRules_DeathNotice(const victim, const killer, pevInflictor)
 		g_Players[killer][STREAK_HE]++;
 		bonusPoints += get_current_player_bonuses(killer,heArrSize,3,g_BonusCvars[HE_ARRAY]);
 	}
-
-	if(get_pcvar_num(cvar[CVAR_ANEW_REST]) == 1)
-		arrayset(g_Players[victim],0,STREAK_OPT);
 
 	if(bonusPoints)
 	{
@@ -327,7 +332,6 @@ public CBasePlayer_AddAccount(const id, amount, RewardType:type, bool:bTrackChan
 	  case RT_HOSTAGE_TOOK:addExp(id,CVAR_XP_HOST_GOT);
 	  case RT_HOSTAGE_RESCUED:addExp(id,CVAR_XP_HOST_RESCUE);
 	  case RT_HOSTAGE_KILLED:addExp(id,CVAR_XP_HOST_KILL);
-	  case RT_VIP_KILLED:addExp(id,CVAR_XP_VIP_KILLED);
 	  case RT_VIP_RESCUED_MYSELF:addExp(id,CVAR_XP_VIP_ESCAPED);
 	}
 }
