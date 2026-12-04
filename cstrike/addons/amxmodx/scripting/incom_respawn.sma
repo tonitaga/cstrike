@@ -84,6 +84,7 @@ public plugin_init()
 
 	RegisterHam(Ham_TakeDamage, "player", "OnPlayerTakeDamage");
 	RegisterHookChain(RG_CBasePlayer_OnSpawnEquip, "CBasePlayer_OnSpawnEquip_Post", true);
+	RegisterHookChain(RG_CBasePlayer_Killed, "CBasePlayer_Killed_Post", true);
 
 	register_dictionary("incom_respawn.txt");
 }
@@ -218,15 +219,26 @@ public NotifyAboutWeaponSelect()
 public OnPlayerDeath()
 {
 	if (get_pcvar_num(g_RespawnEnabled))
-	{
-		new deadPlayerId = read_data(2);
+		SchedulePlayerRespawn(read_data(2));
+}
 
-		new playerData[1];
-		playerData[0] = deadPlayerId;
+public CBasePlayer_Killed_Post(playerId, attacker, gibType)
+{
+	if (get_pcvar_num(g_RespawnEnabled))
+		SchedulePlayerRespawn(playerId);
+}
 
-		new Float:respawnAfter = get_pcvar_float(g_RespawnTime);
-		set_task(respawnAfter, "RespawnPlayerTask", deadPlayerId, playerData, sizeof(playerData));
-	}
+SchedulePlayerRespawn(playerId)
+{
+	if (playerId < 1 || playerId > MaxClients || !is_user_connected(playerId)
+		|| is_user_alive(playerId) || cs_get_user_team(playerId) == CS_TEAM_SPECTATOR
+		|| task_exists(playerId))
+		return;
+
+	new playerData[1];
+	playerData[0] = playerId;
+	new Float:respawnAfter = get_pcvar_float(g_RespawnTime);
+	set_task(respawnAfter, "RespawnPlayerTask", playerId, playerData, sizeof(playerData));
 }
 
 public RespawnPlayerTask(playerData[])
