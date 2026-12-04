@@ -23,6 +23,13 @@ stock Float:CaseMotdEase(Float:progress)
     return 0.14 * progress + 0.86 * (1.0 - left * left * left);
 }
 
+// Upgrade wheel: explosive start, glide to a stop (quartic ease-out).
+stock Float:UpgradeEase(Float:progress)
+{
+    new Float:left = 1.0 - progress;
+    return 1.0 - left * left * left * left;
+}
+
 stock bool:CaseRevealIsPublic(rarity)
 {
     return rarity >= CASE_RARITY_EPIC && rarity <= CASE_RARITY_LEGENDARY;

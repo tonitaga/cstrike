@@ -33,6 +33,12 @@
 #define CASE_VIEW_CONTENTS -1
 #define CASE_RESULT_HOLD 1.85
 #define COLLECTION_MODEL_LAST_INDEX 511
+#define TASK_UPGRADE_REVEAL 6600
+#define UPGRADE_SPIN_MS 8000
+#define UPGRADE_LANDING_TIME 0.35
+#define UPGRADE_MULTIPLIER_COUNT 5
+#define UPGRADE_FULL_TURNS 8
+#define UPGRADE_TICK_DEG 30
 
 enum
 {
@@ -80,6 +86,10 @@ new const CASE_TYPES[CASE_TYPE_COUNT + TOKEN_CASE_COUNT][CaseType] = {
 };
 new const CASE_ALPHABET[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
 new const CASE_BATCH_QUANTITIES[] = {1, 2, CASE_BATCH_MAX};
+
+// Fair odds: the win chance equals 1 / multiplier. Multipliers are stored as hundredths.
+new const UPGRADE_MULTIPLIERS[UPGRADE_MULTIPLIER_COUNT] = {150, 200, 500, 1000, 2500};
+new const UPGRADE_WIN_WEIGHTS[UPGRADE_MULTIPLIER_COUNT] = {6667, 5000, 2000, 1000, 400};
 
 new const PALETTE_NAMES[PALETTE_SKIN_COUNT][] = {
     "Графит", "Олива", "Песок", "Кобальт", "Бирюза", "Фуксия",
@@ -170,6 +180,12 @@ new g_OldView[MAX_PLAYERS + 1][128], g_OldPlayer[MAX_PLAYERS + 1][128];
 new g_InventoryAction[MAX_PLAYERS + 1], g_InventoryWeapon[MAX_PLAYERS + 1];
 new g_InventorySkin[MAX_PLAYERS + 1], g_InventoryTarget[MAX_PLAYERS + 1], g_InventoryQuote[MAX_PLAYERS + 1];
 new Float:g_LastKill[MAX_PLAYERS + 1][MAX_PLAYERS + 1];
+new g_UpgradeCurrency[MAX_PLAYERS + 1], g_UpgradeWeapon[MAX_PLAYERS + 1], g_UpgradeSkin[MAX_PLAYERS + 1];
+new g_UpgradeMultiplier[MAX_PLAYERS + 1], g_UpgradeStake[MAX_PLAYERS + 1], g_UpgradeWin[MAX_PLAYERS + 1];
+new g_UpgradeResult[MAX_PLAYERS + 1], g_UpgradeStep[MAX_PLAYERS + 1], g_UpgradeBalance[MAX_PLAYERS + 1];
+new g_UpgradeSector[MAX_PLAYERS + 1], g_UpgradeTargetDeg[MAX_PLAYERS + 1], g_UpgradeTotalDeg[MAX_PLAYERS + 1];
+new bool:g_Upgrading[MAX_PLAYERS + 1];
+new Float:g_UpgradeDeadline[MAX_PLAYERS + 1];
 
 public plugin_precache()
 {
@@ -1296,6 +1312,7 @@ public client_disconnected(id)
     g_InventorySkin[id] = -1;
     g_InventoryTarget[id] = 0;
     g_InventoryQuote[id] = -1;
+    ResetUpgradeState(id);
     ResetSkinFallback(id);
     for (new other = 1; other <= MaxClients; other++)
     {
@@ -1562,6 +1579,8 @@ public SelectCaseEvent(id, menu, item)
         return PLUGIN_HANDLED;
     if (equal(data, "skins"))
         return ShowCollection(id);
+    if (equal(data, "upgrade"))
+        return ShowUpgradeWeapons(id);
     return ShowCaseGroup(id, str_to_num(data));
 }
 
@@ -1703,6 +1722,7 @@ SelectCaseEvents(id)
         num_to_str(event, data, charsmax(data));
         menu_additem(menu, CASE_EVENTS[event], data);
     }
+    menu_additem(menu, "\yАпгрейд скина", "upgrade");
     menu_additem(menu, "\wМои скины", "skins");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
@@ -2380,6 +2400,420 @@ SkinWeaponLabel(index, label[], size)
     }
     else
         copy(label, size, WEAPON_NAMES[weapon]);
+}
+
+// ===== Universal skin upgrade =====
+
+enum
+{
+    UPGRADE_CURRENCY_SNOWFLAKES,
+    UPGRADE_CURRENCY_TOKENS
+};
+
+// The single place that maps a collection skin to its wager currency. New case groups
+// plug in here together with InventorySaleValue and the profile ownership they share.
+UpgradeSkinCurrency(skin)
+{
+    return skin >= GIFT_WINTER_SKINS ? UPGRADE_CURRENCY_TOKENS : UPGRADE_CURRENCY_SNOWFLAKES;
+}
+
+ResetUpgradeState(id)
+{
+    remove_task(TASK_UPGRADE_REVEAL + id);
+    g_Upgrading[id] = false;
+    g_UpgradeCurrency[id] = -1;
+    g_UpgradeWeapon[id] = -1;
+    g_UpgradeSkin[id] = -1;
+    g_UpgradeMultiplier[id] = -1;
+    g_UpgradeStake[id] = 0;
+    g_UpgradeWin[id] = 0;
+    g_UpgradeResult[id] = 0;
+}
+
+UpgradeOwnsSkin(const inventory[GIFT_COLLECTION_SIZE], skin)
+{
+    return inventory[skin] != 0;
+}
+
+UpgradeBalanceRoom(currency, const key[], balance)
+{
+    if (currency == UPGRADE_CURRENCY_TOKENS)
+        return max(0, incom_tokens_limit() - incom_tokens_balance(key));
+    return max(0, GIFT_MAX_BALANCE - balance);
+}
+
+UpgradeCurrencyUnit(currency, label[], length)
+{
+    copy(label, length, currency == UPGRADE_CURRENCY_TOKENS ? "жетонов" : "снежинок");
+}
+
+// Full payout (stake * multiplier) rounded in the player's favour, minus the kept skin.
+UpgradeWinAmount(stake, index)
+{
+    return (stake * UPGRADE_MULTIPLIERS[index] + 99) / 100 - stake;
+}
+
+UpgradeMultiplierLabel(index, label[], length)
+{
+    new mult = UPGRADE_MULTIPLIERS[index];
+    if (mult % 100 == 0)
+        formatex(label, length, "x%d", mult / 100);
+    else
+        formatex(label, length, "x%d.%d", mult / 100, mult % 100 / 10);
+}
+
+UpgradeChanceLabel(index, label[], length)
+{
+    new weight = UPGRADE_WIN_WEIGHTS[index];
+    if (weight % 100 == 0)
+        formatex(label, length, "%d%%", weight / 100);
+    else
+        formatex(label, length, "%d.%02d%%", weight / 100, weight % 100);
+}
+
+public ShowUpgradeWeapons(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+
+    g_UpgradeCurrency[id] = -1;
+    g_UpgradeWeapon[id] = -1;
+    g_UpgradeSkin[id] = -1;
+    new title[96];
+    formatex(title, charsmax(title), "\yАпгрейд скина^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectUpgradeWeapon");
+    menu_setprop(menu, MPROP_PERPAGE, 6);
+    new info[5], count;
+    for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            if (UpgradeOwnsSkin(inventory, CollectionVariantIndex(weapon, variant)))
+            {
+                num_to_str(weapon, info, charsmax(info));
+                menu_additem(menu, WEAPON_NAMES[weapon], info);
+                count++;
+                break;
+            }
+        }
+    }
+    if (!count)
+        menu_addtext2(menu, "Нет скинов для апгрейда.");
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeWeapon(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return OpenCaseMenu(id);
+    return ShowUpgradeSkins(id, str_to_num(info));
+}
+
+public ShowUpgradeSkins(id, weapon)
+{
+    if (weapon < 0 || weapon >= sizeof SKIN_WEAPONS)
+        return ShowUpgradeWeapons(id);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    g_UpgradeWeapon[id] = weapon;
+
+    new title[112];
+    formatex(title, charsmax(title), "\yАпгрейд · %s^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             WEAPON_NAMES[weapon], balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectUpgradeSkin");
+    menu_setprop(menu, MPROP_PERPAGE, weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4);
+    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    new name[168], info[8], unit[12], count;
+    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            new skin = CollectionVariantIndex(weapon, variant), rarity = GiftSkinRarity(skin);
+            if (rarity != tier || !UpgradeOwnsSkin(inventory, skin))
+                continue;
+            new label[24];
+            SkinWeaponLabel(skin, label, charsmax(label));
+            UpgradeCurrencyUnit(UpgradeSkinCurrency(skin), unit, charsmax(unit));
+            formatex(name, charsmax(name), "%s[%s]\w %s%s%s%s \y· %d %s",
+                     colors[rarity], RARITY_NAMES[rarity], label, label[0] ? " · " : "",
+                     g_SkinNames[skin], CollectionSkinRetired(skin) ? " \d[Архив]" : "",
+                     InventorySaleValue(skin), unit);
+            num_to_str(skin, info, charsmax(info));
+            menu_additem(menu, name, info);
+            count++;
+        }
+    }
+    if (!count)
+    {
+        menu_destroy(menu);
+        return ShowUpgradeWeapons(id);
+    }
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeSkin(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowUpgradeWeapons(id);
+
+    new skin = str_to_num(info);
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+    g_UpgradeSkin[id] = skin;
+    g_UpgradeCurrency[id] = UpgradeSkinCurrency(skin);
+    return ShowUpgradeMultipliers(id);
+}
+
+public ShowUpgradeMultipliers(id)
+{
+    new skin = g_UpgradeSkin[id], currency = g_UpgradeCurrency[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || currency < UPGRADE_CURRENCY_SNOWFLAKES
+        || currency > UPGRADE_CURRENCY_TOKENS)
+        return ShowUpgradeWeapons(id);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    if (!UpgradeOwnsSkin(inventory, skin))
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+
+    new stake = InventorySaleValue(skin);
+    if (stake <= 0)
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+    g_UpgradeStake[id] = stake;
+    new room = UpgradeBalanceRoom(currency, key, balance);
+
+    new title[168], unit[12], label[24];
+    UpgradeCurrencyUnit(currency, unit, charsmax(unit));
+    SkinWeaponLabel(skin, label, charsmax(label));
+    formatex(title, charsmax(title), "\yАпгрейд · %s%s%s^n\wСтавка: \y%d %s \w| Баланс: \y%d %s",
+             label, label[0] ? " · " : "", g_SkinNames[skin], stake, unit,
+             currency == UPGRADE_CURRENCY_TOKENS ? incom_tokens_balance(key) : balance, unit);
+    new menu = CreateWinterMenu(title, "SelectUpgradeMultiplier");
+    new data[8], item[96], chance[12], multLabel[8];
+    for (new i; i < UPGRADE_MULTIPLIER_COUNT; i++)
+    {
+        new win = UpgradeWinAmount(stake, i);
+        UpgradeMultiplierLabel(i, multLabel, charsmax(multLabel));
+        UpgradeChanceLabel(i, chance, charsmax(chance));
+        num_to_str(UPGRADE_MULTIPLIERS[i], data, charsmax(data));
+        if (win <= room)
+            formatex(item, charsmax(item), "\w%s \d· \y%s \d→ \y+%d %s", multLabel, chance, win, unit);
+        else
+            formatex(item, charsmax(item), "\d%s · %s → +%d %s (нет места)", multLabel, chance, win, unit);
+        menu_additem(menu, item, data);
+    }
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeMultiplier(id, menu, item)
+{
+    new data[8], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(data, "back"))
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+
+    new mult = str_to_num(data), index = -1;
+    for (new i; i < UPGRADE_MULTIPLIER_COUNT; i++)
+    {
+        if (UPGRADE_MULTIPLIERS[i] == mult)
+        {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0)
+        return PLUGIN_HANDLED;
+    if (g_Upgrading[id])
+    {
+        client_print_color(id, print_team_red, "^4[Апгрейд]^1 Дождись окончания ^3текущей рулетки^1.");
+        return PLUGIN_HANDLED;
+    }
+
+    new skin = g_UpgradeSkin[id], currency = g_UpgradeCurrency[id];
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)) || skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowUpgradeWeapons(id);
+    LoadProfile(key, balance, inventory, cases);
+    if (!UpgradeOwnsSkin(inventory, skin))
+    {
+        client_print_color(id, print_team_red, "^4[Апгрейд]^1 Этого скина больше нет в инвентаре.");
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+    }
+
+    new stake = InventorySaleValue(skin);
+    new win = UpgradeWinAmount(stake, index);
+    if (win > UpgradeBalanceRoom(currency, key, balance))
+        return ShowUpgradeMultipliers(id);
+
+    new bool:success = random_num(0, 9999) < UPGRADE_WIN_WEIGHTS[index];
+    if (currency == UPGRADE_CURRENCY_TOKENS)
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new queue[CASE_STOCK_MAX + 1], owned;
+        incom_tokens_case_load(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (success)
+        {
+            if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, win, queue, owned))
+            {
+                client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось начислить выигрыш. Попробуй ещё раз.");
+                return ShowUpgradeMultipliers(id);
+            }
+            balance = incom_tokens_balance(key);
+        }
+        else
+        {
+            owned &= ~(1 << (skin - TokenCaseFirstSkin(type)));
+            if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, 0, queue, owned))
+            {
+                client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось сохранить результат. Попробуй ещё раз.");
+                return ShowUpgradeMultipliers(id);
+            }
+            inventory[skin] = 0;
+        }
+    }
+    else
+    {
+        if (success)
+            balance = GiftAddBalance(balance, win);
+        else
+            inventory[skin]--;
+        SaveProfile(key, balance, inventory, cases);
+        if (!success && !inventory[skin])
+            ClearRemovedSkinSelection(id, key, skin);
+    }
+
+    incom_case_stats_add(id, 0, success && currency == UPGRADE_CURRENCY_SNOWFLAKES ? win : 0,
+                         success && currency == UPGRADE_CURRENCY_TOKENS ? win : 0, 0, 0);
+
+    g_UpgradeMultiplier[id] = index;
+    g_UpgradeStake[id] = stake;
+    g_UpgradeWin[id] = win;
+    g_UpgradeResult[id] = success;
+    g_UpgradeBalance[id] = balance;
+    StartUpgradeReveal(id);
+    return PLUGIN_HANDLED;
+}
+
+// The roll is decided and saved before the MOTD opens; the page only replays the outcome.
+StartUpgradeReveal(id)
+{
+    new sector = 360 * UPGRADE_WIN_WEIGHTS[g_UpgradeMultiplier[id]] / 10000;
+    new target;
+    if (g_UpgradeResult[id])
+        target = sector ? random_num(sector / 8, sector * 7 / 8) : 0;
+    else
+    {
+        new rest = 360 - sector;
+        target = sector + random_num(rest / 8, rest * 7 / 8);
+    }
+    g_UpgradeSector[id] = sector;
+    g_UpgradeTargetDeg[id] = target;
+    g_UpgradeTotalDeg[id] = UPGRADE_FULL_TURNS * 360 + target;
+    g_Upgrading[id] = true;
+    g_UpgradeStep[id] = -1;
+    g_UpgradeDeadline[id] = get_gametime() + UPGRADE_LANDING_TIME + float(UPGRADE_SPIN_MS) / 1000.0;
+    if (ShowUpgradeScene(id))
+        set_task(0.1, "UpgradeMotdTick", TASK_UPGRADE_REVEAL + id);
+    else
+        set_task(UPGRADE_LANDING_TIME + float(UPGRADE_SPIN_MS) / 1000.0,
+                 "UpgradeTextResult", TASK_UPGRADE_REVEAL + id);
+}
+
+bool:ShowUpgradeScene(id)
+{
+    new url[256], address[511];
+    if (!GetCaseMotdUrl(url, charsmax(url)))
+        return false;
+    // Only the outcome and the win-chance wedge travel to the page; it picks its own
+    // random stop point inside the outcome sector so the spin always looks surprising.
+    formatex(address, charsmax(address),
+             "%s%cupgradeview=1&turn=%d-%d#!upgrade;%d;%d;%d;%d;%d;%d;%d;%d;%d",
+             url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
+             g_UpgradeSkin[id], g_UpgradeStake[id], UPGRADE_MULTIPLIERS[g_UpgradeMultiplier[id]],
+             g_UpgradeResult[id], g_UpgradeWin[id], g_UpgradeBalance[id], UPGRADE_SPIN_MS,
+             g_UpgradeSector[id], g_UpgradeCurrency[id] == UPGRADE_CURRENCY_TOKENS);
+    show_motd(id, address, "Апгрейд скина");
+    return true;
+}
+
+public UpgradeTextResult(taskId)
+{
+    new id = taskId - TASK_UPGRADE_REVEAL;
+    if (g_Upgrading[id] && is_user_connected(id))
+        FinishUpgradeReveal(id);
+}
+
+public UpgradeMotdTick(taskId)
+{
+    new id = taskId - TASK_UPGRADE_REVEAL;
+    if (!g_Upgrading[id] || !is_user_connected(id))
+        return;
+
+    new Float:remaining = g_UpgradeDeadline[id] - get_gametime();
+    if (remaining <= 0.0)
+    {
+        FinishUpgradeReveal(id);
+        return;
+    }
+
+    new Float:duration = float(UPGRADE_SPIN_MS) / 1000.0;
+    new position = floatround(UpgradeEase(floatclamp(1.0 - remaining / duration, 0.0, 1.0))
+                              * float(g_UpgradeTotalDeg[id]));
+    if (position / UPGRADE_TICK_DEG != g_UpgradeStep[id])
+    {
+        g_UpgradeStep[id] = position / UPGRADE_TICK_DEG;
+        rh_emit_sound2(id, id, CHAN_ITEM, CASE_TICK, 0.65, ATTN_NONE);
+    }
+    set_task(0.1, "UpgradeMotdTick", taskId);
+}
+
+FinishUpgradeReveal(id)
+{
+    g_Upgrading[id] = false;
+    PrintUpgradeResult(id);
+}
+
+PrintUpgradeResult(id)
+{
+    new skin = g_UpgradeSkin[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return;
+    new label[24], unit[12];
+    SkinWeaponLabel(skin, label, charsmax(label));
+    UpgradeCurrencyUnit(UpgradeSkinCurrency(skin), unit, charsmax(unit));
+    if (g_UpgradeResult[id])
+        client_print_color(id, WinterRarityColor(GiftSkinRarity(skin)),
+                           "^4[Апгрейд]^1 Получилось! ^3[%s]^1 %s%s%s → ^4+%d^1 %s. Баланс: ^3%d^1.",
+                           RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "",
+                           g_SkinNames[skin], g_UpgradeWin[id], unit, g_UpgradeBalance[id]);
+    else
+        client_print_color(id, print_team_red,
+                           "^4[Апгрейд]^1 Не получилось. Ставка ^3[%s]^1 %s%s%s ^1(%d %s) потеряна.",
+                           RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "",
+                           g_SkinNames[skin], g_UpgradeStake[id], unit);
 }
 
 public ShowCollection(id)

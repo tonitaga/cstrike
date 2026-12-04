@@ -17,6 +17,7 @@ try {
         'motd/newyear/contents.css',
         'motd/newyear/contents.js',
         'motd/newyear/reveal.js',
+        'motd/newyear/upgrade.js',
         'sound/incom/newyear/case_tick.wav'
     )
     foreach ($path in $required) {
@@ -77,7 +78,7 @@ try {
         throw "HFS did not serve $probe ($lastError)"
     }
 
-    foreach ($path in @('motd/newyear/catalog.js','motd/newyear/contents.css','motd/newyear/contents.js','motd/newyear/reveal.js','motd/newyear/skins/27.png','sound/incom/newyear/case_tick.wav')) {
+    foreach ($path in @('motd/newyear/catalog.js','motd/newyear/contents.css','motd/newyear/contents.js','motd/newyear/reveal.js','motd/newyear/upgrade.js','motd/newyear/skins/27.png','sound/incom/newyear/case_tick.wav')) {
         $resource = Invoke-WebRequest -Uri "$localBase/$path" -UseBasicParsing -TimeoutSec 3
         if ($resource.StatusCode -ne 200 -or $resource.RawContentLength -eq 0) {
             throw "HFS did not serve $path"
