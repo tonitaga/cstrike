@@ -4,6 +4,7 @@
 #define _incom_newyear_gifts_included
 
 #include <incom_case_drops>
+#include <incom_case_stats>
 
 // Returns the amount of snowflakes added while the New Year event is enabled.
 native incom_newyear_snowflakes_credit(id, amount);

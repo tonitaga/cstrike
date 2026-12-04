@@ -8,6 +8,7 @@
 #include <incom_newyear_gifts>
 #include <incom_case_reveal>
 #include <incom_tokens>
+#include <incom_case_stats>
 
 #define MAX_GIFTS 24
 #define MAX_GIFT_POINTS 128
@@ -373,6 +374,8 @@ public plugin_init()
     register_clcmd("say /snowflakes", "ShowBalance");
     register_clcmd("say /skins", "ShowCollection");
     register_clcmd("say_team /skins", "ShowCollection");
+    register_clcmd("say /skins-inventory", "ShowSkinInventory");
+    register_clcmd("say_team /skins-inventory", "ShowSkinInventory");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
@@ -947,6 +950,7 @@ public GiftTouch(gift, player)
     if (GiftChance(g_GiftCaseChance))
         caseType = QueueGiftCase(CASE_EVENT_NEW_YEAR, cases);
     SaveProfile(key, total, inventory, cases);
+    incom_case_stats_add(player, 0, total - balance, 0, 0, 0);
     RemoveGift(slot);
     client_print_color(player, print_team_blue, "^4[Новый год]^1 %s ^4+%d^1 снежинок. Баланс: ^3%d^1.",
                        rare ? "Редкий подарок" : "Подарок", total-balance, total);
@@ -1030,11 +1034,13 @@ public OnDeath()
         return;
 
     LoadProfile(key, balance, inventory, cases);
+    new previousBalance = balance;
     balance = GiftAddBalance(balance, award);
     new quests[QUEST_DATA];
     if (weapon >= 0)
         QuestCredit(killer, key, weapon, balance, cases, quests);
     SaveProfile(key, balance, inventory, cases, quests);
+    incom_case_stats_add(killer, 0, balance - previousBalance, 0, 0, 0);
     g_LastKill[killer][victim] = now;
 }
 
@@ -1058,7 +1064,9 @@ public NativeCreditSnowflakes(plugin, params)
     new total = GiftAddBalance(balance, min(amount, GIFT_MAX_BALANCE));
     if (total != balance)
         SaveProfile(key, total, inventory, cases);
-    return total - balance;
+    new credited = total - balance;
+    incom_case_stats_add(id, 0, credited, 0, 0, 0);
+    return credited;
 }
 
 LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
@@ -1749,6 +1757,17 @@ public OpenCaseQuantity(id, menu, item)
     }
     else
         SaveProfile(key, balance, inventory, cases);
+    new legendary, knives;
+    for (new i; i < count; i++)
+    {
+        new reward = g_RevealReward[id][i];
+        if (GiftSkinRarity(reward) == CASE_RARITY_LEGENDARY)
+            legendary++;
+        if (GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY)
+            knives++;
+    }
+    incom_case_stats_add(id, count, tokens ? 0 : balance - originalBalance,
+                         tokens ? balance - originalBalance : 0, legendary, knives);
     g_RevealCount[id] = count;
     StartCaseReveal(id, type, balance);
     return PLUGIN_HANDLED;
@@ -2012,6 +2031,7 @@ public ShowCollection(id)
     LoadProfile(key, balance, inventory, cases);
     new menu = CreateWinterMenu("\yМои скины^n\wВыбери оружие", "SelectCollectionWeapon");
     menu_setprop(menu, MPROP_PERPAGE, 0);
+    menu_additem(menu, "\yИнвентарь\w · изображения и редкость", "inventory");
     new info[5], count;
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
     {
@@ -2034,14 +2054,65 @@ public ShowCollection(id)
 
 public SelectCollectionWeapon(id, menu, item)
 {
-    new info[8], access, callback;
+    new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid)
         return PLUGIN_HANDLED;
     if (equal(info, "cases"))
         return OpenCaseMenu(id);
+    if (equal(info, "inventory"))
+        return ShowSkinInventory(id);
     return ShowCollectionWeapon(id, str_to_num(info));
+}
+
+public ShowSkinInventory(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+
+    new url[256], address[511], payload[320], length, owned;
+    if (!GetCaseMotdUrl(url, charsmax(url)))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Страница инвентаря временно недоступна.");
+        return PLUGIN_HANDLED;
+    }
+    for (new rarity = CASE_RARITY_COMMON; rarity <= CASE_RARITY_LEGENDARY; rarity++)
+        for (new weapon = 0; weapon < CASE_WEAPON_BUTTERFLY; weapon++)
+            for (new variant; variant < CollectionVariantCount(weapon); variant++)
+            {
+                new skin = CollectionVariantIndex(weapon, variant);
+                if (!inventory[skin] || GiftSkinRarity(skin) != rarity)
+                    continue;
+                if (length + 2 >= charsmax(payload))
+                    break;
+                payload[length++] = CASE_ALPHABET[skin / (sizeof CASE_ALPHABET - 1)];
+                payload[length++] = CASE_ALPHABET[skin % (sizeof CASE_ALPHABET - 1)];
+                owned++;
+            }
+    for (new variant; variant < CollectionVariantCount(CASE_WEAPON_BUTTERFLY); variant++)
+    {
+        new skin = CollectionVariantIndex(CASE_WEAPON_BUTTERFLY, variant);
+        if (!inventory[skin])
+            continue;
+        if (length + 2 >= charsmax(payload))
+            break;
+        payload[length++] = CASE_ALPHABET[skin / (sizeof CASE_ALPHABET - 1)];
+        payload[length++] = CASE_ALPHABET[skin % (sizeof CASE_ALPHABET - 1)];
+        owned++;
+    }
+    payload[length] = 0;
+    if (strlen(url) + length + 40 > charsmax(address))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Инвентарь слишком велик для страницы просмотра.");
+        return PLUGIN_HANDLED;
+    }
+    formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!inventory;%s",
+             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, payload);
+    show_motd(id, address, "Инвентарь скинов");
+    return PLUGIN_HANDLED;
 }
 
 ShowCollectionWeapon(id, weapon)

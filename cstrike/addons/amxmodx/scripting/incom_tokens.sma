@@ -3,6 +3,7 @@
 #include <cstrike>
 #include <nvault>
 #include <incom_tokens>
+#include <incom_case_stats>
 
 #define TOKEN_MAX_BALANCE 2000000000
 #define TOKEN_QUEUE_SIZE 51
@@ -81,7 +82,10 @@ public NativeTokenCredit(plugin, params)
     LoadWallet(key, balance, stamp, queues, owned);
     new award = min(amount, max(0, TokenLimit() - balance));
     if (award)
+    {
         SaveWallet(key, balance + award, stamp, queues, owned);
+        incom_case_stats_add(get_param(1), 0, 0, award, 0, 0);
+    }
     return award;
 }
 
@@ -237,6 +241,7 @@ public OnDeath()
         return;
 
     SaveWallet(key, balance + award, now, queues, owned);
+    incom_case_stats_add(killer, 0, 0, award, 0, 0);
     if (get_pcvar_num(g_Notify))
         client_print_color(killer, print_team_default, "^4[Жетоны]^1 За убийство ^4+%d^1. Баланс: ^4%d^1.",
                            award, balance + award);
