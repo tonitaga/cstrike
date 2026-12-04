@@ -1193,8 +1193,6 @@ GiftMineTouch(victim, slot)
     if (!is_user_connected(victim) || !is_user_alive(victim))
         return;
     new owner = g_GiftMineOwner[slot];
-    if (victim == owner)
-        return;
     if (!is_user_connected(owner))
     {
         RemoveGift(slot);
@@ -1210,7 +1208,7 @@ GiftMineTouch(victim, slot)
     }
     new CsTeams:ownerTeam = CsTeams:g_GiftMineTeam[slot];
     new CsTeams:victimTeam = cs_get_user_team(victim);
-    if (!get_cvar_num("mp_friendlyfire") && ownerTeam != CS_TEAM_UNASSIGNED && ownerTeam == victimTeam)
+    if (victim != owner && ownerTeam != CS_TEAM_UNASSIGNED && ownerTeam == victimTeam)
         return;
 
     new victimName[MAX_NAME_LENGTH], ownerName[MAX_NAME_LENGTH];
