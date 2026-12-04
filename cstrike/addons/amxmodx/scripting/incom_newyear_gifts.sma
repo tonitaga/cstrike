@@ -3,6 +3,7 @@
 #include <cstrike>
 #include <engine>
 #include <fakemeta>
+#include <hamsandwich>
 #include <nvault>
 #include <reapi>
 #include <incom_newyear_gifts>
@@ -21,6 +22,10 @@
 #define PROFILE_SIZE ((GIFT_COLLECTION_SIZE + 1) * 7 + sizeof CASE_TYPES * (CASE_STOCK_MAX + 1) + QUEST_DATA + 1)
 #define MIN_POINT_DISTANCE 48.0
 #define TASK_CASE_REVEAL 7100
+#define TASK_GIFT_MINE 9300
+#define MINE_OFFER_SECONDS 8.0
+#define MINE_SITE_RADIUS 40.0
+#define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
@@ -32,6 +37,13 @@ enum
 {
     CASE_EVENT_NEW_YEAR,
     CASE_EVENT_TOKENS
+};
+
+enum _:MinePlantState
+{
+    MINE_PLANT_NONE,
+    MINE_PLANT_OFFER,
+    MINE_PLANTING
 };
 
 enum _:CaseType
@@ -114,7 +126,9 @@ new const WEAPON_NAMES[][] = {"M4A1", "AK-47", "Glock", "Deagle", "AWP", "USP", 
 new const RARITY_NAMES[][] = {"Обычный", "Редкий", "Эпический", "Легендарный"};
 
 new g_Vault = INVALID_HANDLE;
+new g_MineVault = INVALID_HANDLE;
 new g_Enable, g_Interval, g_WaveMin, g_WaveMax, g_MinPlayers, g_ActiveMax, g_Lifetime;
+new g_MineCooldown, g_MinePlantTime;
 new g_RewardMin, g_RewardMax, g_KillReward, g_KillCooldown, g_CasePrice, g_PalettePrice, g_HeritagePrice;
 new g_RareChance, g_RareMultiplier, g_GiftCaseChance;
 new Float:g_LastWave;
@@ -123,6 +137,12 @@ new Float:g_AutoPoints[MAX_GIFT_POINTS][3], Float:g_AutoSeen[MAX_GIFT_POINTS];
 new g_AutoNext;
 new g_Gifts[MAX_GIFTS], g_GiftPoint[MAX_GIFTS], g_GiftSpark[sizeof GIFT_SPARKS];
 new g_GiftKind[MAX_GIFTS];
+new bool:g_GiftIsMine[MAX_GIFTS], g_GiftMineOwner[MAX_GIFTS], g_GiftMineTeam[MAX_GIFTS];
+new g_GiftMineAuth[MAX_GIFTS][40], g_GiftMineName[MAX_GIFTS][MAX_NAME_LENGTH];
+new g_MineState[MAX_PLAYERS + 1], g_MineKind[MAX_PLAYERS + 1], g_MinePoint[MAX_PLAYERS + 1];
+new g_MineStartHealth[MAX_PLAYERS + 1], g_MineStartArmor[MAX_PLAYERS + 1], g_MineStartTeam[MAX_PLAYERS + 1];
+new Float:g_MineOrigin[MAX_PLAYERS + 1][3], Float:g_MineOfferExpires[MAX_PLAYERS + 1];
+new Float:g_MinePlantStart[MAX_PLAYERS + 1];
 new g_LegendaryChance, g_LegendaryCaseMin, g_LegendaryCaseMax;
 new Float:g_GiftExpires[MAX_GIFTS];
 new g_PointFile[160];
@@ -151,6 +171,7 @@ public plugin_precache()
     g_BrushModelForward = register_forward(FM_KeyValue, "TrackBrushModel", true);
     precache_sound(GIFT_CHIME);
     precache_sound(CASE_TICK);
+    precache_sound(MINE_EXPLOSION_SOUND);
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
     {
         new filename[12];
@@ -349,6 +370,8 @@ public plugin_init()
     g_WaveMax = register_cvar("incom_newyear_gifts_wave_max", "5");
     g_ActiveMax = register_cvar("incom_newyear_gifts_active_max", "5");
     g_Lifetime = register_cvar("incom_newyear_gifts_lifetime", "55");
+    g_MineCooldown = register_cvar("incom_newyear_gifts_mine_cooldown", "5");
+    g_MinePlantTime = register_cvar("incom_newyear_gifts_mine_plant_time", "3");
     g_RewardMin = register_cvar("incom_newyear_gifts_reward_min", "15");
     g_RewardMax = register_cvar("incom_newyear_gifts_reward_max", "21");
     g_RareChance = register_cvar("incom_newyear_gifts_rare_chance", "10");
@@ -383,6 +406,9 @@ public plugin_init()
     g_Vault = nvault_open("incom_newyear_gifts");
     if (g_Vault == INVALID_HANDLE)
         set_fail_state("Unable to open the snowflake wallet");
+    g_MineVault = nvault_open("incom_newyear_gift_mines");
+    if (g_MineVault == INVALID_HANDLE)
+        set_fail_state("Unable to open the gift mine cooldown vault");
 }
 
 public plugin_cfg()
@@ -410,6 +436,8 @@ public plugin_end()
 {
     if (g_Vault != INVALID_HANDLE)
         nvault_close(g_Vault);
+    if (g_MineVault != INVALID_HANDLE)
+        nvault_close(g_MineVault);
 }
 
 LoadPoints()
@@ -582,6 +610,15 @@ public RemovePoint(id, flags, command)
         else if (g_GiftPoint[i] == last)
             g_GiftPoint[i] = point;
     }
+    for (new player = 1; player <= MaxClients; player++)
+    {
+        if (g_MineState[player] == MINE_PLANT_NONE)
+            continue;
+        if (g_MinePoint[player] == point)
+            CancelMinePlant(player, false);
+        else if (g_MinePoint[player] == last)
+            g_MinePoint[player] = point;
+    }
     console_print(id, "[New Year] Gift point removed. Points on this map: %d.", g_PointCount);
     return PLUGIN_HANDLED;
 }
@@ -644,6 +681,8 @@ public CheckWaves()
     if (!get_pcvar_num(g_Enable))
     {
         g_LastWave = now;
+        for (new id = 1; id <= MaxClients; id++)
+            CancelMinePlant(id, false);
         for (new i = 0; i < MAX_GIFTS; i++)
             RemoveGift(i);
         return;
@@ -696,16 +735,18 @@ SpawnWave()
         else
             g_Gifts[i] = 0;
     }
+    active += MinePlantReservationCount();
     for (new i = 0; i < g_PointCount; i++)
     {
-        if (!occupied[i])
+        if (!occupied[i] && !GiftPointReserved(i))
             candidates[freeCount++] = i;
     }
     new manualCount = freeCount;
     new Float:now = get_gametime();
     for (new i = 0; i < MAX_GIFT_POINTS; i++)
     {
-        if (!occupied[MAX_GIFT_POINTS + i] && g_AutoSeen[i] && now - g_AutoSeen[i] <= AUTO_POINT_LIFETIME)
+        if (!occupied[MAX_GIFT_POINTS + i] && !GiftPointReserved(MAX_GIFT_POINTS + i)
+            && g_AutoSeen[i] && now - g_AutoSeen[i] <= AUTO_POINT_LIFETIME)
             candidates[freeCount++] = MAX_GIFT_POINTS + i;
     }
     new upper = clamp(get_pcvar_num(g_WaveMax), 0, MAX_GIFTS);
@@ -804,15 +845,20 @@ bool:SpawnGift(point, kind)
             return false;
     }
 
+    return CreateGiftEntity(point, kind, floor) >= 0;
+}
+
+CreateGiftEntity(point, kind, const Float:origin[3])
+{
     new slot;
     while (slot < MAX_GIFTS && g_Gifts[slot])
         slot++;
     if (slot == MAX_GIFTS)
-        return false;
+        return -1;
 
     new gift = create_entity("info_target");
     if (!gift)
-        return false;
+        return -1;
     entity_set_string(gift, EV_SZ_classname, GIFT_CLASS);
     entity_set_model(gift, GIFT_MODELS[kind]);
     entity_set_int(gift, EV_INT_movetype, MOVETYPE_NONE);
@@ -822,12 +868,17 @@ bool:SpawnGift(point, kind)
     else
         entity_set_size(gift, Float:{-13.0, -13.0, 0.0}, Float:{13.0, 13.0, 27.0});
     g_GiftKind[slot] = kind;
-    entity_set_origin(gift, floor);
+    g_GiftPoint[slot] = point;
+    g_GiftIsMine[slot] = false;
+    g_GiftMineOwner[slot] = 0;
+    g_GiftMineTeam[slot] = 0;
+    g_GiftMineAuth[slot][0] = 0;
+    g_GiftMineName[slot][0] = 0;
+    entity_set_origin(gift, origin);
     g_GiftExpires[slot] = get_gametime() + float(max(1, get_pcvar_num(g_Lifetime)));
     entity_set_float(gift, EV_FL_nextthink, get_gametime() + 0.1);
-    g_GiftPoint[slot] = point;
     g_Gifts[slot] = gift;
-    return true;
+    return slot;
 }
 
 FindGiftSlot(gift)
@@ -851,6 +902,11 @@ RemoveGift(slot)
 {
     new gift = g_Gifts[slot];
     g_Gifts[slot] = 0;
+    g_GiftIsMine[slot] = false;
+    g_GiftMineOwner[slot] = 0;
+    g_GiftMineTeam[slot] = 0;
+    g_GiftMineAuth[slot][0] = 0;
+    g_GiftMineName[slot][0] = 0;
     if (IsGiftEntity(gift))
         remove_entity(gift);
 }
@@ -919,11 +975,21 @@ public GiftTouch(gift, player)
     new slot = FindGiftSlot(gift);
     if (slot < 0)
         return;
+    if (g_GiftIsMine[slot])
+    {
+        GiftMineTouch(player, slot);
+        return;
+    }
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(player, key, charsmax(key)))
         return;
+    if (g_MineState[player] != MINE_PLANT_NONE)
+        CancelMinePlant(player, false);
     LoadProfile(key, balance, inventory, cases);
     new kind = g_GiftKind[slot];
+    new point = g_GiftPoint[slot];
+    new Float:origin[3];
+    pev(gift, pev_origin, origin);
     if (kind == GIFT_LEGENDARY)
     {
         new upper = clamp(get_pcvar_num(g_LegendaryCaseMax), 1, CASE_STOCK_MAX * sizeof CASE_TYPES);
@@ -940,6 +1006,7 @@ public GiftTouch(gift, player)
         if (awarded < wanted)
             client_print_color(player, print_team_red, "^4[Новый год]^1 В хранилище больше нет места для новогодних кейсов.");
         TryGiftEffect(player);
+        OfferGiftMine(player, key, origin, point, kind);
         return;
     }
 
@@ -958,6 +1025,196 @@ public GiftTouch(gift, player)
         client_print_color(player, print_team_blue, "^4[Новый год]^1 Бонус: ^3[%s] %s^1. Открыть: ^4/case^1.",
                            CASE_EVENTS[CASE_TYPES[caseType][CaseEvent]], CASE_TYPES[caseType][CaseName]);
     TryGiftEffect(player);
+    OfferGiftMine(player, key, origin, point, kind);
+}
+
+OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
+{
+    new remaining = MineCooldownRemaining(key);
+    if (remaining > 0)
+    {
+        client_print_color(id, print_team_blue, "^4[Новый год]^1 Мину пока нельзя установить. Перезарядка: около ^3%d^1 мин.", (remaining + 59) / 60);
+        return;
+    }
+
+    g_MineState[id] = MINE_PLANT_OFFER;
+    g_MineKind[id] = kind;
+    g_MinePoint[id] = point;
+    CopyPoint(g_MineOrigin[id], origin);
+    g_MineOfferExpires[id] = get_gametime() + MINE_OFFER_SECONDS;
+    client_print_color(id, print_team_default, "^4[Новый год]^1 Удерживай ^3E^1 у места подбора, чтобы заминировать подарок. Установка займёт ^3%d^1 сек.; перезарядка — ^3%d^1 мин.",
+                       clamp(get_pcvar_num(g_MinePlantTime), 1, 10), clamp(get_pcvar_num(g_MineCooldown), 0, 1440));
+    set_task(0.1, "TaskGiftMinePlant", TASK_GIFT_MINE + id, "", 0, "b");
+}
+
+MineCooldownRemaining(const key[])
+{
+    new cooldown = clamp(get_pcvar_num(g_MineCooldown), 0, 1440) * 60;
+    if (!cooldown || g_MineVault == INVALID_HANDLE)
+        return 0;
+    new record[16];
+    if (!nvault_get(g_MineVault, key, record, charsmax(record)))
+        return 0;
+    new remaining = cooldown - (get_systime() - str_to_num(record));
+    return clamp(remaining, 0, cooldown);
+}
+
+public TaskGiftMinePlant(taskid)
+{
+    new id = taskid - TASK_GIFT_MINE;
+    if (id < 1 || id > MaxClients || !is_user_connected(id) || !is_user_alive(id)
+        || !get_pcvar_num(g_Enable) || g_MineState[id] == MINE_PLANT_NONE)
+    {
+        if (id >= 1 && id <= MaxClients)
+            CancelMinePlant(id, false);
+        return;
+    }
+
+    new buttons = pev(id, pev_button);
+    if (g_MineState[id] == MINE_PLANT_OFFER)
+    {
+        if (get_gametime() >= g_MineOfferExpires[id])
+        {
+            CancelMinePlant(id, false);
+            return;
+        }
+        if (!(buttons & IN_USE))
+            return;
+
+        new Float:origin[3];
+        pev(id, pev_origin, origin);
+        if (!(pev(id, pev_flags) & FL_ONGROUND) || get_distance_f(origin, g_MineOrigin[id]) > MINE_SITE_RADIUS)
+        {
+            CancelMinePlant(id, true);
+            return;
+        }
+        g_MineState[id] = MINE_PLANTING;
+        g_MinePlantStart[id] = get_gametime();
+        g_MineStartHealth[id] = get_user_health(id);
+        g_MineStartArmor[id] = cs_get_user_armor(id);
+        g_MineStartTeam[id] = _:cs_get_user_team(id);
+        rg_send_bartime(id, clamp(get_pcvar_num(g_MinePlantTime), 1, 10), true);
+        client_print_color(id, print_team_default, "^4[Новый год]^1 Держи ^3E^1 и не двигайся — устанавливается мина.");
+        return;
+    }
+
+    new Float:playerOrigin[3];
+    pev(id, pev_origin, playerOrigin);
+    if (!(buttons & IN_USE) || !(pev(id, pev_flags) & FL_ONGROUND)
+        || get_distance_f(playerOrigin, g_MineOrigin[id]) > MINE_SITE_RADIUS
+        || get_user_health(id) < g_MineStartHealth[id]
+        || cs_get_user_armor(id) < g_MineStartArmor[id]
+        || _:cs_get_user_team(id) != g_MineStartTeam[id])
+    {
+        CancelMinePlant(id, true);
+        return;
+    }
+
+    new duration = clamp(get_pcvar_num(g_MinePlantTime), 1, 10);
+    if (get_gametime() - g_MinePlantStart[id] < float(duration))
+        return;
+
+    new key[40];
+    if (!GetPlayerKey(id, key, charsmax(key)) || MineCooldownRemaining(key) > 0)
+    {
+        CancelMinePlant(id, true);
+        return;
+    }
+    new slot = CreateGiftEntity(g_MinePoint[id], g_MineKind[id], g_MineOrigin[id]);
+    if (slot < 0)
+    {
+        CancelMinePlant(id, false);
+        client_print_color(id, print_team_red, "^4[Новый год]^1 Не удалось поставить мину: на карте нет свободного места для подарков.");
+        return;
+    }
+
+    g_GiftIsMine[slot] = true;
+    g_GiftMineOwner[slot] = id;
+    g_GiftMineTeam[slot] = _:cs_get_user_team(id);
+    copy(g_GiftMineAuth[slot], charsmax(g_GiftMineAuth[]), key);
+    get_user_name(id, g_GiftMineName[slot], charsmax(g_GiftMineName[]));
+    new stamp[16];
+    num_to_str(get_systime(), stamp, charsmax(stamp));
+    nvault_set(g_MineVault, key, stamp);
+    CancelMinePlant(id, false);
+    client_print_color(id, print_team_default, "^4[Новый год]^1 Мина установлена. Подарок сохранит редкость и исчезнет по обычному таймеру.");
+}
+
+CancelMinePlant(id, bool:notify)
+{
+    if (id < 1 || id > MaxClients || g_MineState[id] == MINE_PLANT_NONE)
+        return;
+    new bool:wasPlanting = g_MineState[id] == MINE_PLANTING;
+    remove_task(TASK_GIFT_MINE + id);
+    if (wasPlanting && is_user_connected(id))
+        rg_send_bartime(id, 0, true);
+    g_MineState[id] = MINE_PLANT_NONE;
+    g_MineOfferExpires[id] = 0.0;
+    if (notify && is_user_connected(id))
+        client_print_color(id, print_team_default, "^4[Новый год]^1 Установка мины отменена.");
+}
+
+MinePlantReservationCount()
+{
+    new count;
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_MineState[id] != MINE_PLANT_NONE)
+            count++;
+    return count;
+}
+
+bool:GiftPointReserved(point)
+{
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_MineState[id] != MINE_PLANT_NONE && g_MinePoint[id] == point)
+            return true;
+    return false;
+}
+
+GiftMineTouch(victim, slot)
+{
+    if (!is_user_connected(victim) || !is_user_alive(victim))
+        return;
+    new owner = g_GiftMineOwner[slot];
+    if (victim == owner)
+        return;
+    if (!is_user_connected(owner))
+    {
+        RemoveGift(slot);
+        return;
+    }
+
+    new auth[40];
+    get_user_authid(owner, auth, charsmax(auth));
+    if (!equal(auth, g_GiftMineAuth[slot]))
+    {
+        RemoveGift(slot);
+        return;
+    }
+    new CsTeams:ownerTeam = CsTeams:g_GiftMineTeam[slot];
+    new CsTeams:victimTeam = cs_get_user_team(victim);
+    if (!get_cvar_num("mp_friendlyfire") && ownerTeam != CS_TEAM_UNASSIGNED && ownerTeam == victimTeam)
+        return;
+
+    new victimName[MAX_NAME_LENGTH], ownerName[MAX_NAME_LENGTH];
+    get_user_name(victim, victimName, charsmax(victimName));
+    copy(ownerName, charsmax(ownerName), g_GiftMineName[slot]);
+    new mine = g_Gifts[slot];
+    entity_set_int(mine, EV_INT_solid, SOLID_NOT);
+    emit_sound(mine, CHAN_ITEM, MINE_EXPLOSION_SOUND, VOL_NORM, ATTN_NORM, 0, PITCH_NORM);
+    ExecuteHamB(Ham_TakeDamage, victim, mine, owner, 9999.0, DMG_BLAST);
+    RemoveGift(slot);
+    if (!is_user_alive(victim))
+        client_print_color(0, print_team_red, "^4[Новый год]^1 Подарок игрока ^3%s^1 взорвал ^3%s^1.", ownerName, victimName);
+    else
+        client_print_color(0, print_team_red, "^4[Новый год]^1 Мина игрока ^3%s^1 сработала рядом с ^3%s^1, но цель пережила взрыв.", ownerName, victimName);
+}
+
+RemoveOwnerMines(id)
+{
+    for (new slot = 0; slot < MAX_GIFTS; slot++)
+        if (g_GiftIsMine[slot] && g_GiftMineOwner[slot] == id)
+            RemoveGift(slot);
 }
 
 GiftSnowflakeReward(bool:rare)
@@ -989,6 +1246,8 @@ QueueGiftCase(event, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
 
 public client_disconnected(id)
 {
+    CancelMinePlant(id, false);
+    RemoveOwnerMines(id);
     ClearGiftEffect(id, false);
     remove_task(TASK_CASE_REVEAL + id);
     if (g_Revealing[id])
@@ -1010,10 +1269,12 @@ public client_disconnected(id)
 
 public OnDeath()
 {
+    new killer = read_data(1), victim = read_data(2);
+    if (victim >= 1 && victim <= MaxClients)
+        CancelMinePlant(victim, false);
     if (!get_pcvar_num(g_Enable))
         return;
 
-    new killer = read_data(1), victim = read_data(2);
     if (killer == victim || !is_user_connected(killer) || !is_user_connected(victim)
         || is_user_bot(victim) || is_user_hltv(victim))
         return;
