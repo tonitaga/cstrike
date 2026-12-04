@@ -1,7 +1,10 @@
 #define TASK_GIFT_EFFECT 7300
-#define GIFT_SNOW_SPRITE "sprites/snow.spr"
+#define GIFT_SMOKE_CLASS "incom_newyear_gift_smoke"
+#define GIFT_SMOKE_SPRITE "sprites/gas_puff_02.spr"
 #define DOUBLE_JUMP_VELOCITY 268.328157
-#define SNOW_VEIL_COOLDOWN 1.5
+#define GIFT_SMOKE_BASE_RADIUS 128.0
+#define GIFT_SMOKE_BASE_PUFF_SCALE 2.5
+#define GIFT_SMOKE_ALPHA 235.0
 
 enum
 {
@@ -24,7 +27,8 @@ new const GIFT_EFFECT_NAMES[][] =
 };
 
 new g_GiftEffectChance, g_GiftEffectDuration;
-new g_GiftSnowSprite;
+new g_GiftSnowVeilDuration, g_GiftSnowVeilSize;
+new g_GiftSnowSprite, g_GiftSmokePieces;
 new Float:g_GiftEffectEnd[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
 new Float:g_CocoaNextHeal[MAX_PLAYERS + 1];
 new Float:g_GiftSnowVeilNext[MAX_PLAYERS + 1];
@@ -35,7 +39,7 @@ new Float:g_GiftHealthBefore[MAX_PLAYERS + 1], Float:g_GiftArmorBefore[MAX_PLAYE
 
 PrecacheGiftEffects()
 {
-    g_GiftSnowSprite = precache_model(GIFT_SNOW_SPRITE);
+    g_GiftSnowSprite = precache_model(GIFT_SMOKE_SPRITE);
     g_LastModelIndex = max(g_LastModelIndex, g_GiftSnowSprite);
 }
 
@@ -43,6 +47,10 @@ InitGiftEffects()
 {
     g_GiftEffectChance = register_cvar("incom_newyear_gifts_effect_chance", "20");
     g_GiftEffectDuration = register_cvar("incom_newyear_gifts_effect_duration", "20");
+    g_GiftSnowVeilDuration = register_cvar("incom_newyear_gifts_snow_veil_duration", "5");
+    g_GiftSnowVeilSize = register_cvar("incom_newyear_gifts_snow_veil_size", "0.5");
+    g_GiftSmokePieces = get_cvar_pointer("amx_smokegren_pieces");
+    register_think(GIFT_SMOKE_CLASS, "GiftNewYearSmokeThink");
     RegisterHookChain(RG_CBasePlayer_ResetMaxSpeed, "GiftEffectSpeedPost", true);
     RegisterHookChain(RG_PM_Jump, "GiftEffectJumpPre");
     RegisterHookChain(RG_PM_Jump, "GiftEffectJumpPost", true);
@@ -241,7 +249,6 @@ public GiftEffectDamagePost(id, inflictor, attacker, Float:damage, damagebits)
     if (GiftEffectActive(id, GIFT_EFFECT_SNOW_VEIL) && now >= g_GiftSnowVeilNext[id]
         && attacker >= 1 && attacker <= MaxClients && attacker != id && is_user_connected(attacker))
     {
-        g_GiftSnowVeilNext[id] = now + SNOW_VEIL_COOLDOWN;
         GiftCreateSnowCloud(id, attacker);
     }
     return HC_CONTINUE;
@@ -249,19 +256,121 @@ public GiftEffectDamagePost(id, inflictor, attacker, Float:damage, damagebits)
 
 GiftCreateSnowCloud(id, attacker)
 {
-    new Float:origin[3];
-    get_entvar(id, var_origin, origin);
-    origin[2] += 24.0;
+    new duration = clamp(get_pcvar_num(g_GiftSnowVeilDuration), 0, 30);
+    if (!duration)
+        return;
 
-    message_begin_f(MSG_ONE, SVC_TEMPENTITY, origin, attacker);
-    write_byte(TE_SMOKE);
-    write_coord_f(origin[0]);
-    write_coord_f(origin[1]);
-    write_coord_f(origin[2]);
-    write_short(g_GiftSnowSprite);
-    write_byte(18);
-    write_byte(12);
-    message_end();
+    new Float:size = floatmin(2.0, floatmax(0.1, get_pcvar_float(g_GiftSnowVeilSize)));
+    new Float:now = get_gametime();
+    g_GiftSnowVeilNext[id] = now + float(duration);
+
+    new Float:ownerOrigin[3], Float:attackerOrigin[3], Float:center[3], Float:velocity[3], Float:color[3];
+    get_entvar(id, var_origin, center);
+    ownerOrigin[0] = center[0];
+    ownerOrigin[1] = center[1];
+    ownerOrigin[2] = center[2];
+    get_entvar(attacker, var_origin, attackerOrigin);
+
+    new Float:forwardX = attackerOrigin[0] - ownerOrigin[0];
+    new Float:forwardY = attackerOrigin[1] - ownerOrigin[1];
+    new Float:forwardLength = floatsqroot(forwardX * forwardX + forwardY * forwardY);
+    if (forwardLength > 0.001)
+    {
+        forwardX /= forwardLength;
+        forwardY /= forwardLength;
+    }
+    else
+    {
+        new Float:angles[3];
+        get_entvar(id, var_v_angle, angles);
+        forwardX = floatcos(angles[1], degrees);
+        forwardY = floatsin(angles[1], degrees);
+    }
+
+    new Float:puffScale = GIFT_SMOKE_BASE_PUFF_SCALE * size;
+    new Float:radius = GIFT_SMOKE_BASE_RADIUS * size;
+    new Float:forwardDistance = floatmin(192.0, floatmax(64.0, radius + 24.0));
+    center[0] += forwardX * forwardDistance;
+    center[1] += forwardY * forwardDistance;
+    center[2] += 2.0;
+
+    velocity[2] = 18.0;
+    color[0] = 110.0;
+    color[1] = 235.0;
+    color[2] = 255.0;
+    GiftCreateSmokePuff(center, velocity, puffScale * 1.25, float(duration), color);
+
+    new pieces = g_GiftSmokePieces ? clamp(get_pcvar_num(g_GiftSmokePieces), 2, 8) : 8;
+    for (new ring; ring < 2; ring++)
+    {
+        new Float:ringRadiusScale = ring == 0 ? 0.52 : 1.0;
+        for (new puff; puff < pieces; puff++)
+        {
+            new Float:angle = float(puff) * (360.0 / float(pieces)) + float(ring) * 22.5;
+            new Float:directionX = floatcos(angle, degrees);
+            new Float:directionY = floatsin(angle, degrees);
+            new Float:ringRadius = radius * ringRadiusScale * random_float(0.86, 1.0);
+            new Float:origin[3];
+            origin[0] = center[0] + directionX * ringRadius;
+            origin[1] = center[1] + directionY * ringRadius;
+            origin[2] = center[2] + random_float(0.0, 6.0);
+            velocity[0] = directionX * random_float(3.0, 8.0);
+            velocity[1] = directionY * random_float(3.0, 8.0);
+            velocity[2] = random_float(ring == 0 ? 13.0 : 17.0, ring == 0 ? 25.0 : 31.0);
+            color[0] = ring == 0 ? 35.0 : 20.0;
+            color[1] = ring == 0 ? 195.0 : 120.0;
+            color[2] = 255.0;
+            GiftCreateSmokePuff(origin, velocity, puffScale * random_float(0.9, 1.25), float(duration), color);
+        }
+    }
+}
+
+GiftCreateSmokePuff(const Float:origin[3], const Float:velocity[3], Float:scale, Float:duration,
+    const Float:color[3])
+{
+    new entity = create_entity("info_target");
+    if (!entity)
+        return;
+
+    set_pev(entity, pev_classname, GIFT_SMOKE_CLASS);
+    engfunc(EngFunc_SetModel, entity, GIFT_SMOKE_SPRITE);
+    engfunc(EngFunc_SetOrigin, entity, origin);
+    set_pev(entity, pev_movetype, MOVETYPE_NOCLIP);
+    set_pev(entity, pev_solid, SOLID_NOT);
+    set_pev(entity, pev_gravity, 0.0);
+    set_pev(entity, pev_velocity, velocity);
+    set_pev(entity, pev_scale, scale);
+    set_pev(entity, pev_rendermode, kRenderTransAlpha);
+    set_pev(entity, pev_rendercolor, color);
+    set_pev(entity, pev_renderamt, GIFT_SMOKE_ALPHA);
+    set_pev(entity, pev_fuser1, get_gametime() + duration);
+    set_pev(entity, pev_fuser2, duration);
+    set_pev(entity, pev_fuser3, scale);
+    set_pev(entity, pev_nextthink, get_gametime() + 0.1);
+}
+
+public GiftNewYearSmokeThink(entity)
+{
+    new Float:now = get_gametime(), Float:expires, Float:duration, Float:startScale;
+    pev(entity, pev_fuser1, expires);
+    pev(entity, pev_fuser2, duration);
+    pev(entity, pev_fuser3, startScale);
+
+    new Float:remaining = expires - now;
+    if (remaining <= 0.0)
+    {
+        set_pev(entity, pev_flags, pev(entity, pev_flags) | FL_KILLME);
+        return;
+    }
+
+    new Float:elapsed = duration - remaining;
+    set_pev(entity, pev_scale, startScale * (1.0 + floatmin(0.45, elapsed * 0.09)));
+
+    new Float:fadeDuration = floatmin(1.0, duration * 0.25);
+    if (remaining < fadeDuration)
+        set_pev(entity, pev_renderamt, GIFT_SMOKE_ALPHA * remaining / fadeDuration);
+
+    set_pev(entity, pev_nextthink, now + 0.1);
 }
 
 public GiftEffectKilledPost(id, attacker, gibtype)
