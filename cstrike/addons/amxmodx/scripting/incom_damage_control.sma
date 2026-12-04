@@ -156,6 +156,11 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 		return HAM_IGNORED;
 	}
 
+	if (attacker < 1 || attacker > get_maxplayers() || !is_user_connected(attacker))
+	{
+		return HAM_IGNORED;
+	}
+
 	if (!is_user_connected(victim) || !is_user_alive(victim) || !g_PlayerHasDamageControl[attacker])
 	{
 		return HAM_IGNORED;
