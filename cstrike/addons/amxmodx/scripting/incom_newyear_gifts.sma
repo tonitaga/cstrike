@@ -146,7 +146,8 @@ new Float:g_AutoPoints[MAX_GIFT_POINTS][3], Float:g_AutoSeen[MAX_GIFT_POINTS];
 new g_AutoNext;
 new g_Gifts[MAX_GIFTS], g_GiftPoint[MAX_GIFTS], g_GiftSpark[sizeof GIFT_SPARKS];
 new g_GiftKind[MAX_GIFTS];
-new bool:g_GiftIsMine[MAX_GIFTS], g_GiftMineOwner[MAX_GIFTS], g_GiftMineTeam[MAX_GIFTS];
+new bool:g_GiftIsMine[MAX_GIFTS], bool:g_GiftMineOwnerArmed[MAX_GIFTS];
+new g_GiftMineOwner[MAX_GIFTS], g_GiftMineTeam[MAX_GIFTS];
 new g_GiftMineAuth[MAX_GIFTS][40], g_GiftMineName[MAX_GIFTS][MAX_NAME_LENGTH];
 new g_MineState[MAX_PLAYERS + 1], g_MineKind[MAX_PLAYERS + 1], g_MinePoint[MAX_PLAYERS + 1];
 new g_MineStartHealth[MAX_PLAYERS + 1], g_MineStartArmor[MAX_PLAYERS + 1], g_MineStartTeam[MAX_PLAYERS + 1];
@@ -887,6 +888,7 @@ CreateGiftEntity(point, kind, const Float:origin[3])
     g_GiftKind[slot] = kind;
     g_GiftPoint[slot] = point;
     g_GiftIsMine[slot] = false;
+    g_GiftMineOwnerArmed[slot] = false;
     g_GiftMineOwner[slot] = 0;
     g_GiftMineTeam[slot] = 0;
     g_GiftMineAuth[slot][0] = 0;
@@ -920,6 +922,7 @@ RemoveGift(slot)
     new gift = g_Gifts[slot];
     g_Gifts[slot] = 0;
     g_GiftIsMine[slot] = false;
+    g_GiftMineOwnerArmed[slot] = false;
     g_GiftMineOwner[slot] = 0;
     g_GiftMineTeam[slot] = 0;
     g_GiftMineAuth[slot][0] = 0;
@@ -942,6 +945,17 @@ public GiftExpire(gift)
 
     new Float:origin[3];
     pev(gift, pev_origin, origin);
+    if (g_GiftIsMine[slot] && !g_GiftMineOwnerArmed[slot])
+    {
+        new owner = g_GiftMineOwner[slot];
+        if (is_user_alive(owner))
+        {
+            new Float:ownerOrigin[3];
+            pev(owner, pev_origin, ownerOrigin);
+            if (get_distance_f(ownerOrigin, origin) > 48.0)
+                g_GiftMineOwnerArmed[slot] = true;
+        }
+    }
     // Keep the box on the floor while the particles orbit.
     new kind = g_GiftKind[slot];
     if (kind == GIFT_LEGENDARY)
@@ -1146,6 +1160,7 @@ public TaskGiftMinePlant(taskid)
     }
 
     g_GiftIsMine[slot] = true;
+    g_GiftMineOwnerArmed[slot] = false;
     g_GiftMineOwner[slot] = id;
     g_GiftMineTeam[slot] = _:cs_get_user_team(id);
     copy(g_GiftMineAuth[slot], charsmax(g_GiftMineAuth[]), key);
@@ -1198,6 +1213,8 @@ GiftMineTouch(victim, slot)
         RemoveGift(slot);
         return;
     }
+    if (victim == owner && !g_GiftMineOwnerArmed[slot])
+        return;
 
     new auth[40];
     get_user_authid(owner, auth, charsmax(auth));
