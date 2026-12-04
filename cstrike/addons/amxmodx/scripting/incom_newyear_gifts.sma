@@ -7,6 +7,7 @@
 #include <nvault>
 #include <reapi>
 #include <incom_newyear_gifts>
+#include <incom_currency_admin>
 #include <incom_case_reveal>
 #include <incom_tokens>
 #include <incom_case_stats>
@@ -130,6 +131,7 @@ new g_MineVault = INVALID_HANDLE;
 new g_Enable, g_Interval, g_WaveMin, g_WaveMax, g_MinPlayers, g_ActiveMax, g_Lifetime;
 new g_MineCooldown, g_MinePlantTime;
 new g_RewardMin, g_RewardMax, g_KillReward, g_KillCooldown, g_CasePrice, g_PalettePrice, g_HeritagePrice;
+new g_DuplicateMultiplierKnife, g_DuplicateMultiplierLegendary, g_DuplicateMultiplierEpic, g_DuplicateMultiplierOther;
 new g_RareChance, g_RareMultiplier, g_GiftCaseChance;
 new Float:g_LastWave;
 new Float:g_Points[MAX_GIFT_POINTS][3], g_PointCount;
@@ -356,6 +358,7 @@ public plugin_natives()
 {
     register_library("incom_newyear_gifts");
     register_native("incom_newyear_snowflakes_credit", "NativeCreditSnowflakes");
+    register_native("incom_newyear_snowflakes_admin_adjust", "NativeAdminAdjustSnowflakes");
 }
 
 public plugin_init()
@@ -382,6 +385,10 @@ public plugin_init()
     g_LegendaryCaseMax = register_cvar("incom_newyear_gifts_legendary_case_max", "4");
     g_KillReward = register_cvar("incom_newyear_gifts_kill_reward", "2");
     g_KillCooldown = register_cvar("incom_newyear_gifts_kill_cooldown", "20");
+    g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "10.0");
+    g_DuplicateMultiplierLegendary = register_cvar("incom_case_duplicate_multiplier_legendary_weapon", "6.0");
+    g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "3.0");
+    g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.5");
     g_PalettePrice = register_cvar("incom_palette_case_price", "90");
     g_HeritagePrice = register_cvar("incom_heritage_case_price", "60");
     g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "60");
@@ -1330,6 +1337,51 @@ public NativeCreditSnowflakes(plugin, params)
     return credited;
 }
 
+public NativeAdminAdjustSnowflakes(plugin, params)
+{
+    if (g_Vault == INVALID_HANDLE)
+        return 0;
+
+    new key[40], mode = get_param(2), amount = get_param(3);
+    get_string(1, key, charsmax(key));
+    if (amount < 0 || amount > 2000000000 || mode < CURRENCY_ADD || mode > CURRENCY_SET
+        || !IsCurrencyAuthKey(key))
+        return 0;
+
+    new oldBalance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    LoadProfile(key, oldBalance, inventory, cases);
+    // Manual admin adjustments remain available while event earnings are disabled.
+    new newBalance;
+    switch (mode)
+    {
+        case CURRENCY_ADD: newBalance = GiftAddBalance(oldBalance, amount);
+        case CURRENCY_TAKE: newBalance = max(0, oldBalance - min(amount, GIFT_MAX_BALANCE));
+        case CURRENCY_SET: newBalance = min(amount, GIFT_MAX_BALANCE);
+    }
+    if (newBalance != oldBalance)
+        SaveProfile(key, newBalance, inventory, cases);
+
+    set_param_byref(4, oldBalance);
+    set_param_byref(5, newBalance);
+    return 1;
+}
+
+bool:IsCurrencyAuthKey(const key[])
+{
+    if (!((equali(key, "STEAM_", 6) || equali(key, "VALVE_", 6)) && !equali(key, "STEAM_ID_PENDING")))
+        return false;
+
+    new colons;
+    for (new i = 6; key[i]; i++)
+    {
+        if (key[i] == ':')
+            colons++;
+        else if (key[i] < '0' || key[i] > '9')
+            return false;
+    }
+    return colons == 2;
+}
+
 LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
 {
     new record[PROFILE_SIZE], offset;
@@ -1954,7 +2006,21 @@ TokenCaseRoll(type, roll)
 TokenDuplicateValue(type, skin)
 {
     new group = TokenSkinGroup(skin), skins[5], count = TokenGroupSkins(type, group, skins);
-    return 27500 * count / TokenGroupWeight(type, group);
+    return DuplicateMultiplierScaled(GiftSkinWeapon(skin), GiftSkinRarity(skin))
+        * count / TokenGroupWeight(type, group);
+}
+
+DuplicateMultiplierScaled(weapon, rarity)
+{
+    new cvar = g_DuplicateMultiplierOther;
+    if (weapon == CASE_WEAPON_BUTTERFLY)
+        cvar = g_DuplicateMultiplierKnife;
+    else if (rarity == CASE_RARITY_LEGENDARY)
+        cvar = g_DuplicateMultiplierLegendary;
+    else if (rarity == CASE_RARITY_EPIC)
+        cvar = g_DuplicateMultiplierEpic;
+
+    return floatround(floatclamp(get_pcvar_float(cvar), 0.0, 100.0) * 10000.0);
 }
 
 bool:QueueCaseRewards(type, count, queue[CASE_STOCK_MAX + 1], stored)
@@ -2058,8 +2124,12 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         g_RevealCredit[id][i] = 0;
         if (inventory[reward])
         {
+            new weapon = GiftSkinWeapon(reward), rarity = GiftSkinRarity(reward);
+            new skins[GIFT_KNIFE_VARIANTS], skinCount = GiftRaritySkins(weapon, rarity, skins);
+            if (!skinCount)
+                skinCount = 1;
             new sale = tokens ? TokenDuplicateValue(type, reward)
-                : CaseDuplicateValue(type, GiftSkinWeapon(reward), GiftSkinRarity(reward));
+                : CaseDuplicateValue(type, weapon, rarity, skinCount, DuplicateMultiplierScaled(weapon, rarity));
             new updated = tokens ? balance + min(sale, max(0, incom_tokens_limit() - balance))
                 : GiftAddBalance(balance, sale);
             g_RevealCredit[id][i] = updated - balance;
