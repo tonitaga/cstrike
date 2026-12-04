@@ -54,6 +54,13 @@ enum _:CaseType
     bool:CaseAvailable
 };
 
+enum _:InventoryAction
+{
+    INVENTORY_ACTION_NONE,
+    INVENTORY_ACTION_SELL,
+    INVENTORY_ACTION_TRANSFER
+};
+
 new const CASE_EVENTS[][] = {"Новый год", "Кейсы за жетоны"};
 #define CASE_TYPE_PALETTE CASE_TYPE_COUNT
 #define CASE_TYPE_HERITAGE (CASE_TYPE_COUNT + TOKEN_CASE_HERITAGE)
@@ -159,10 +166,13 @@ new g_Selected[MAX_PLAYERS + 1][CASE_WEAPON_BUTTERFLY + 1];
 new bool:g_SelectionLoaded[MAX_PLAYERS + 1];
 new g_LastSkinWeapon[MAX_PLAYERS + 1];
 new g_OldView[MAX_PLAYERS + 1][128], g_OldPlayer[MAX_PLAYERS + 1][128];
+new g_InventoryAction[MAX_PLAYERS + 1], g_InventoryWeapon[MAX_PLAYERS + 1];
+new g_InventorySkin[MAX_PLAYERS + 1], g_InventoryTarget[MAX_PLAYERS + 1], g_InventoryQuote[MAX_PLAYERS + 1];
 new Float:g_LastKill[MAX_PLAYERS + 1][MAX_PLAYERS + 1];
 
 public plugin_precache()
 {
+    PrecacheGiftEffects();
     for (new kind; kind < sizeof GIFT_MODELS; kind++)
     {
         g_LastModelIndex = max(g_LastModelIndex, precache_model(GIFT_MODELS[kind]));
@@ -1266,6 +1276,11 @@ public client_disconnected(id)
     g_RevealCount[id] = 0;
     g_SelectionLoaded[id] = false;
     arrayset(g_Selected[id], 0, sizeof g_Selected[]);
+    g_InventoryAction[id] = INVENTORY_ACTION_NONE;
+    g_InventoryWeapon[id] = -1;
+    g_InventorySkin[id] = -1;
+    g_InventoryTarget[id] = 0;
+    g_InventoryQuote[id] = -1;
     ResetSkinFallback(id);
     for (new other = 1; other <= MaxClients; other++)
     {
@@ -2393,8 +2408,454 @@ public SelectCollectionWeapon(id, menu, item)
     if (equal(info, "cases"))
         return OpenCaseMenu(id);
     if (equal(info, "inventory"))
-        return ShowSkinInventory(id);
+        return ShowInventoryMenu(id);
     return ShowCollectionWeapon(id, str_to_num(info));
+}
+
+ShowInventoryMenu(id)
+{
+    new menu = CreateWinterMenu("\yИнвентарь^n\wВыбери действие", "SelectInventoryMenu");
+    menu_setprop(menu, MPROP_PERPAGE, 0);
+    menu_additem(menu, "\wПосмотреть · изображения и редкость", "view");
+    menu_additem(menu, "\wПродать скин", "sell");
+    menu_additem(menu, "\wПередать игроку", "transfer");
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventoryMenu(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowCollection(id);
+    if (equal(info, "view"))
+        return ShowSkinInventory(id);
+    if (equal(info, "sell"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+    if (equal(info, "transfer"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    return ShowInventoryMenu(id);
+}
+
+ShowInventoryWeapons(id, action)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    g_InventoryAction[id] = action;
+    g_InventoryWeapon[id] = -1;
+    g_InventorySkin[id] = -1;
+    g_InventoryTarget[id] = 0;
+
+    new title[64];
+    formatex(title, charsmax(title), "\y%s скина^n\wВыбери оружие", action == INVENTORY_ACTION_SELL ? "Продажа" : "Передача");
+    new menu = CreateWinterMenu(title, "SelectInventoryWeapon");
+    menu_setprop(menu, MPROP_PERPAGE, 6);
+    new info[5], count;
+    for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            if (!inventory[CollectionVariantIndex(weapon, variant)])
+                continue;
+            num_to_str(weapon, info, charsmax(info));
+            menu_additem(menu, WEAPON_NAMES[weapon], info);
+            count++;
+            break;
+        }
+    }
+    menu_additem(menu, "\dНазад", "back");
+    if (!count)
+        menu_addtext2(menu, "В инвентаре пока нет скинов.");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventoryWeapon(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowInventoryMenu(id);
+
+    g_InventoryWeapon[id] = str_to_num(info);
+    return ShowInventorySkins(id, g_InventoryWeapon[id]);
+}
+
+ShowInventorySkins(id, weapon)
+{
+    if (weapon < 0 || weapon >= sizeof SKIN_WEAPONS)
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new title[80];
+    formatex(title, charsmax(title), "\y%s · %s", g_InventoryAction[id] == INVENTORY_ACTION_SELL ? "Продать" : "Передать", WEAPON_NAMES[weapon]);
+    new menu = CreateWinterMenu(title, "SelectInventorySkin");
+    menu_setprop(menu, MPROP_PERPAGE, weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4);
+    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    new name[144], info[8], count;
+    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            new skin = CollectionVariantIndex(weapon, variant), rarity = GiftSkinRarity(skin);
+            if (!inventory[skin] || rarity != tier)
+                continue;
+            new label[24];
+            SkinWeaponLabel(skin, label, charsmax(label));
+            formatex(name, charsmax(name), "%s[%s]\w %s%s%s", colors[rarity], RARITY_NAMES[rarity],
+                     label, label[0] ? " · " : "", g_SkinNames[skin]);
+            num_to_str(skin, info, charsmax(info));
+            menu_additem(menu, name, info);
+            count++;
+        }
+    }
+    if (!count)
+    {
+        menu_destroy(menu);
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    }
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventorySkin(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+
+    new skin = str_to_num(info);
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    g_InventorySkin[id] = skin;
+    if (g_InventoryAction[id] == INVENTORY_ACTION_TRANSFER)
+        return ShowTransferTargets(id);
+    if (g_InventoryAction[id] == INVENTORY_ACTION_SELL)
+        return ShowSellConfirmation(id);
+    return ShowInventoryMenu(id);
+}
+
+public ShowSellConfirmation(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)) || g_InventorySkin[id] < 0 || g_InventorySkin[id] >= GIFT_COLLECTION_SIZE)
+        return ShowInventoryMenu(id);
+    LoadProfile(key, balance, inventory, cases);
+    new skin = g_InventorySkin[id];
+    if (!inventory[skin])
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+
+    new currency[16], proceeds, rawValue = InventorySaleValue(skin);
+    if (skin < GIFT_WINTER_SKINS)
+    {
+        copy(currency, charsmax(currency), "снежинок");
+        proceeds = GiftAddBalance(balance, rawValue) - balance;
+    }
+    else
+    {
+        copy(currency, charsmax(currency), "жетонов");
+        balance = incom_tokens_balance(key);
+        proceeds = min(rawValue, max(0, incom_tokens_limit() - balance));
+    }
+    g_InventoryQuote[id] = proceeds;
+    new label[24], title[192];
+    new rarity = GiftSkinRarity(skin);
+    new const rarityColors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    SkinWeaponLabel(skin, label, charsmax(label));
+    formatex(title, charsmax(title), "\yПродать скин?^n\w%s[%s]\w %s%s%s^n\wНачислится: \y%d %s",
+             rarityColors[rarity], RARITY_NAMES[rarity], label, label[0] ? " · " : "",
+             g_SkinNames[skin], proceeds, currency);
+    new menu = CreateWinterMenu(title, "SelectSellConfirmation");
+    menu_additem(menu, proceeds > 0 ? "\yПодтвердить продажу" : "\dБаланс достиг лимита", proceeds > 0 ? "confirm" : "blocked");
+    menu_additem(menu, "\wОтмена", "cancel");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectSellConfirmation(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "cancel"))
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+    if (equal(info, "blocked"))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Нельзя продать: баланс валюты достиг лимита.");
+        return ShowSellConfirmation(id);
+    }
+    if (!equal(info, "confirm"))
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new skin = g_InventorySkin[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || !GetPlayerKey(id, key, charsmax(key)))
+        return ShowInventoryMenu(id);
+    LoadProfile(key, balance, inventory, cases);
+    if (!inventory[skin])
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Этого скина больше нет в инвентаре.");
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+    }
+
+    new rawValue = InventorySaleValue(skin), proceeds;
+    if (skin < GIFT_WINTER_SKINS)
+    {
+        new updated = GiftAddBalance(balance, rawValue);
+        proceeds = updated - balance;
+        if (!proceeds)
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Нельзя продать: баланс снежинок достиг лимита.");
+            return ShowSellConfirmation(id);
+        }
+        if (proceeds != g_InventoryQuote[id])
+        {
+            client_print_color(id, print_team_grey, "^4[Скины]^1 Баланс изменился, проверь обновлённую сумму перед продажей.");
+            return ShowSellConfirmation(id);
+        }
+        inventory[skin]--;
+        SaveProfile(key, updated, inventory, cases);
+        incom_case_stats_add(id, 0, proceeds, 0, 0, 0);
+    }
+    else
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new tokenType = type - CASE_TYPE_PALETTE;
+        new queue[CASE_STOCK_MAX + 1], owned, tokenBalance = incom_tokens_balance(key);
+        incom_tokens_case_load(key, tokenType, queue, CASE_STOCK_MAX, owned);
+        proceeds = min(rawValue, max(0, incom_tokens_limit() - tokenBalance));
+        if (!proceeds)
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Нельзя продать: баланс жетонов достиг лимита.");
+            return ShowSellConfirmation(id);
+        }
+        if (proceeds != g_InventoryQuote[id])
+        {
+            client_print_color(id, print_team_grey, "^4[Скины]^1 Баланс изменился, проверь обновлённую сумму перед продажей.");
+            return ShowSellConfirmation(id);
+        }
+        owned &= ~(1 << (skin - TokenCaseFirstSkin(type)));
+        if (!incom_tokens_case_commit(key, tokenType, proceeds, queue, owned))
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить продажу. Попробуй ещё раз.");
+            return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+        }
+        inventory[skin] = 0;
+        incom_case_stats_add(id, 0, 0, proceeds, 0, 0);
+    }
+    if (!inventory[skin])
+        ClearRemovedSkinSelection(id, key, skin);
+    new currency[16];
+    FormatCurrencyLabel(skin, currency, charsmax(currency));
+    client_print_color(id, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Продан ^3[%s]^1 %s · ^4%d^1 %s.",
+                       RARITY_NAMES[GiftSkinRarity(skin)], g_SkinNames[skin], proceeds, currency);
+    return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+}
+
+ShowTransferTargets(id)
+{
+    new title[80];
+    formatex(title, charsmax(title), "\yПередать скин^n\wВыбери игрока");
+    new menu = CreateWinterMenu(title, "SelectTransferTarget");
+    menu_setprop(menu, MPROP_PERPAGE, 6);
+    new key[40], info[16], name[MAX_NAME_LENGTH], count;
+    for (new target = 1; target <= MaxClients; target++)
+    {
+        if (target == id || !is_user_connected(target) || is_user_bot(target) || is_user_hltv(target)
+            || !GetPlayerKey(target, key, charsmax(key)))
+            continue;
+        get_user_name(target, name, charsmax(name));
+        num_to_str(get_user_userid(target), info, charsmax(info));
+        menu_additem(menu, name, info);
+        count++;
+    }
+    menu_additem(menu, "\dНазад", "back");
+    if (!count)
+        menu_addtext2(menu, "Нет других авторизованных игроков на сервере.");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectTransferTarget(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+
+    new userId = str_to_num(info);
+    g_InventoryTarget[id] = userId;
+    if (!FindConnectedUserId(g_InventoryTarget[id]))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Игрок уже отключился.");
+        return ShowTransferTargets(id);
+    }
+    return ShowTransferConfirmation(id);
+}
+
+ShowTransferConfirmation(id)
+{
+    new target = FindConnectedUserId(g_InventoryTarget[id]);
+    new skin = g_InventorySkin[id], targetName[MAX_NAME_LENGTH], label[24], title[192];
+    if (!target || skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowTransferTargets(id);
+    get_user_name(target, targetName, charsmax(targetName));
+    SkinWeaponLabel(skin, label, charsmax(label));
+    new rarity = GiftSkinRarity(skin);
+    new const rarityColors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    formatex(title, charsmax(title), "\yПередать скин?^n\w%s[%s]\w %s%s%s^n\wПолучатель: \y%s",
+             rarityColors[rarity], RARITY_NAMES[rarity],
+             label, label[0] ? " · " : "", g_SkinNames[skin], targetName);
+    new menu = CreateWinterMenu(title, "SelectTransferConfirmation");
+    menu_additem(menu, "\yПодтвердить передачу", "confirm");
+    menu_additem(menu, "\wОтмена", "cancel");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectTransferConfirmation(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "cancel"))
+        return ShowTransferTargets(id);
+    if (!equal(info, "confirm"))
+        return ShowTransferTargets(id);
+
+    new sourceKey[40], targetKey[40], sourceInventory[GIFT_COLLECTION_SIZE], targetInventory[GIFT_COLLECTION_SIZE];
+    new sourceBalance, targetBalance, sourceCases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new targetCases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new target = FindConnectedUserId(g_InventoryTarget[id]);
+    new skin = g_InventorySkin[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || !target
+        || !GetPlayerKey(id, sourceKey, charsmax(sourceKey)) || !GetPlayerKey(target, targetKey, charsmax(targetKey)))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Передача отменена: игрок отключился или не авторизован.");
+        return ShowTransferTargets(id);
+    }
+    LoadProfile(sourceKey, sourceBalance, sourceInventory, sourceCases);
+    LoadProfile(targetKey, targetBalance, targetInventory, targetCases);
+    if (!sourceInventory[skin])
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Этого скина больше нет в инвентаре.");
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    }
+    if (targetInventory[skin])
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Получатель уже владеет этим скином.");
+        return ShowTransferTargets(id);
+    }
+
+    if (skin < GIFT_WINTER_SKINS)
+    {
+        sourceInventory[skin]--;
+        targetInventory[skin] = 1;
+        SaveProfile(targetKey, targetBalance, targetInventory, targetCases);
+        SaveProfile(sourceKey, sourceBalance, sourceInventory, sourceCases);
+    }
+    else
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new tokenType = type - CASE_TYPE_PALETTE;
+        new sourceQueue[CASE_STOCK_MAX + 1], targetQueue[CASE_STOCK_MAX + 1];
+        new sourceOwned, targetOwned, bit = 1 << (skin - TokenCaseFirstSkin(type));
+        incom_tokens_case_load(sourceKey, tokenType, sourceQueue, CASE_STOCK_MAX, sourceOwned);
+        incom_tokens_case_load(targetKey, tokenType, targetQueue, CASE_STOCK_MAX, targetOwned);
+        if (targetOwned & bit)
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Получатель уже владеет этим скином.");
+            return ShowTransferTargets(id);
+        }
+        if (!incom_tokens_case_commit(targetKey, tokenType, 0, targetQueue, targetOwned | bit))
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить скин получателя.");
+            return ShowTransferTargets(id);
+        }
+        if (!incom_tokens_case_commit(sourceKey, tokenType, 0, sourceQueue, sourceOwned & ~bit))
+        {
+            incom_tokens_case_commit(targetKey, tokenType, 0, targetQueue, targetOwned);
+            client_print_color(id, print_team_red, "^4[Скины]^1 Передача не завершена, попробуй ещё раз.");
+            return ShowTransferTargets(id);
+        }
+        sourceInventory[skin] = 0;
+    }
+    ClearRemovedSkinSelection(id, sourceKey, skin);
+    new senderName[MAX_NAME_LENGTH], targetName[MAX_NAME_LENGTH], label[24];
+    get_user_name(id, senderName, charsmax(senderName));
+    get_user_name(target, targetName, charsmax(targetName));
+    SkinWeaponLabel(skin, label, charsmax(label));
+    client_print_color(id, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Ты передал игроку ^3%s^1 скин ^3[%s]^1 %s%s%s.",
+                       targetName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
+    client_print_color(target, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Игрок ^3%s^1 передал тебе скин ^3[%s]^1 %s%s%s.",
+                       senderName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
+    return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+}
+
+InventorySaleValue(skin)
+{
+    new weapon = GiftSkinWeapon(skin), rarity = GiftSkinRarity(skin);
+    if (skin >= GIFT_WINTER_SKINS)
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        return TokenDuplicateValue(type, skin);
+    }
+    new caseId = CASE_TYPE_CT;
+    if (weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
+        caseId = CASE_TYPE_T;
+    else if (weapon == CASE_WEAPON_AWP || weapon == CASE_WEAPON_DEAGLE)
+        caseId = CASE_TYPE_SNIPER;
+    new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
+    return CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity));
+}
+
+FindConnectedUserId(userId)
+{
+    if (!userId)
+        return 0;
+    for (new player = 1; player <= MaxClients; player++)
+        if (is_user_connected(player) && get_user_userid(player) == userId)
+            return player;
+    return 0;
+}
+
+FormatCurrencyLabel(skin, label[], length)
+{
+    copy(label, length, skin < GIFT_WINTER_SKINS ? "снежинок" : "жетонов");
+}
+
+ClearRemovedSkinSelection(id, const key[], skin)
+{
+    if (!LoadSelections(id))
+        return;
+    new weapon = GiftSkinWeapon(skin), selected = g_Selected[id][weapon] - 1;
+    if (selected < 0 || CollectionVariantIndex(weapon, selected) != skin)
+        return;
+    g_Selected[id][weapon] = 0;
+    new vaultKey[56], record[CASE_WEAPON_BUTTERFLY + 2];
+    formatex(vaultKey, charsmax(vaultKey), "equip:%s", key);
+    for (new i = 0; i < sizeof g_Selected[]; i++)
+        record[i] = '0' + g_Selected[id][i];
+    record[sizeof g_Selected[]] = 0;
+    nvault_set(g_Vault, vaultKey, record);
+    if (is_user_alive(id) && get_user_weapon(id) == SKIN_WEAPONS[weapon])
+        ApplySkin(id, SKIN_WEAPONS[weapon]);
 }
 
 public ShowSkinInventory(id)
