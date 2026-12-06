@@ -2,6 +2,7 @@
 #include <fakemeta>
 #include <hamsandwich>
 #include <sqlx>
+#include <aes_v>
 
 new const PLUGIN[]  = "Incomsystem Damage Control";
 new const VERSION[] = "1.1";
@@ -35,6 +36,10 @@ new g_PlayerSubscriptionExpiresTime[33] = { 0, ... };
 #define ACCESS_COMMON 1
 #define ACCESS_TRIAL  2
 
+///> Menu purchase prices in AES bonus points (mirror the aes/bonus.ini items)
+#define PRICE_MAP_END 200
+#define PRICE_WEEK    1500
+
 public plugin_init()
 {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
@@ -44,6 +49,12 @@ public plugin_init()
 	register_clcmd("say /damage",      "OnSubscriptionCheckCommand");
 	register_clcmd("say /damageinfo",  "OnSubscriptionInfoCheckCommand");
 	register_clcmd("say /damagetrial", "public_IncreaseDamageTrialAccess");
+
+	// Покупка из меню (/menu-subs) и напрямую из чата.
+	register_clcmd("say /damagemap",   "OnDamagePurchaseMapEnd");
+	register_clcmd("say_team /damagemap", "OnDamagePurchaseMapEnd");
+	register_clcmd("say /damageweek",  "OnDamagePurchaseWeek");
+	register_clcmd("say_team /damageweek", "OnDamagePurchaseWeek");
 
 	register_dictionary("incom_damage_control.txt");
 }
@@ -204,6 +215,39 @@ public public_IncreaseDamageTrialAccess(playerId, count, maximum)
 	}
 
 	return IncreaseDamage(playerId, DURATION_TRIAL, ACCESS_TRIAL);
+}
+
+// Menu purchase path: until map end for AES points.
+public OnDamagePurchaseMapEnd(playerId)
+{
+	return DamagePurchase(playerId, DURATION_ENDMAP, PRICE_MAP_END);
+}
+
+// Menu purchase path: one week for AES points.
+public OnDamagePurchaseWeek(playerId)
+{
+	return DamagePurchase(playerId, DURATION_WEEK, PRICE_WEEK);
+}
+
+// Deducts AES points only after a successful activation (same contract as aes/bonus.ini).
+stock bool:DamagePurchase(playerId, duration, price)
+{
+	if (!amx_incom_damage_control_enable)
+		return false;
+
+	new points = aes_get_player_bonus(playerId);
+	if (points < price)
+	{
+		client_print_color(playerId, print_team_default,
+			"[УРОН] Не хватает AES очков: нужно %d, у тебя %d.", price, points);
+		return false;
+	}
+
+	if (!IncreaseDamage(playerId, duration, ACCESS_COMMON))
+		return false;
+
+	aes_set_player_bonus(playerId, points - price);
+	return true;
 }
 
 stock IncreaseDamage(playerId, duration, accessType)

@@ -621,12 +621,25 @@ public Format_BonusMenu(id,cmdId)
 
 		m = menu_create(itemName,"aNew_MenuHandler");
 
-		for(new i,length = ArraySize(menuData[MENU_LIST]) ; i < length ; i++)
-		{
-			itemIndex = ArrayGetCell(menuData[MENU_LIST],i) - 1;
+		// Пустой список (list = all в bonus.ini) — показываем все предметы подряд,
+		// количество элементов в конфиге больше ни на что не влияет.
+		new listSize = menuData[MENU_LIST] ? ArraySize(menuData[MENU_LIST]) : 0;
+		new total = listSize ? listSize : g_PointsBonusCount;
 
-			if(!(0 <=itemIndex < g_PointsBonusCount)) // что ты мне подсунул, блеать
-				continue;
+		for(new i ; i < total ; i++)
+		{
+			if(listSize)
+			{
+				itemIndex = ArrayGetCell(menuData[MENU_LIST],i) - 1;
+
+				// Hand-written lists may contain out-of-range indices — skip them.
+				if(itemIndex < 0 || itemIndex >= g_PointsBonusCount)
+					continue;
+			}
+			else
+			{
+				itemIndex = i;
+			}
 
 			ArrayGetArray(g_PointsBonusItems,itemIndex,itemData);
 			num_to_str(itemIndex,itemInfo,charsmax(itemInfo));
@@ -974,6 +987,13 @@ public Bonus_OnSpawn(id)
 public Array:parse_levels(levelString[])
 {
 	new Array:which = ArrayCreate(1);
+
+	// Специальное значение "all": пустой список означает «все элементы подряд»
+	// (см. Format_BonusMenu).
+	if (equal(levelString, "all"))
+	{
+		return which;
+	}
 
 	new stPos,ePos,rawPoint[20];
 

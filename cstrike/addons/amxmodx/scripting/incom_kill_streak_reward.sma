@@ -6,6 +6,7 @@
 #include <sqlx>
 #include <incom_tokens>
 #include <incom_newyear_gifts>
+#include <incom_boost>
 
 #define TASK_STREAK_ITEMS 15400
 
@@ -259,9 +260,13 @@ stock RewardKillStreak(playerId, kills)
 			continue;
 
 		if (reward[RewardTokens] && LibraryExists("incom_tokens", LibType_Library))
-			tokenAward += incom_tokens_credit(playerId, reward[RewardTokens]);
+		{
+			tokenAward += incom_tokens_credit(playerId, incom_boost_increase_reward(playerId, reward[RewardTokens]));
+		}
 		if (reward[RewardSnowflakes] && LibraryExists("incom_newyear_gifts", LibType_Library))
-			snowflakeAward += incom_newyear_snowflakes_credit(playerId, reward[RewardSnowflakes]);
+		{
+			snowflakeAward += incom_newyear_snowflakes_credit(playerId, incom_boost_increase_reward(playerId, reward[RewardSnowflakes]));
+		}
 		if (amx_incom_kill_streak_reward_enable && (reward[RewardItem][0] || reward[RewardHealth] || reward[RewardArmor]))
 		{
 			new row[1];

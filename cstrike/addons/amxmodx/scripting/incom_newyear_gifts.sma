@@ -11,6 +11,7 @@
 #include <incom_case_reveal>
 #include <incom_tokens>
 #include <incom_case_stats>
+#include <incom_boost>
 
 #define MAX_GIFTS 24
 #define MAX_GIFT_POINTS 128
@@ -386,6 +387,8 @@ public plugin_natives()
     register_library("incom_newyear_gifts");
     register_native("incom_newyear_snowflakes_credit", "NativeCreditSnowflakes");
     register_native("incom_newyear_snowflakes_admin_adjust", "NativeAdminAdjustSnowflakes");
+    register_native("incom_newyear_gift_case_credit", "NativeNewYearGiftCaseCredit");
+    register_native("incom_newyear_gift_effect_random", "NativeNewYearGiftEffectRandom");
 }
 
 public plugin_init()
@@ -1058,7 +1061,7 @@ public GiftTouch(gift, player)
     }
 
     new bool:rare = kind == GIFT_RARE;
-    new award = GiftSnowflakeReward(rare);
+    new award = incom_boost_increase_reward(player, GiftSnowflakeReward(rare));
     new total = GiftAddBalance(balance, award);
     new caseType = -1;
     if (GiftChance(g_GiftCaseChance))
@@ -1342,7 +1345,8 @@ public OnDeath()
     if (g_LastKill[killer][victim] && now-g_LastKill[killer][victim] < float(max(0, get_pcvar_num(g_KillCooldown))))
         return;
 
-    new award = clamp(get_pcvar_num(g_KillReward), 0, GIFT_MAX_BALANCE);
+    new award = incom_boost_increase_reward(killer,
+        clamp(get_pcvar_num(g_KillReward), 0, GIFT_MAX_BALANCE));
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     new weapon = QuestsEnabled() ? QuestWeapon() : -1;
     if ((!award && weapon < 0) || !GetPlayerKey(killer, key, charsmax(key)))
@@ -1366,6 +1370,36 @@ bool:GetPlayerKey(id, key[], length)
     get_user_authid(id, key, length);
     return (equali(key, "STEAM_", 6) || equali(key, "VALVE_", 6))
         && contain(key, ":") >= 0 && !equali(key, "STEAM_ID_PENDING");
+}
+
+// Stores count random New Year cases into the player's vault. Returns how many fit.
+public NativeNewYearGiftCaseCredit(pluginId, params)
+{
+    new id = get_param(1), count = get_param(2), key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (count <= 0 || !GetPlayerKey(id, key, charsmax(key)))
+        return 0;
+
+    LoadProfile(key, balance, inventory, cases);
+    new awarded;
+    while (awarded < count && QueueGiftCase(CASE_EVENT_NEW_YEAR, cases) >= 0)
+        awarded++;
+    if (awarded)
+        SaveProfile(key, balance, inventory, cases);
+    return awarded;
+}
+
+// Applies a random gift effect (same pool as ordinary gifts) for duration seconds.
+// Returns 1 when the effect was applied.
+public NativeNewYearGiftEffectRandom(pluginId, params)
+{
+    new id = get_param(1), duration = get_param(2);
+    if (duration <= 0 || !is_user_alive(id) || !get_pcvar_num(g_Enable))
+        return 0;
+
+    // GIFT_EFFECT_JUMP..GIFT_EFFECT_COUNT-1; the enum lives in
+    // incom_newyear_gift_effects.inc which is included after this code.
+    ApplyGiftEffect(id, random_num(1, 7), clamp(duration, 1, 300));
+    return 1;
 }
 
 public NativeCreditSnowflakes(plugin, params)

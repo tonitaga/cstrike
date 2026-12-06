@@ -6,7 +6,13 @@
 #include <incom_case_drops>
 #include <incom_case_stats>
 
-// Returns the amount of snowflakes added while the New Year event is enabled.
+// Credits count random New Year cases into the player's storage (respects vault limits).
+native incom_newyear_gift_case_credit(id, count);
+
+// Applies a random gift effect (same pool as ordinary gifts) for duration seconds.
+native incom_newyear_gift_effect_random(id, duration);
+
+// Credits snowflakes while the New Year event is enabled.
 native incom_newyear_snowflakes_credit(id, amount);
 
 #define GIFT_MAX_BALANCE 999999

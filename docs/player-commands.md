@@ -13,7 +13,7 @@
 | `/quests` | Задания события |
 | `/menu-stats` → `/stats-case` | Статистика кейсов/валют |
 | `/menu-shop` | Магазин: `/anew`, `/buy_molotov`, `/snowflakes` |
-| `/menu-subs` → `/damage`, `/damageinfo`, `/damagetrial` | Подписка «+УРОН» |
+| `/menu-subs` → `/damage*`, `/boost*` | Подписки: «+УРОН» и «УСИЛИТЕЛЬ ВАЛЮТЫ» |
 | `/menu-dances` → `/dance`, `/dance-max` | Танцы |
 | `/menu-maps` → `/mode`, `/maps`, `/rtv`, `timeleft` | Карты |
 | `/weapons` | Выбор оружия (TDM) |
@@ -38,7 +38,10 @@
 |---|---|
 | `/rs` | Обнулить свой счёт |
 | `/dance*` | Танцы |
-| `/damage`, `/damageinfo`, `/damagetrial` | Подписка «+УРОН» |
+| `/damage`, `/damageinfo`, `/damagetrial` | Подписка «+УРОН»: статус, условия, пробные 3 дня |
+| `/damagemap`, `/damageweek` | Купить «+УРОН» за AES очки: до конца карты (200), на неделю (1500) |
+| `/boost`, `/boostinfo`, `/boosttrial` | Подписка «УСИЛИТЕЛЬ ВАЛЮТЫ» (+25%): статус, условия, пробные 3 дня |
+| `/boostmap`, `/boostweek` | Купить усилитель за AES очки: до конца карты (200), на неделю (1500) |
 | `/anew` | Меню бонусов AES |
 | `/buy_molotov` | Купить «Молотов» |
 | `/rest-menu` | Меню запрета оружия (если включён) |

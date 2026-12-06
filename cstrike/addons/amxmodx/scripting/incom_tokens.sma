@@ -5,6 +5,7 @@
 #include <incom_tokens>
 #include <incom_currency_admin>
 #include <incom_case_stats>
+#include <incom_boost>
 
 #define TOKEN_MAX_BALANCE 2000000000
 #define TOKEN_QUEUE_SIZE 51
@@ -255,6 +256,8 @@ public OnDeath()
     if (killer == victim || !GetTokenKey(killer, key, charsmax(key)) || !is_user_connected(victim)
         || is_user_hltv(victim) || (is_user_bot(victim) && !get_pcvar_num(g_BotVictims)))
         return;
+
+    reward = incom_boost_increase_reward(killer, reward);
 
     new CsTeams:team = cs_get_user_team(killer), CsTeams:enemy = cs_get_user_team(victim);
     if (!((team == CS_TEAM_T && enemy == CS_TEAM_CT) || (team == CS_TEAM_CT && enemy == CS_TEAM_T)))
