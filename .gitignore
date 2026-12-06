@@ -6,3 +6,6 @@ logs/*
 *.vault
 __pycache__/
 *.ztmp
+
+# Build artifacts: amxxpc writes .amxx next to sources; shipped binaries live in plugins/
+cstrike/addons/amxmodx/scripting/*.amxx
