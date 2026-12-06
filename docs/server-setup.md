@@ -1,0 +1,84 @@
+# Настройка и запуск сервера
+
+## Быстрый старт
+
+1. Клонировать репозиторий (или скачать архив с GitHub: `tonitaga/incomsystem_cstrike`).
+2. Запустить `run_server.bat` из корня — он:
+   - поднимает FastDL (HFS) и настраивает `sv_downloadurl` в `cstrike/hfs/runtime-fastdl.cfg`;
+   - запускает HLDS: `hlds.exe -autoupdate -console -game cstrike -secure -master -noipx +maxplayers 32 +ip 192.168.1.146 +port 27015`;
+   - при падении HLDS перезапускает его автоматически.
+3. Проверка без запуска: `run_server.bat --check` — проверяет FastDL и настройки TTS.
+
+Подключение игроков: `connect incomsystem-dev-zone.ru`.
+
+## FastDL (HFS)
+
+- HTTP-сервер HFS раздаёт папку `cstrike/` целиком.
+- Порт задаётся в `cstrike/hfs/config.yaml` (`port:`).
+- Внешний адрес: `cstrike/hfs/hfs.cfg`, строка `sv_downloadurl "https://fastdl.example.com/cstrike/"`.
+  Если пусто — `tools/start_fastdl.ps1` сам подставит LAN/локальный IPv4.
+- Ссылка попадает в `cstrike/hfs/runtime-fastdl.cfg` при каждом успешном старте.
+- `tools/start_fastdl.ps1` также проверяет наличие обязательных файлов кейса
+  (`motd/newyear/index.html`, `catalog.js`, `upgrade.js` и др.).
+
+## Ключевые конфиги
+
+| Файл | О чём |
+|---|---|
+| `cstrike/server.cfg` | Основные настройки HLDS (hostname, rcon, Rates) |
+| `cstrike/addons/amxmodx/configs/amxx.cfg` | Настройки AMX Mod X: доступ по умолчанию, приветствия, логи |
+| `cstrike/addons/amxmodx/configs/modules.ini` | Подключаемые модули AMXX |
+| `cstrike/addons/amxmodx/configs/plugins.ini` | Список загружаемых плагинов (строка с `;` = выключен) |
+| `cstrike/addons/amxmodx/configs/plugins-aes.ini` | Плагины AES |
+| `cstrike/addons/amxmodx/configs/plugins-map_manager.ini` | Плагины MapManager |
+| `cstrike/mapcycle.txt`, `configs/maps.ini`, `nightmaps.ini` | Ротация карт |
+| `cstrike/reunion.cfg`, `cstrike/revoice.cfg` | Non-Steam авторизация и голосовой чат |
+| `cstrike/userconfig.cfg` | Клиентские бинды (например `bind "n" "say /skins-menu"`) |
+
+## Администраторы (users.ini)
+
+`cstrike/addons/amxmodx/configs/users.ini`:
+
+```
+"SteamID" "" "abcde…" "ce"   ; по SteamID
+"IP"     "" "abcde…"  "de"   ; по IP
+"Ник"    "пароль" "abcde…" "a" ; по нику + паролю (setinfo _pw "пароль")
+```
+
+Формат: `"<идентификатор>" "<пароль>" "<флаги доступа>" "<тип подключения>"`.
+Типы: `c` — SteamID, `d` — IP, `a` — ник+пароль, `k` — тег имени (`#`), `*` — любой.
+
+После правки: `amx_reloadadmins`.
+
+## Включение/выключение плагинов
+
+Правка `configs/plugins.ini` (закомментировать строку `;`) — применяется при
+перезапуске сервера. Оперативно — консольная команда `amx_pausecfg`
+(см. `amx_pausecfgmenu`), `amx_on` / `amx_off`.
+
+Примеры уже настроенных связок:
+- `healthnade_aes_layer.amxx`, `molotov_aes_layer.amxx` — мосты AES для покупки
+  «Хилки» и «Молотова» через бонусы `/anew`.
+- `santa_hats.amxx` — новогодние шапки (модели `models/santa_hats/`).
+
+## TTS (озвучка чата)
+
+`incom_tts.amxx` озвучивает сообщения чата. Требует доступного HTTP-сервера TTS:
+адрес берётся из `sv_downloadurl` (root должен отдавать endpoint синтеза).
+Проверка: `run_server.bat --check`.
+
+## Частые операции
+
+| Задача | Как |
+|---|---|
+| Смена карты немедленно | `amx_map <карта>` |
+| Запустить голосование за карту | `mapm_start_vote` (ADMIN_MAP) |
+| Продлить карту | `amx_extendmap <минуты>` |
+| Перезагрузить админов | `amx_reloadadmins` |
+| Посмотреть плагины/модули | `amx_plugins`, `amx_modules` |
+| Изменить cvar на лету | `amx_cvar <имя> <значение>` |
+| Включить Team DeathMatch-режим | `amx_incom_respawn_enable 1` (`0` — обычный) |
+| Добавить точку появления подарков | `amx_gift_add` (стоя в нужном месте) |
+| Убрать точку подарков | `amx_gift_remove` |
+| Вызвать волну подарков | `amx_gift_wave` |
+| Начислить валюту | `amx_currency <snowflakes|tokens> <имя|SteamID> <add|take|set> <N>` — см. [currency-admin.md](./currency-admin.md) |

@@ -1,6 +1,7 @@
 (function () {
     "use strict";
-    if (location.hash.indexOf("#!contents;") !== 0) return;
+    var route = location.hash;
+    if (route.indexOf("#!contents;") !== 0 && route.indexOf("#!inventory;") !== 0 && route.indexOf("#!stats;") !== 0) return;
 
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var tiers = [
@@ -26,6 +27,38 @@
         return node;
     }
 
+    function archivedCard(id) {
+        var weapons = ["M4A1", "AK-47", "Glock", "Deagle", "AWP", "USP"];
+        var rarities = ["Обычный", "Редкий", "Эпический", "Легендарный"];
+        var tiersByExtra = [0, 0, 0, 1, 1, 1, 2, 2, 3];
+        var knifeNames = ["Бабочка", "Skeleton", "Karambit", "Bayonet"];
+        var weapon = "Архив", rarity = 3, knife = false;
+        if (id >= 0 && id < 24) {
+            weapon = weapons[Math.floor(id / 4)];
+            rarity = id % 4;
+        } else if (id >= 24 && id < 28) {
+            weapon = "Бабочка";
+            knife = true;
+            rarity = id - 24;
+        } else if (id >= 28 && id < 82) {
+            var extra = id - 28;
+            weapon = weapons[Math.floor(extra / 9)];
+            rarity = tiersByExtra[extra % 9];
+        } else if (id >= 82 && id < 110) {
+            var variant = id - 78;
+            knife = true;
+            weapon = knifeNames[Math.min(3, Math.floor(variant / 8))];
+            rarity = variant < 8 ? variant % 4 : Math.floor(((variant - 8) % 8) / 2);
+        } else if (id >= 110 && id < 123) {
+            var paletteSlot = id - 110;
+            knife = paletteSlot >= 11;
+            weapon = knife ? (paletteSlot === 11 ? "Бабочка" : "Karambit") : "AWP";
+            rarity = knife ? 3 : Math.min(3, Math.floor(paletteSlot / 3));
+        }
+        return {weapon: weapon, name: "Архивный скин #" + id, rarity: rarities[rarity],
+            tier: ["common", "rare", "epic", "legendary"][rarity], knife: knife};
+    }
+
     function formatPercent(value) {
         return value.toFixed(4).replace(/\.?0+$/, "").replace(".", ",") + "%";
     }
@@ -35,7 +68,98 @@
         sections.appendChild(element("p", "contents-error", "Закрой окно и снова выбери «Просмотр содержимого»."));
     }
 
-    var request = /^#!contents;(\d+);(.+)$/.exec(location.hash);
+    function showPage(title) {
+        document.getElementById("reveal-scene").className += " hidden";
+        document.body.className += " contents-mode";
+        page.className = "case-contents";
+        heading.textContent = title;
+        document.title = title;
+    }
+
+    var statsRequest = /^#!stats;(\d+);(\d+);(\d+);(\d+);(\d+)$/.exec(route);
+    if (route.indexOf("#!stats;") === 0) {
+        showPage("Ваша статистика");
+        nav.style.display = "none";
+        document.getElementById("contents-count").textContent = "За всё время";
+        sections.className = "stats-table-wrap";
+        if (!statsRequest) {
+            fail();
+            return;
+        }
+        var statsTable = element("table", "stats-table"), statsBody = document.createElement("tbody");
+        var labels = ["Открыто кейсов", "Получено снежинок", "Получено жетонов", "Выпало легендарных предметов", "Выпало ножей"];
+        for (var si = 0; si < labels.length; si++) {
+            var tr = element("tr", si % 2 ? "stats-row-alt" : "");
+            tr.appendChild(element("th", "", labels[si]));
+            tr.appendChild(element("td", "stats-value", Number(statsRequest[si + 1]).toLocaleString("ru-RU")));
+            statsBody.appendChild(tr);
+        }
+        statsTable.appendChild(statsBody);
+        sections.appendChild(statsTable);
+        return;
+    }
+
+    var inventoryRequest = /^#!inventory;([0-9a-zA-V]*)$/.exec(route);
+    if (route.indexOf("#!inventory;") === 0) {
+        showPage("Инвентарь скинов");
+        if (typeof caseCards === "undefined" || !inventoryRequest || inventoryRequest[1].length % 2) {
+            fail();
+            return;
+        }
+        nav.style.display = "none";
+        var inventoryGroups = {common: [], rare: [], epic: [], legendary: [], knives: []};
+        var codes = inventoryRequest[1], ownedIds = {};
+        for (var ii = 0; ii < codes.length; ii += 2) {
+            var itemId = alphabet.indexOf(codes.charAt(ii)) * alphabet.length + alphabet.indexOf(codes.charAt(ii + 1));
+            var ownedItem = caseCards[itemId] || archivedCard(itemId);
+            if (itemId < 0 || ownedIds[itemId]) continue;
+            ownedIds[itemId] = true;
+            inventoryGroups[ownedItem.knife ? "knives" : ownedItem.tier].push(ownedItem);
+        }
+        var inventoryCount = Object.keys(ownedIds).length;
+        var ending = inventoryCount % 100 >= 11 && inventoryCount % 100 <= 14 ? "предметов"
+            : inventoryCount % 10 === 1 ? "предмет"
+            : inventoryCount % 10 >= 2 && inventoryCount % 10 <= 4 ? "предмета" : "предметов";
+        document.getElementById("contents-count").textContent = inventoryCount + " " + ending;
+        var inventoryOrder = [["common", "Обычные"], ["rare", "Редкие"], ["epic", "Эпические"], ["legendary", "Легендарные"], ["knives", "Ножи"]];
+        for (var ig = 0; ig < inventoryOrder.length; ig++) {
+            var invMeta = inventoryOrder[ig], invItems = inventoryGroups[invMeta[0]];
+            if (!invItems.length) continue;
+            var invSection = element("section", "loot-group");
+            invSection.appendChild(element("h2", "loot-group-title " + (invMeta[0] === "knives" ? "legendary" : invMeta[0]), invMeta[1]));
+            var invRow = element("div", "loot-row inventory-grid");
+            invRow.tabIndex = 0;
+            invRow.setAttribute("role", "region");
+            invRow.setAttribute("aria-label", invMeta[1]);
+            for (var ic = 0; ic < invItems.length; ic++) {
+                var invItem = invItems[ic], invCard = element("article", "loot-card");
+                var invImg;
+                if (invItem.image) {
+                    invImg = element("img", "loot-image");
+                    invImg.width = 146;
+                    invImg.height = 68;
+                    invImg.alt = invItem.weapon + " · " + invItem.name;
+                    invImg.src = invItem.image;
+                } else {
+                    invImg = element("div", "loot-image inventory-placeholder", "Архивное превью недоступно");
+                }
+                invCard.appendChild(invImg);
+                var invDetail = element("div", "loot-detail " + invItem.tier);
+                invDetail.appendChild(element("span", "loot-weapon", invItem.weapon));
+                invDetail.appendChild(element("strong", "loot-name", invItem.name));
+                invDetail.appendChild(element("span", "inventory-rarity", invItem.rarity));
+                invCard.appendChild(invDetail);
+                invRow.appendChild(invCard);
+            }
+            invSection.appendChild(invRow);
+            sections.appendChild(invSection);
+        }
+        if (!inventoryCount)
+            sections.appendChild(element("p", "contents-error", "Пока нет полученных скинов."));
+        return;
+    }
+
+    var request = /^#!contents;(\d+);(.+)$/.exec(route);
     if (!request || typeof caseSkinIds === "undefined" || typeof caseCards === "undefined") {
         fail();
         return;

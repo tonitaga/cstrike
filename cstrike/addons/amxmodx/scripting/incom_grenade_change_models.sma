@@ -106,14 +106,12 @@ public GrenadeSetModelPost(entity, const model[])
     {
         if (!g_Model[grenade][MODEL_WORLD][0] || !equal(model, g_Stock[grenade][MODEL_WORLD]))
             continue;
-        new current[GRENADE_MODEL_PATH];
-        pev(entity, pev_model, current, charsmax(current));
-        if (equal(current, model))
-        {
-            g_ReplacingWorld = true;
-            engfunc(EngFunc_SetModel, entity, g_Model[grenade][MODEL_WORLD]);
-            g_ReplacingWorld = false;
-        }
+        // Another post SetModel hook may already have changed pev_model while
+        // the original model argument still identifies this grenade type.
+        // Apply the configured world model based on that original argument.
+        g_ReplacingWorld = true;
+        engfunc(EngFunc_SetModel, entity, g_Model[grenade][MODEL_WORLD]);
+        g_ReplacingWorld = false;
         break;
     }
     return FMRES_IGNORED;

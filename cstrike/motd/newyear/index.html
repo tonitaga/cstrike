@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Новогодний кейс INCOMSYSTEM</title>
-<link rel="stylesheet" href="contents.css?v=2">
+<link rel="stylesheet" href="contents.css?v=5">
 <style>
 *{box-sizing:border-box}
 html,body{width:100%;height:100%;margin:0}
@@ -101,6 +101,29 @@ h1{position:relative;margin:0;text-align:center;font-size:18px;letter-spacing:2p
 #roulette .compact .card{text-align:left}
 #roulette .compact .card img{float:left;margin:0 6px 0 0}
 #result{top:0;bottom:0;margin:0;padding:0 12px;overflow:auto}
+.upgrade-stage{position:absolute;top:0;right:0;bottom:0;left:0;display:table;width:100%;height:100%;text-align:center}
+.upgrade-middle{display:table-cell;vertical-align:middle}
+.upgrade-title{margin:0 0 6px;position:relative;font-size:16px;letter-spacing:2px;color:#f2d29a}
+.upgrade-card{display:inline-block;vertical-align:middle;width:150px;padding:8px 8px 10px;margin:0 10px;border:1px solid #3c4d61;border-radius:6px;background:#13232c}
+.upgrade-card p{margin:0 0 7px;font-size:11px;letter-spacing:2px;color:#9fb2c4;text-transform:uppercase}
+.upgrade-img{display:block;width:100%;height:auto;border-radius:3px;background:#30353e}
+.upgrade-card strong{display:block;margin-top:6px;font-size:12px;line-height:1.25}
+.upgrade-card span{display:block;margin-top:2px;font-size:10px;color:#b9c6d3}
+.upgrade-amount{margin-top:6px;font-size:13px;font-weight:bold;color:#ffd98a}
+.upgrade-ring{display:inline-block;vertical-align:middle;position:relative;width:230px;height:230px;margin:0 10px}
+.upgrade-wheel-svg{position:absolute;top:0;left:0;width:100%;height:100%}
+.upgrade-hub{position:absolute;top:50%;left:50%;width:36%;height:36%;margin:-18% 0 0 -18%;border-radius:50%;background:#142430;border:2px solid #27414f}
+.upgrade-hub strong{display:block;margin-top:30%;font-size:26px;line-height:1;color:#f6eee1}
+.upgrade-hub span{display:block;margin-top:5px;font-size:10px;color:#9fb2c4}
+.upgrade-final{position:absolute;top:0;left:0;width:100%;height:100%;z-index:5;display:table;background:rgba(8,14,20,.86);text-align:center}
+.upgrade-final-inner{display:table-cell;vertical-align:middle}
+.upgrade-final-banner{margin:0;font-size:32px;font-weight:bold;letter-spacing:4px}
+.upgrade-final-banner.win{color:#8fd4ab}
+.upgrade-final-banner.lose{color:#e08e8e}
+.upgrade-final-detail{margin-top:12px;font-size:16px;color:#f0e6d2}
+.upgrade-final-note{margin-top:16px;font-size:12px;color:#93a3b4}
+.upgrade-error{max-width:420px;margin:0 auto;color:#d5deec;font-size:13px;line-height:1.5}
+@media(max-width:560px){.upgrade-card{display:block;width:150px;margin:6px auto}.upgrade-ring{display:block;margin:6px auto;width:180px;height:180px}}
 .result-layout{display:table;width:100%;height:100%}
 #result-content{display:table-cell;vertical-align:middle}
 #result.special-result{background:#321b42;background:radial-gradient(ellipse at 50% 43%,#6b286d 0%,#29193c 48%,#101923 82%)}
@@ -159,8 +182,58 @@ h1{position:relative;margin:0;text-align:center;font-size:18px;letter-spacing:2p
     <nav class="contents-nav" id="contents-nav" aria-label="Редкости"></nav>
     <div id="contents-groups"></div>
 </main>
+<main class="upgrade-stage hidden" id="upgrade-stage">
+    <div class="upgrade-middle">
+        <h1 class="upgrade-title" id="upgrade-title">АПГРЕЙД СКИНА</h1>
+        <div class="upgrade-flow">
+            <section class="upgrade-card" id="upgrade-bet">
+                <p>Ставка</p>
+                <img class="upgrade-img" id="upgrade-bet-img" alt="">
+                <strong id="upgrade-bet-name"></strong>
+                <span id="upgrade-bet-weapon"></span>
+                <div class="upgrade-amount" id="upgrade-bet-amount"></div>
+            </section>
+            <div class="upgrade-ring" id="upgrade-ring">
+                <svg class="upgrade-wheel-svg" viewBox="0 0 200 200" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="upgrade-arrow-gold" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0" stop-color="#fff0b8"/>
+                            <stop offset=".55" stop-color="#ffcf5c"/>
+                            <stop offset="1" stop-color="#e8992f"/>
+                        </linearGradient>
+                    </defs>
+                    <circle cx="100" cy="100" r="78" fill="#101a22"/>
+                    <circle id="upgrade-lose-arc" cx="100" cy="100" r="78" fill="none" stroke="#bd7676" stroke-width="44"/>
+                    <circle id="upgrade-win-arc" cx="100" cy="100" r="78" fill="none" stroke="#6cae8b" stroke-width="44"/>
+                    <circle cx="100" cy="100" r="55.5" fill="#142430"/>
+                    <g id="upgrade-arrow-g" transform="rotate(0 100 100)">
+                        <path d="M100 2 L94 26 L106 26 Z"
+                              fill="url(#upgrade-arrow-gold)" stroke="#7c4a10" stroke-width="1.2" stroke-linejoin="round"/>
+                        <path d="M100 5.5 L100 22.5" fill="none" stroke="#fff6d0" stroke-width="1.2" stroke-linecap="round"/>
+                    </g>
+                </svg>
+                <div class="upgrade-hub"><strong id="upgrade-percent"></strong><span>шанс победы</span></div>
+            </div>
+            <section class="upgrade-card" id="upgrade-prize">
+                <p>Выигрыш</p>
+                <img class="upgrade-img" id="upgrade-prize-img" alt="">
+                <strong id="upgrade-prize-name"></strong>
+                <span id="upgrade-prize-weapon"></span>
+                <div class="upgrade-amount" id="upgrade-prize-amount"></div>
+            </section>
+        </div>
+    </div>
+    <div class="upgrade-final hidden" id="upgrade-final">
+        <div class="upgrade-final-inner">
+            <p class="upgrade-final-banner" id="upgrade-final-banner"></p>
+            <p class="upgrade-final-detail" id="upgrade-final-detail"></p>
+            <p class="upgrade-final-note">Результат отправлен в игровой чат. Можно закрыть окно.</p>
+        </div>
+    </div>
+</main>
 <script src="catalog.js?v=65"></script>
-<script src="contents.js?v=3"></script>
-<script src="reveal.js?v=32"></script>
+<script src="contents.js?v=4"></script>
+<script src="reveal.js?v=33"></script>
+<script src="upgrade.js?v=7"></script>
 </body>
 </html>

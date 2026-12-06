@@ -3,6 +3,9 @@
 #include <cstrike>
 #include <nvault>
 #include <incom_tokens>
+#include <incom_currency_admin>
+#include <incom_case_stats>
+#include <incom_boost>
 
 #define TOKEN_MAX_BALANCE 2000000000
 #define TOKEN_QUEUE_SIZE 51
@@ -16,6 +19,7 @@ public plugin_natives()
     register_native("incom_tokens_balance", "NativeTokenBalance");
     register_native("incom_tokens_limit", "NativeTokenLimit");
     register_native("incom_tokens_credit", "NativeTokenCredit");
+    register_native("incom_tokens_admin_adjust", "NativeAdminAdjustTokens");
     register_native("incom_tokens_palette_load", "NativePaletteLoad");
     register_native("incom_tokens_palette_commit", "NativePaletteCommit");
     register_native("incom_tokens_case_load", "NativeCaseLoad");
@@ -81,8 +85,56 @@ public NativeTokenCredit(plugin, params)
     LoadWallet(key, balance, stamp, queues, owned);
     new award = min(amount, max(0, TokenLimit() - balance));
     if (award)
+    {
         SaveWallet(key, balance + award, stamp, queues, owned);
+        incom_case_stats_add(get_param(1), 0, 0, award, 0, 0);
+    }
     return award;
+}
+
+public NativeAdminAdjustTokens(plugin, params)
+{
+    if (g_Vault == INVALID_HANDLE)
+        return 0;
+
+    new key[40], mode = get_param(2), amount = get_param(3);
+    get_string(1, key, charsmax(key));
+    if (amount < 0 || amount > 2000000000 || mode < CURRENCY_ADD || mode > CURRENCY_SET
+        || !IsCurrencyAuthKey(key))
+        return 0;
+
+    new oldBalance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
+    LoadWallet(key, oldBalance, stamp, queues, owned);
+    new limit = TokenLimit(), newBalance;
+    switch (mode)
+    {
+        case CURRENCY_ADD:
+            newBalance = oldBalance >= limit || amount > limit - oldBalance ? oldBalance : oldBalance + amount;
+        case CURRENCY_TAKE: newBalance = max(0, oldBalance - amount);
+        case CURRENCY_SET: newBalance = min(amount, limit);
+    }
+    if (newBalance != oldBalance)
+        SaveWallet(key, newBalance, stamp, queues, owned);
+
+    set_param_byref(4, oldBalance);
+    set_param_byref(5, newBalance);
+    return 1;
+}
+
+bool:IsCurrencyAuthKey(const key[])
+{
+    if (!((equali(key, "STEAM_", 6) || equali(key, "VALVE_", 6)) && !equali(key, "STEAM_ID_PENDING")))
+        return false;
+
+    new colons;
+    for (new i = 6; key[i]; i++)
+    {
+        if (key[i] == ':')
+            colons++;
+        else if (key[i] < '0' || key[i] > '9')
+            return false;
+    }
+    return colons == 2;
 }
 
 public NativePaletteLoad(plugin, params)
@@ -205,6 +257,8 @@ public OnDeath()
         || is_user_hltv(victim) || (is_user_bot(victim) && !get_pcvar_num(g_BotVictims)))
         return;
 
+    reward = incom_boost_increase_reward(killer, reward);
+
     new CsTeams:team = cs_get_user_team(killer), CsTeams:enemy = cs_get_user_team(victim);
     if (!((team == CS_TEAM_T && enemy == CS_TEAM_CT) || (team == CS_TEAM_CT && enemy == CS_TEAM_T)))
         return;
@@ -237,6 +291,7 @@ public OnDeath()
         return;
 
     SaveWallet(key, balance + award, now, queues, owned);
+    incom_case_stats_add(killer, 0, 0, award, 0, 0);
     if (get_pcvar_num(g_Notify))
         client_print_color(killer, print_team_default, "^4[Жетоны]^1 За убийство ^4+%d^1. Баланс: ^4%d^1.",
                            award, balance + award);

@@ -70,7 +70,7 @@ stock CaseDropWeight(caseId, weapon, rarity)
     return CASE_DROP_WEIGHTS[0][rarity] / (caseId < CASE_WEAPON_COUNT ? 1 : 2);
 }
 
-stock CaseDuplicateValue(caseId, weapon, rarity)
+stock CaseDuplicateValue(caseId, weapon, rarity, skinCount = 1, multiplier = 27500)
 {
     new weight = CaseDropWeight(caseId, weapon, rarity);
     // Stored cases bought under the old rules may still contain these knives.
@@ -81,8 +81,8 @@ stock CaseDuplicateValue(caseId, weapon, rarity)
         else if (rarity == CASE_RARITY_RARE)
             weight = 60;
     }
-    // 2.75 / (weight / 10000), rounded down.
-    return weight ? 27500 / weight : 0;
+    // multiplier / the individual skin's chance, rounded down.
+    return weight ? multiplier * max(1, skinCount) / weight : 0;
 }
 
 stock bool:CaseDropResolve(caseId, roll, &weapon, &rarity)

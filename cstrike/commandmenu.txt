@@ -49,7 +49,7 @@
 		"1" "#Cstrike_take_underground"		"say_team Take the underground!"
 		"2" "#Cstrike_enemy_garage" 		"say_team Enemy in parking garage!"
 		"3" "#Cstrike_rush_hostage_room"   	"say_team Rush the hostage room!"
-		"4" "#Cstrike_snipers_watch_out" 	"say_team Snipers! Watch out!"
+		"4" "#Cstrike_snipers_watch_out"  	"say_team Snipers! Watch out!"
 		"5" "#Cstrike_take_upper_route"  	"say_team Take the upper route!"
 	}
 
@@ -93,9 +93,9 @@
 	{
 		"1" "#Cstrike_take_bridge"		"say_team Take the bridge!"
 		"2" "#Cstrike_enemy_at_bomb_site"	"say_team Enemy at bomb site!"
-		"3" "#Cstrike_rush_to_bomb_site"	"say_team Rush to the bomb site!"
+		"3" "#Cstrike_rush_to_bomb_site"   	"say_team Rush to the bomb site!"
 		"4" "#Cstrike_bomb_site_secure"		"say_team Bomb site secure!"
-		"5" "#Cstrike_take_water_route"		"say_team Take the water route!"
+		"5" "#Cstrike_take_water_route"  	"say_team Take the water route!"
 	}
 
 	MAP cs_office "1" "#Cstrike_office"
@@ -225,6 +225,132 @@
 
 "4" "#Cstrike_DROP_CURRENT_ITEM" 	"drop"
 
+// ---------------- INCOMSYSTEM: server administration (H) ----------------
 
+"5" "Server Control"
+{
+	"1" "Respawn Mode (TDM)"
+	{
+		"1" "Enable respawn"			"amx_rcon amx_incom_respawn_enable 1"
+		"2" "Disable respawn"			"amx_rcon amx_incom_respawn_enable 0"
+		"3" "Random weapons: ON"		"amx_rcon amx_incom_respawn_random_weapons_enable 1"
+		"4" "Random weapons: OFF"		"amx_rcon amx_incom_respawn_random_weapons_enable 0"
+		"5" "Weapon menu: ON"			"amx_rcon amx_incom_respawn_weapons_choose_enable 1"
+		"6" "Weapon menu: OFF"			"amx_rcon amx_incom_respawn_weapons_choose_enable 0"
+	}
 
+	"2" "Maps"
+	{
+		"1" "Start map vote (end map)"		"mapm_start_vote"
+		"2" "Cancel vote"			"mapm_stop_vote"
+		"3" "Extend map by 15 min"		"amx_extendmap 15"
+		"4" "Time left"				"timeleft"
+		"5" "Change map now"
+		{
+			"1" "$3000$_b3"			"amx_map $3000$_b3"
+			"2" "$2002$"			"amx_map $2002$"
+			"3" "$2000$_xmas"		"amx_map $2000$_xmas"
+			"4" "de_dust2_2x2_xmas_incom"	"amx_map de_dust2_2x2_xmas_incom"
+			"5" "awp_india_xmas"		"amx_map awp_india_xmas"
+			"6" "35hp_xmas"			"amx_map 35hp_xmas"
+			"7" "fy_xmas"			"amx_map fy_xmas"
+		}
+	}
 
+	"3" "New Year: Gifts"
+	{
+		"1" "Gifts"
+		{
+			"1" "ON"	"amx_rcon incom_newyear_gifts_enabled 1"
+			"2" "OFF"	"amx_rcon incom_newyear_gifts_enabled 0"
+		}
+		"2" "Quests"
+		{
+			"1" "ON"	"amx_rcon incom_newyear_quests_enabled 1"
+			"2" "OFF"	"amx_rcon incom_newyear_quests_enabled 0"
+		}
+		"3" "Waves"
+		{
+			"1" "Interval: 30 sec"		"amx_rcon incom_newyear_gifts_interval 30"
+			"2" "Interval: 60 sec"		"amx_rcon incom_newyear_gifts_interval 60"
+			"3" "Interval: 120 sec"		"amx_rcon incom_newyear_gifts_interval 120"
+			"4" "Min players: 0"		"amx_rcon incom_newyear_gifts_min_players 0"
+			"5" "Min players: 2"		"amx_rcon incom_newyear_gifts_min_players 2"
+			"6" "Min players: 4"		"amx_rcon incom_newyear_gifts_min_players 4"
+			"7" "Wave: 1-3 gifts"		"amx_rcon incom_newyear_gifts_wave_min 1; amx_rcon incom_newyear_gifts_wave_max 3"
+			"8" "Wave: 3-5 gifts"		"amx_rcon incom_newyear_gifts_wave_min 3; amx_rcon incom_newyear_gifts_wave_max 5"
+			"9" "Wave: 5-10 gifts"		"amx_rcon incom_newyear_gifts_wave_min 5; amx_rcon incom_newyear_gifts_wave_max 10"
+			"10" "Max on map: 10"		"amx_rcon incom_newyear_gifts_active_max 10"
+			"11" "Max on map: 15"		"amx_rcon incom_newyear_gifts_active_max 15"
+			"12" "Max on map: 24"		"amx_rcon incom_newyear_gifts_active_max 24"
+		}
+		"4" "Snowflakes per gift"
+		{
+			"1" "10-25 (normal)"	"amx_rcon incom_newyear_gifts_reward_min 10; amx_rcon incom_newyear_gifts_reward_max 25"
+			"2" "20-50 (rich)"	"amx_rcon incom_newyear_gifts_reward_min 20; amx_rcon incom_newyear_gifts_reward_max 50"
+			"3" "50-125 (insane)"	"amx_rcon incom_newyear_gifts_reward_min 50; amx_rcon incom_newyear_gifts_reward_max 125"
+		}
+		"5" "Rare gift"
+		{
+			"1" "Chance: 5%"		"amx_rcon incom_newyear_gifts_rare_chance 5"
+			"2" "Chance: 10%"		"amx_rcon incom_newyear_gifts_rare_chance 10"
+			"3" "Chance: 20%"		"amx_rcon incom_newyear_gifts_rare_chance 20"
+			"4" "Multiplier: x2.0"		"amx_rcon incom_newyear_gifts_rare_multiplier 2.0"
+			"5" "Multiplier: x3.0"		"amx_rcon incom_newyear_gifts_rare_multiplier 3.0"
+			"6" "Multiplier: x5.0"		"amx_rcon incom_newyear_gifts_rare_multiplier 5.0"
+		}
+		"6" "Gift cases"
+		{
+			"1" "Chance: 0 (off)"	"amx_rcon incom_newyear_gifts_case_chance 0"
+			"2" "Chance: 10%"	"amx_rcon incom_newyear_gifts_case_chance 10"
+			"3" "Chance: 25%"	"amx_rcon incom_newyear_gifts_case_chance 25"
+			"4" "Legendary: off"	"amx_rcon incom_newyear_gifts_legendary_chance 0"
+			"5" "Legendary: 1%"	"amx_rcon incom_newyear_gifts_legendary_chance 1"
+			"6" "Legendary: 5%"	"amx_rcon incom_newyear_gifts_legendary_chance 5"
+			"7" "Cases: 5-10"	"amx_rcon incom_newyear_gifts_legendary_case_min 5; amx_rcon incom_newyear_gifts_legendary_case_max 10"
+		}
+		"7" "Snowflakes per kill"
+		{
+			"1" "Reward: 0"		"amx_rcon incom_newyear_gifts_kill_reward 0"
+			"2" "Reward: 3"		"amx_rcon incom_newyear_gifts_kill_reward 3"
+			"3" "Reward: 10"	"amx_rcon incom_newyear_gifts_kill_reward 10"
+			"4" "Cooldown: 2 sec"	"amx_rcon incom_newyear_gifts_kill_cooldown 2"
+			"5" "Cooldown: 10 sec"	"amx_rcon incom_newyear_gifts_kill_cooldown 10"
+		}
+		"8" "Gift mines"
+		{
+			"1" "Cooldown: 1 min"	"amx_rcon incom_newyear_gifts_mine_cooldown 1"
+			"2" "Cooldown: 5 min"	"amx_rcon incom_newyear_gifts_mine_cooldown 5"
+			"3" "Cooldown: 15 min"	"amx_rcon incom_newyear_gifts_mine_cooldown 15"
+			"4" "Plant time: 1 sec"	"amx_rcon incom_newyear_gifts_mine_plant_time 1"
+			"5" "Plant time: 3 sec"	"amx_rcon incom_newyear_gifts_mine_plant_time 3"
+		}
+		"9" "Gift effects"
+		{
+			"1" "Chance: 0 (off)"	"amx_rcon incom_newyear_gifts_effect_chance 0"
+			"2" "Chance: 25%"	"amx_rcon incom_newyear_gifts_effect_chance 25"
+			"3" "Chance: 50%"	"amx_rcon incom_newyear_gifts_effect_chance 50"
+			"4" "Duration: 0"	"amx_rcon incom_newyear_gifts_effect_duration 0"
+			"5" "Duration: 60"	"amx_rcon incom_newyear_gifts_effect_duration 60"
+			"6" "Duration: 120"	"amx_rcon incom_newyear_gifts_effect_duration 120"
+		}
+		"10" "Case prices"
+		{
+			"1" "Case: 30"		"amx_rcon incom_newyear_gifts_case_price 30"
+			"2" "Case: 60"		"amx_rcon incom_newyear_gifts_case_price 60"
+			"3" "Case: 100"		"amx_rcon incom_newyear_gifts_case_price 100"
+			"4" "Palette: 30"	"amx_rcon incom_palette_case_price 30"
+			"5" "Palette: 60"	"amx_rcon incom_palette_case_price 60"
+			"6" "Palette: 100"	"amx_rcon incom_palette_case_price 100"
+			"7" "Heritage: 30"	"amx_rcon incom_heritage_case_price 30"
+			"8" "Heritage: 60"	"amx_rcon incom_heritage_case_price 60"
+			"9" "Heritage: 100"	"amx_rcon incom_heritage_case_price 100"
+		}
+	}
+
+	"4" "Hand"
+	{
+		"1" "Right hand"	"cl_righthand 1"
+		"2" "Left hand"		"cl_righthand 0"
+	}
+}

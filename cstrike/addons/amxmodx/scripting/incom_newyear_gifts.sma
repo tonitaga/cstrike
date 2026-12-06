@@ -3,11 +3,15 @@
 #include <cstrike>
 #include <engine>
 #include <fakemeta>
+#include <hamsandwich>
 #include <nvault>
 #include <reapi>
 #include <incom_newyear_gifts>
+#include <incom_currency_admin>
 #include <incom_case_reveal>
 #include <incom_tokens>
+#include <incom_case_stats>
+#include <incom_boost>
 
 #define MAX_GIFTS 24
 #define MAX_GIFT_POINTS 128
@@ -20,12 +24,22 @@
 #define PROFILE_SIZE ((GIFT_COLLECTION_SIZE + 1) * 7 + sizeof CASE_TYPES * (CASE_STOCK_MAX + 1) + QUEST_DATA + 1)
 #define MIN_POINT_DISTANCE 48.0
 #define TASK_CASE_REVEAL 7100
+#define TASK_GIFT_MINE 9300
+#define MINE_OFFER_SECONDS 8.0
+#define MINE_SITE_RADIUS 40.0
+#define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
 #define CASE_VIEW_CONTENTS -1
 #define CASE_RESULT_HOLD 1.85
 #define COLLECTION_MODEL_LAST_INDEX 511
+#define TASK_UPGRADE_REVEAL 6600
+#define UPGRADE_SPIN_MS 8000
+#define UPGRADE_LANDING_TIME 0.35
+#define UPGRADE_MULTIPLIER_COUNT 5
+#define UPGRADE_FULL_TURNS 8
+#define UPGRADE_TICK_DEG 30
 
 enum
 {
@@ -33,11 +47,25 @@ enum
     CASE_EVENT_TOKENS
 };
 
+enum _:MinePlantState
+{
+    MINE_PLANT_NONE,
+    MINE_PLANT_OFFER,
+    MINE_PLANTING
+};
+
 enum _:CaseType
 {
     CaseEvent,
     CaseName[32],
     bool:CaseAvailable
+};
+
+enum _:InventoryAction
+{
+    INVENTORY_ACTION_NONE,
+    INVENTORY_ACTION_SELL,
+    INVENTORY_ACTION_TRANSFER
 };
 
 new const CASE_EVENTS[][] = {"Новый год", "Кейсы за жетоны"};
@@ -59,6 +87,10 @@ new const CASE_TYPES[CASE_TYPE_COUNT + TOKEN_CASE_COUNT][CaseType] = {
 };
 new const CASE_ALPHABET[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
 new const CASE_BATCH_QUANTITIES[] = {1, 2, CASE_BATCH_MAX};
+
+// Fair odds: the win chance equals 1 / multiplier. Multipliers are stored as hundredths.
+new const UPGRADE_MULTIPLIERS[UPGRADE_MULTIPLIER_COUNT] = {150, 200, 500, 1000, 2500};
+new const UPGRADE_WIN_WEIGHTS[UPGRADE_MULTIPLIER_COUNT] = {6667, 5000, 2000, 1000, 400};
 
 new const PALETTE_NAMES[PALETTE_SKIN_COUNT][] = {
     "Графит", "Олива", "Песок", "Кобальт", "Бирюза", "Фуксия",
@@ -113,8 +145,11 @@ new const WEAPON_NAMES[][] = {"M4A1", "AK-47", "Glock", "Deagle", "AWP", "USP", 
 new const RARITY_NAMES[][] = {"Обычный", "Редкий", "Эпический", "Легендарный"};
 
 new g_Vault = INVALID_HANDLE;
+new g_MineVault = INVALID_HANDLE;
 new g_Enable, g_Interval, g_WaveMin, g_WaveMax, g_MinPlayers, g_ActiveMax, g_Lifetime;
+new g_MineCooldown, g_MinePlantTime;
 new g_RewardMin, g_RewardMax, g_KillReward, g_KillCooldown, g_CasePrice, g_PalettePrice, g_HeritagePrice;
+new g_DuplicateMultiplierKnife, g_DuplicateMultiplierLegendary, g_DuplicateMultiplierEpic, g_DuplicateMultiplierOther;
 new g_RareChance, g_RareMultiplier, g_GiftCaseChance;
 new Float:g_LastWave;
 new Float:g_Points[MAX_GIFT_POINTS][3], g_PointCount;
@@ -122,6 +157,13 @@ new Float:g_AutoPoints[MAX_GIFT_POINTS][3], Float:g_AutoSeen[MAX_GIFT_POINTS];
 new g_AutoNext;
 new g_Gifts[MAX_GIFTS], g_GiftPoint[MAX_GIFTS], g_GiftSpark[sizeof GIFT_SPARKS];
 new g_GiftKind[MAX_GIFTS];
+new bool:g_GiftIsMine[MAX_GIFTS], bool:g_GiftMineOwnerArmed[MAX_GIFTS];
+new g_GiftMineOwner[MAX_GIFTS], g_GiftMineTeam[MAX_GIFTS];
+new g_GiftMineAuth[MAX_GIFTS][40], g_GiftMineName[MAX_GIFTS][MAX_NAME_LENGTH];
+new g_MineState[MAX_PLAYERS + 1], g_MineKind[MAX_PLAYERS + 1], g_MinePoint[MAX_PLAYERS + 1];
+new g_MineStartHealth[MAX_PLAYERS + 1], g_MineStartArmor[MAX_PLAYERS + 1], g_MineStartTeam[MAX_PLAYERS + 1];
+new Float:g_MineOrigin[MAX_PLAYERS + 1][3], Float:g_MineOfferExpires[MAX_PLAYERS + 1];
+new Float:g_MinePlantStart[MAX_PLAYERS + 1];
 new g_LegendaryChance, g_LegendaryCaseMin, g_LegendaryCaseMax;
 new Float:g_GiftExpires[MAX_GIFTS];
 new g_PointFile[160];
@@ -136,10 +178,19 @@ new g_Selected[MAX_PLAYERS + 1][CASE_WEAPON_BUTTERFLY + 1];
 new bool:g_SelectionLoaded[MAX_PLAYERS + 1];
 new g_LastSkinWeapon[MAX_PLAYERS + 1];
 new g_OldView[MAX_PLAYERS + 1][128], g_OldPlayer[MAX_PLAYERS + 1][128];
+new g_InventoryAction[MAX_PLAYERS + 1], g_InventoryWeapon[MAX_PLAYERS + 1];
+new g_InventorySkin[MAX_PLAYERS + 1], g_InventoryTarget[MAX_PLAYERS + 1], g_InventoryQuote[MAX_PLAYERS + 1];
 new Float:g_LastKill[MAX_PLAYERS + 1][MAX_PLAYERS + 1];
+new g_UpgradeCurrency[MAX_PLAYERS + 1], g_UpgradeWeapon[MAX_PLAYERS + 1], g_UpgradeSkin[MAX_PLAYERS + 1];
+new g_UpgradeMultiplier[MAX_PLAYERS + 1], g_UpgradeStake[MAX_PLAYERS + 1], g_UpgradeWin[MAX_PLAYERS + 1];
+new g_UpgradeResult[MAX_PLAYERS + 1], g_UpgradeStep[MAX_PLAYERS + 1], g_UpgradeBalance[MAX_PLAYERS + 1];
+new g_UpgradeSector[MAX_PLAYERS + 1], g_UpgradeTargetDeg[MAX_PLAYERS + 1], g_UpgradeTotalDeg[MAX_PLAYERS + 1];
+new bool:g_Upgrading[MAX_PLAYERS + 1];
+new Float:g_UpgradeDeadline[MAX_PLAYERS + 1];
 
 public plugin_precache()
 {
+    PrecacheGiftEffects();
     for (new kind; kind < sizeof GIFT_MODELS; kind++)
     {
         g_LastModelIndex = max(g_LastModelIndex, precache_model(GIFT_MODELS[kind]));
@@ -150,6 +201,7 @@ public plugin_precache()
     g_BrushModelForward = register_forward(FM_KeyValue, "TrackBrushModel", true);
     precache_sound(GIFT_CHIME);
     precache_sound(CASE_TICK);
+    precache_sound(MINE_EXPLOSION_SOUND);
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
     {
         new filename[12];
@@ -334,6 +386,9 @@ public plugin_natives()
 {
     register_library("incom_newyear_gifts");
     register_native("incom_newyear_snowflakes_credit", "NativeCreditSnowflakes");
+    register_native("incom_newyear_snowflakes_admin_adjust", "NativeAdminAdjustSnowflakes");
+    register_native("incom_newyear_gift_case_credit", "NativeNewYearGiftCaseCredit");
+    register_native("incom_newyear_gift_effect_random", "NativeNewYearGiftEffectRandom");
 }
 
 public plugin_init()
@@ -348,6 +403,8 @@ public plugin_init()
     g_WaveMax = register_cvar("incom_newyear_gifts_wave_max", "5");
     g_ActiveMax = register_cvar("incom_newyear_gifts_active_max", "5");
     g_Lifetime = register_cvar("incom_newyear_gifts_lifetime", "55");
+    g_MineCooldown = register_cvar("incom_newyear_gifts_mine_cooldown", "5");
+    g_MinePlantTime = register_cvar("incom_newyear_gifts_mine_plant_time", "3");
     g_RewardMin = register_cvar("incom_newyear_gifts_reward_min", "15");
     g_RewardMax = register_cvar("incom_newyear_gifts_reward_max", "21");
     g_RareChance = register_cvar("incom_newyear_gifts_rare_chance", "10");
@@ -358,6 +415,10 @@ public plugin_init()
     g_LegendaryCaseMax = register_cvar("incom_newyear_gifts_legendary_case_max", "4");
     g_KillReward = register_cvar("incom_newyear_gifts_kill_reward", "2");
     g_KillCooldown = register_cvar("incom_newyear_gifts_kill_cooldown", "20");
+    g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "10.0");
+    g_DuplicateMultiplierLegendary = register_cvar("incom_case_duplicate_multiplier_legendary_weapon", "6.0");
+    g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "3.0");
+    g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.5");
     g_PalettePrice = register_cvar("incom_palette_case_price", "90");
     g_HeritagePrice = register_cvar("incom_heritage_case_price", "60");
     g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "60");
@@ -373,6 +434,8 @@ public plugin_init()
     register_clcmd("say /snowflakes", "ShowBalance");
     register_clcmd("say /skins", "ShowCollection");
     register_clcmd("say_team /skins", "ShowCollection");
+    register_clcmd("say /skins-inventory", "ShowSkinInventory");
+    register_clcmd("say_team /skins-inventory", "ShowSkinInventory");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
@@ -380,6 +443,9 @@ public plugin_init()
     g_Vault = nvault_open("incom_newyear_gifts");
     if (g_Vault == INVALID_HANDLE)
         set_fail_state("Unable to open the snowflake wallet");
+    g_MineVault = nvault_open("incom_newyear_gift_mines");
+    if (g_MineVault == INVALID_HANDLE)
+        set_fail_state("Unable to open the gift mine cooldown vault");
 }
 
 public plugin_cfg()
@@ -407,6 +473,8 @@ public plugin_end()
 {
     if (g_Vault != INVALID_HANDLE)
         nvault_close(g_Vault);
+    if (g_MineVault != INVALID_HANDLE)
+        nvault_close(g_MineVault);
 }
 
 LoadPoints()
@@ -579,6 +647,15 @@ public RemovePoint(id, flags, command)
         else if (g_GiftPoint[i] == last)
             g_GiftPoint[i] = point;
     }
+    for (new player = 1; player <= MaxClients; player++)
+    {
+        if (g_MineState[player] == MINE_PLANT_NONE)
+            continue;
+        if (g_MinePoint[player] == point)
+            CancelMinePlant(player, false);
+        else if (g_MinePoint[player] == last)
+            g_MinePoint[player] = point;
+    }
     console_print(id, "[New Year] Gift point removed. Points on this map: %d.", g_PointCount);
     return PLUGIN_HANDLED;
 }
@@ -641,6 +718,8 @@ public CheckWaves()
     if (!get_pcvar_num(g_Enable))
     {
         g_LastWave = now;
+        for (new id = 1; id <= MaxClients; id++)
+            CancelMinePlant(id, false);
         for (new i = 0; i < MAX_GIFTS; i++)
             RemoveGift(i);
         return;
@@ -693,16 +772,18 @@ SpawnWave()
         else
             g_Gifts[i] = 0;
     }
+    active += MinePlantReservationCount();
     for (new i = 0; i < g_PointCount; i++)
     {
-        if (!occupied[i])
+        if (!occupied[i] && !GiftPointReserved(i))
             candidates[freeCount++] = i;
     }
     new manualCount = freeCount;
     new Float:now = get_gametime();
     for (new i = 0; i < MAX_GIFT_POINTS; i++)
     {
-        if (!occupied[MAX_GIFT_POINTS + i] && g_AutoSeen[i] && now - g_AutoSeen[i] <= AUTO_POINT_LIFETIME)
+        if (!occupied[MAX_GIFT_POINTS + i] && !GiftPointReserved(MAX_GIFT_POINTS + i)
+            && g_AutoSeen[i] && now - g_AutoSeen[i] <= AUTO_POINT_LIFETIME)
             candidates[freeCount++] = MAX_GIFT_POINTS + i;
     }
     new upper = clamp(get_pcvar_num(g_WaveMax), 0, MAX_GIFTS);
@@ -801,15 +882,20 @@ bool:SpawnGift(point, kind)
             return false;
     }
 
+    return CreateGiftEntity(point, kind, floor) >= 0;
+}
+
+CreateGiftEntity(point, kind, const Float:origin[3])
+{
     new slot;
     while (slot < MAX_GIFTS && g_Gifts[slot])
         slot++;
     if (slot == MAX_GIFTS)
-        return false;
+        return -1;
 
     new gift = create_entity("info_target");
     if (!gift)
-        return false;
+        return -1;
     entity_set_string(gift, EV_SZ_classname, GIFT_CLASS);
     entity_set_model(gift, GIFT_MODELS[kind]);
     entity_set_int(gift, EV_INT_movetype, MOVETYPE_NONE);
@@ -819,12 +905,18 @@ bool:SpawnGift(point, kind)
     else
         entity_set_size(gift, Float:{-13.0, -13.0, 0.0}, Float:{13.0, 13.0, 27.0});
     g_GiftKind[slot] = kind;
-    entity_set_origin(gift, floor);
+    g_GiftPoint[slot] = point;
+    g_GiftIsMine[slot] = false;
+    g_GiftMineOwnerArmed[slot] = false;
+    g_GiftMineOwner[slot] = 0;
+    g_GiftMineTeam[slot] = 0;
+    g_GiftMineAuth[slot][0] = 0;
+    g_GiftMineName[slot][0] = 0;
+    entity_set_origin(gift, origin);
     g_GiftExpires[slot] = get_gametime() + float(max(1, get_pcvar_num(g_Lifetime)));
     entity_set_float(gift, EV_FL_nextthink, get_gametime() + 0.1);
-    g_GiftPoint[slot] = point;
     g_Gifts[slot] = gift;
-    return true;
+    return slot;
 }
 
 FindGiftSlot(gift)
@@ -848,6 +940,12 @@ RemoveGift(slot)
 {
     new gift = g_Gifts[slot];
     g_Gifts[slot] = 0;
+    g_GiftIsMine[slot] = false;
+    g_GiftMineOwnerArmed[slot] = false;
+    g_GiftMineOwner[slot] = 0;
+    g_GiftMineTeam[slot] = 0;
+    g_GiftMineAuth[slot][0] = 0;
+    g_GiftMineName[slot][0] = 0;
     if (IsGiftEntity(gift))
         remove_entity(gift);
 }
@@ -866,6 +964,17 @@ public GiftExpire(gift)
 
     new Float:origin[3];
     pev(gift, pev_origin, origin);
+    if (g_GiftIsMine[slot] && !g_GiftMineOwnerArmed[slot])
+    {
+        new owner = g_GiftMineOwner[slot];
+        if (is_user_alive(owner))
+        {
+            new Float:ownerOrigin[3];
+            pev(owner, pev_origin, ownerOrigin);
+            if (get_distance_f(ownerOrigin, origin) > 48.0)
+                g_GiftMineOwnerArmed[slot] = true;
+        }
+    }
     // Keep the box on the floor while the particles orbit.
     new kind = g_GiftKind[slot];
     if (kind == GIFT_LEGENDARY)
@@ -916,11 +1025,21 @@ public GiftTouch(gift, player)
     new slot = FindGiftSlot(gift);
     if (slot < 0)
         return;
+    if (g_GiftIsMine[slot])
+    {
+        GiftMineTouch(player, slot);
+        return;
+    }
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(player, key, charsmax(key)))
         return;
+    if (g_MineState[player] != MINE_PLANT_NONE)
+        CancelMinePlant(player, false);
     LoadProfile(key, balance, inventory, cases);
     new kind = g_GiftKind[slot];
+    new point = g_GiftPoint[slot];
+    new Float:origin[3];
+    pev(gift, pev_origin, origin);
     if (kind == GIFT_LEGENDARY)
     {
         new upper = clamp(get_pcvar_num(g_LegendaryCaseMax), 1, CASE_STOCK_MAX * sizeof CASE_TYPES);
@@ -937,16 +1056,18 @@ public GiftTouch(gift, player)
         if (awarded < wanted)
             client_print_color(player, print_team_red, "^4[Новый год]^1 В хранилище больше нет места для новогодних кейсов.");
         TryGiftEffect(player);
+        OfferGiftMine(player, key, origin, point, kind);
         return;
     }
 
     new bool:rare = kind == GIFT_RARE;
-    new award = GiftSnowflakeReward(rare);
+    new award = incom_boost_increase_reward(player, GiftSnowflakeReward(rare));
     new total = GiftAddBalance(balance, award);
     new caseType = -1;
     if (GiftChance(g_GiftCaseChance))
         caseType = QueueGiftCase(CASE_EVENT_NEW_YEAR, cases);
     SaveProfile(key, total, inventory, cases);
+    incom_case_stats_add(player, 0, total - balance, 0, 0, 0);
     RemoveGift(slot);
     client_print_color(player, print_team_blue, "^4[Новый год]^1 %s ^4+%d^1 снежинок. Баланс: ^3%d^1.",
                        rare ? "Редкий подарок" : "Подарок", total-balance, total);
@@ -954,6 +1075,197 @@ public GiftTouch(gift, player)
         client_print_color(player, print_team_blue, "^4[Новый год]^1 Бонус: ^3[%s] %s^1. Открыть: ^4/case^1.",
                            CASE_EVENTS[CASE_TYPES[caseType][CaseEvent]], CASE_TYPES[caseType][CaseName]);
     TryGiftEffect(player);
+    OfferGiftMine(player, key, origin, point, kind);
+}
+
+OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
+{
+    new remaining = MineCooldownRemaining(key);
+    if (remaining > 0)
+    {
+        client_print_color(id, print_team_blue, "^4[Новый год]^1 Мину пока нельзя установить. Перезарядка: около ^3%d^1 мин.", (remaining + 59) / 60);
+        return;
+    }
+
+    g_MineState[id] = MINE_PLANT_OFFER;
+    g_MineKind[id] = kind;
+    g_MinePoint[id] = point;
+    CopyPoint(g_MineOrigin[id], origin);
+    g_MineOfferExpires[id] = get_gametime() + MINE_OFFER_SECONDS;
+    client_print_color(id, print_team_default, "^4[Новый год]^1 Удерживай ^3E^1 у места подбора, чтобы заминировать подарок. Установка займёт ^3%d^1 сек.; перезарядка — ^3%d^1 мин.",
+                       clamp(get_pcvar_num(g_MinePlantTime), 1, 10), clamp(get_pcvar_num(g_MineCooldown), 0, 1440));
+    set_task(0.1, "TaskGiftMinePlant", TASK_GIFT_MINE + id, "", 0, "b");
+}
+
+MineCooldownRemaining(const key[])
+{
+    new cooldown = clamp(get_pcvar_num(g_MineCooldown), 0, 1440) * 60;
+    if (!cooldown || g_MineVault == INVALID_HANDLE)
+        return 0;
+    new record[16];
+    if (!nvault_get(g_MineVault, key, record, charsmax(record)))
+        return 0;
+    new remaining = cooldown - (get_systime() - str_to_num(record));
+    return clamp(remaining, 0, cooldown);
+}
+
+public TaskGiftMinePlant(taskid)
+{
+    new id = taskid - TASK_GIFT_MINE;
+    if (id < 1 || id > MaxClients || !is_user_connected(id) || !is_user_alive(id)
+        || !get_pcvar_num(g_Enable) || g_MineState[id] == MINE_PLANT_NONE)
+    {
+        if (id >= 1 && id <= MaxClients)
+            CancelMinePlant(id, false);
+        return;
+    }
+
+    new buttons = pev(id, pev_button);
+    if (g_MineState[id] == MINE_PLANT_OFFER)
+    {
+        if (get_gametime() >= g_MineOfferExpires[id])
+        {
+            CancelMinePlant(id, false);
+            return;
+        }
+        if (!(buttons & IN_USE))
+            return;
+
+        new Float:origin[3];
+        pev(id, pev_origin, origin);
+        if (!(pev(id, pev_flags) & FL_ONGROUND) || get_distance_f(origin, g_MineOrigin[id]) > MINE_SITE_RADIUS)
+        {
+            CancelMinePlant(id, true);
+            return;
+        }
+        g_MineState[id] = MINE_PLANTING;
+        g_MinePlantStart[id] = get_gametime();
+        g_MineStartHealth[id] = get_user_health(id);
+        g_MineStartArmor[id] = cs_get_user_armor(id);
+        g_MineStartTeam[id] = _:cs_get_user_team(id);
+        rg_send_bartime(id, clamp(get_pcvar_num(g_MinePlantTime), 1, 10), true);
+        client_print_color(id, print_team_default, "^4[Новый год]^1 Держи ^3E^1 и не двигайся — устанавливается мина.");
+        return;
+    }
+
+    new Float:playerOrigin[3];
+    pev(id, pev_origin, playerOrigin);
+    if (!(buttons & IN_USE) || !(pev(id, pev_flags) & FL_ONGROUND)
+        || get_distance_f(playerOrigin, g_MineOrigin[id]) > MINE_SITE_RADIUS
+        || get_user_health(id) < g_MineStartHealth[id]
+        || cs_get_user_armor(id) < g_MineStartArmor[id]
+        || _:cs_get_user_team(id) != g_MineStartTeam[id])
+    {
+        CancelMinePlant(id, true);
+        return;
+    }
+
+    new duration = clamp(get_pcvar_num(g_MinePlantTime), 1, 10);
+    if (get_gametime() - g_MinePlantStart[id] < float(duration))
+        return;
+
+    new key[40];
+    if (!GetPlayerKey(id, key, charsmax(key)) || MineCooldownRemaining(key) > 0)
+    {
+        CancelMinePlant(id, true);
+        return;
+    }
+    new slot = CreateGiftEntity(g_MinePoint[id], g_MineKind[id], g_MineOrigin[id]);
+    if (slot < 0)
+    {
+        CancelMinePlant(id, false);
+        client_print_color(id, print_team_red, "^4[Новый год]^1 Не удалось поставить мину: на карте нет свободного места для подарков.");
+        return;
+    }
+
+    g_GiftIsMine[slot] = true;
+    g_GiftMineOwnerArmed[slot] = false;
+    g_GiftMineOwner[slot] = id;
+    g_GiftMineTeam[slot] = _:cs_get_user_team(id);
+    copy(g_GiftMineAuth[slot], charsmax(g_GiftMineAuth[]), key);
+    get_user_name(id, g_GiftMineName[slot], charsmax(g_GiftMineName[]));
+    new stamp[16];
+    num_to_str(get_systime(), stamp, charsmax(stamp));
+    nvault_set(g_MineVault, key, stamp);
+    CancelMinePlant(id, false);
+    client_print_color(id, print_team_default, "^4[Новый год]^1 Мина установлена. Подарок сохранит редкость и исчезнет по обычному таймеру.");
+}
+
+CancelMinePlant(id, bool:notify)
+{
+    if (id < 1 || id > MaxClients || g_MineState[id] == MINE_PLANT_NONE)
+        return;
+    new bool:wasPlanting = g_MineState[id] == MINE_PLANTING;
+    remove_task(TASK_GIFT_MINE + id);
+    if (wasPlanting && is_user_connected(id))
+        rg_send_bartime(id, 0, true);
+    g_MineState[id] = MINE_PLANT_NONE;
+    g_MineOfferExpires[id] = 0.0;
+    if (notify && is_user_connected(id))
+        client_print_color(id, print_team_default, "^4[Новый год]^1 Установка мины отменена.");
+}
+
+MinePlantReservationCount()
+{
+    new count;
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_MineState[id] != MINE_PLANT_NONE)
+            count++;
+    return count;
+}
+
+bool:GiftPointReserved(point)
+{
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_MineState[id] != MINE_PLANT_NONE && g_MinePoint[id] == point)
+            return true;
+    return false;
+}
+
+GiftMineTouch(victim, slot)
+{
+    if (!is_user_connected(victim) || !is_user_alive(victim))
+        return;
+    new owner = g_GiftMineOwner[slot];
+    if (!is_user_connected(owner))
+    {
+        RemoveGift(slot);
+        return;
+    }
+    if (victim == owner && !g_GiftMineOwnerArmed[slot])
+        return;
+
+    new auth[40];
+    get_user_authid(owner, auth, charsmax(auth));
+    if (!equal(auth, g_GiftMineAuth[slot]))
+    {
+        RemoveGift(slot);
+        return;
+    }
+    new CsTeams:ownerTeam = CsTeams:g_GiftMineTeam[slot];
+    new CsTeams:victimTeam = cs_get_user_team(victim);
+    if (victim != owner && ownerTeam != CS_TEAM_UNASSIGNED && ownerTeam == victimTeam)
+        return;
+
+    new victimName[MAX_NAME_LENGTH], ownerName[MAX_NAME_LENGTH];
+    get_user_name(victim, victimName, charsmax(victimName));
+    copy(ownerName, charsmax(ownerName), g_GiftMineName[slot]);
+    new mine = g_Gifts[slot];
+    entity_set_int(mine, EV_INT_solid, SOLID_NOT);
+    emit_sound(mine, CHAN_ITEM, MINE_EXPLOSION_SOUND, VOL_NORM, ATTN_NORM, 0, PITCH_NORM);
+    ExecuteHamB(Ham_TakeDamage, victim, mine, owner, 9999.0, DMG_BLAST);
+    RemoveGift(slot);
+    if (!is_user_alive(victim))
+        client_print_color(0, print_team_red, "^4[Новый год]^1 Подарок игрока ^3%s^1 взорвал ^3%s^1.", ownerName, victimName);
+    else
+        client_print_color(0, print_team_red, "^4[Новый год]^1 Мина игрока ^3%s^1 сработала рядом с ^3%s^1, но цель пережила взрыв.", ownerName, victimName);
+}
+
+RemoveOwnerMines(id)
+{
+    for (new slot = 0; slot < MAX_GIFTS; slot++)
+        if (g_GiftIsMine[slot] && g_GiftMineOwner[slot] == id)
+            RemoveGift(slot);
 }
 
 GiftSnowflakeReward(bool:rare)
@@ -985,6 +1297,8 @@ QueueGiftCase(event, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
 
 public client_disconnected(id)
 {
+    CancelMinePlant(id, false);
+    RemoveOwnerMines(id);
     ClearGiftEffect(id, false);
     remove_task(TASK_CASE_REVEAL + id);
     if (g_Revealing[id])
@@ -996,6 +1310,12 @@ public client_disconnected(id)
     g_RevealCount[id] = 0;
     g_SelectionLoaded[id] = false;
     arrayset(g_Selected[id], 0, sizeof g_Selected[]);
+    g_InventoryAction[id] = INVENTORY_ACTION_NONE;
+    g_InventoryWeapon[id] = -1;
+    g_InventorySkin[id] = -1;
+    g_InventoryTarget[id] = 0;
+    g_InventoryQuote[id] = -1;
+    ResetUpgradeState(id);
     ResetSkinFallback(id);
     for (new other = 1; other <= MaxClients; other++)
     {
@@ -1006,10 +1326,12 @@ public client_disconnected(id)
 
 public OnDeath()
 {
+    new killer = read_data(1), victim = read_data(2);
+    if (victim >= 1 && victim <= MaxClients)
+        CancelMinePlant(victim, false);
     if (!get_pcvar_num(g_Enable))
         return;
 
-    new killer = read_data(1), victim = read_data(2);
     if (killer == victim || !is_user_connected(killer) || !is_user_connected(victim)
         || is_user_bot(victim) || is_user_hltv(victim))
         return;
@@ -1023,18 +1345,21 @@ public OnDeath()
     if (g_LastKill[killer][victim] && now-g_LastKill[killer][victim] < float(max(0, get_pcvar_num(g_KillCooldown))))
         return;
 
-    new award = clamp(get_pcvar_num(g_KillReward), 0, GIFT_MAX_BALANCE);
+    new award = incom_boost_increase_reward(killer,
+        clamp(get_pcvar_num(g_KillReward), 0, GIFT_MAX_BALANCE));
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     new weapon = QuestsEnabled() ? QuestWeapon() : -1;
     if ((!award && weapon < 0) || !GetPlayerKey(killer, key, charsmax(key)))
         return;
 
     LoadProfile(key, balance, inventory, cases);
+    new previousBalance = balance;
     balance = GiftAddBalance(balance, award);
     new quests[QUEST_DATA];
     if (weapon >= 0)
         QuestCredit(killer, key, weapon, balance, cases, quests);
     SaveProfile(key, balance, inventory, cases, quests);
+    incom_case_stats_add(killer, 0, balance - previousBalance, 0, 0, 0);
     g_LastKill[killer][victim] = now;
 }
 
@@ -1045,6 +1370,36 @@ bool:GetPlayerKey(id, key[], length)
     get_user_authid(id, key, length);
     return (equali(key, "STEAM_", 6) || equali(key, "VALVE_", 6))
         && contain(key, ":") >= 0 && !equali(key, "STEAM_ID_PENDING");
+}
+
+// Stores count random New Year cases into the player's vault. Returns how many fit.
+public NativeNewYearGiftCaseCredit(pluginId, params)
+{
+    new id = get_param(1), count = get_param(2), key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (count <= 0 || !GetPlayerKey(id, key, charsmax(key)))
+        return 0;
+
+    LoadProfile(key, balance, inventory, cases);
+    new awarded;
+    while (awarded < count && QueueGiftCase(CASE_EVENT_NEW_YEAR, cases) >= 0)
+        awarded++;
+    if (awarded)
+        SaveProfile(key, balance, inventory, cases);
+    return awarded;
+}
+
+// Applies a random gift effect (same pool as ordinary gifts) for duration seconds.
+// Returns 1 when the effect was applied.
+public NativeNewYearGiftEffectRandom(pluginId, params)
+{
+    new id = get_param(1), duration = get_param(2);
+    if (duration <= 0 || !is_user_alive(id) || !get_pcvar_num(g_Enable))
+        return 0;
+
+    // GIFT_EFFECT_JUMP..GIFT_EFFECT_COUNT-1; the enum lives in
+    // incom_newyear_gift_effects.inc which is included after this code.
+    ApplyGiftEffect(id, random_num(1, 7), clamp(duration, 1, 300));
+    return 1;
 }
 
 public NativeCreditSnowflakes(plugin, params)
@@ -1058,7 +1413,54 @@ public NativeCreditSnowflakes(plugin, params)
     new total = GiftAddBalance(balance, min(amount, GIFT_MAX_BALANCE));
     if (total != balance)
         SaveProfile(key, total, inventory, cases);
-    return total - balance;
+    new credited = total - balance;
+    incom_case_stats_add(id, 0, credited, 0, 0, 0);
+    return credited;
+}
+
+public NativeAdminAdjustSnowflakes(plugin, params)
+{
+    if (g_Vault == INVALID_HANDLE)
+        return 0;
+
+    new key[40], mode = get_param(2), amount = get_param(3);
+    get_string(1, key, charsmax(key));
+    if (amount < 0 || amount > 2000000000 || mode < CURRENCY_ADD || mode > CURRENCY_SET
+        || !IsCurrencyAuthKey(key))
+        return 0;
+
+    new oldBalance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    LoadProfile(key, oldBalance, inventory, cases);
+    // Manual admin adjustments remain available while event earnings are disabled.
+    new newBalance;
+    switch (mode)
+    {
+        case CURRENCY_ADD: newBalance = GiftAddBalance(oldBalance, amount);
+        case CURRENCY_TAKE: newBalance = max(0, oldBalance - min(amount, GIFT_MAX_BALANCE));
+        case CURRENCY_SET: newBalance = min(amount, GIFT_MAX_BALANCE);
+    }
+    if (newBalance != oldBalance)
+        SaveProfile(key, newBalance, inventory, cases);
+
+    set_param_byref(4, oldBalance);
+    set_param_byref(5, newBalance);
+    return 1;
+}
+
+bool:IsCurrencyAuthKey(const key[])
+{
+    if (!((equali(key, "STEAM_", 6) || equali(key, "VALVE_", 6)) && !equali(key, "STEAM_ID_PENDING")))
+        return false;
+
+    new colons;
+    for (new i = 6; key[i]; i++)
+    {
+        if (key[i] == ':')
+            colons++;
+        else if (key[i] < '0' || key[i] > '9')
+            return false;
+    }
+    return colons == 2;
 }
 
 LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
@@ -1211,6 +1613,8 @@ public SelectCaseEvent(id, menu, item)
         return PLUGIN_HANDLED;
     if (equal(data, "skins"))
         return ShowCollection(id);
+    if (equal(data, "upgrade"))
+        return ShowUpgradeWeapons(id);
     return ShowCaseGroup(id, str_to_num(data));
 }
 
@@ -1352,6 +1756,7 @@ SelectCaseEvents(id)
         num_to_str(event, data, charsmax(data));
         menu_additem(menu, CASE_EVENTS[event], data);
     }
+    menu_additem(menu, "\yАпгрейд скина", "upgrade");
     menu_additem(menu, "\wМои скины", "skins");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
@@ -1685,7 +2090,21 @@ TokenCaseRoll(type, roll)
 TokenDuplicateValue(type, skin)
 {
     new group = TokenSkinGroup(skin), skins[5], count = TokenGroupSkins(type, group, skins);
-    return 27500 * count / TokenGroupWeight(type, group);
+    return DuplicateMultiplierScaled(GiftSkinWeapon(skin), GiftSkinRarity(skin))
+        * count / TokenGroupWeight(type, group);
+}
+
+DuplicateMultiplierScaled(weapon, rarity)
+{
+    new cvar = g_DuplicateMultiplierOther;
+    if (weapon == CASE_WEAPON_BUTTERFLY)
+        cvar = g_DuplicateMultiplierKnife;
+    else if (rarity == CASE_RARITY_LEGENDARY)
+        cvar = g_DuplicateMultiplierLegendary;
+    else if (rarity == CASE_RARITY_EPIC)
+        cvar = g_DuplicateMultiplierEpic;
+
+    return floatround(floatclamp(get_pcvar_float(cvar), 0.0, 100.0) * 10000.0);
 }
 
 bool:QueueCaseRewards(type, count, queue[CASE_STOCK_MAX + 1], stored)
@@ -1749,6 +2168,17 @@ public OpenCaseQuantity(id, menu, item)
     }
     else
         SaveProfile(key, balance, inventory, cases);
+    new legendary, knives;
+    for (new i; i < count; i++)
+    {
+        new reward = g_RevealReward[id][i];
+        if (GiftSkinRarity(reward) == CASE_RARITY_LEGENDARY)
+            legendary++;
+        if (GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY)
+            knives++;
+    }
+    incom_case_stats_add(id, count, tokens ? 0 : balance - originalBalance,
+                         tokens ? balance - originalBalance : 0, legendary, knives);
     g_RevealCount[id] = count;
     StartCaseReveal(id, type, balance);
     return PLUGIN_HANDLED;
@@ -1778,8 +2208,12 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         g_RevealCredit[id][i] = 0;
         if (inventory[reward])
         {
+            new weapon = GiftSkinWeapon(reward), rarity = GiftSkinRarity(reward);
+            new skins[GIFT_KNIFE_VARIANTS], skinCount = GiftRaritySkins(weapon, rarity, skins);
+            if (!skinCount)
+                skinCount = 1;
             new sale = tokens ? TokenDuplicateValue(type, reward)
-                : CaseDuplicateValue(type, GiftSkinWeapon(reward), GiftSkinRarity(reward));
+                : CaseDuplicateValue(type, weapon, rarity, skinCount, DuplicateMultiplierScaled(weapon, rarity));
             new updated = tokens ? balance + min(sale, max(0, incom_tokens_limit() - balance))
                 : GiftAddBalance(balance, sale);
             g_RevealCredit[id][i] = updated - balance;
@@ -2002,6 +2436,421 @@ SkinWeaponLabel(index, label[], size)
         copy(label, size, WEAPON_NAMES[weapon]);
 }
 
+// ===== Universal skin upgrade =====
+
+enum
+{
+    UPGRADE_CURRENCY_SNOWFLAKES,
+    UPGRADE_CURRENCY_TOKENS
+};
+
+// The single place that maps a collection skin to its wager currency. New case groups
+// plug in here together with InventorySaleValue and the profile ownership they share.
+UpgradeSkinCurrency(skin)
+{
+    return skin >= GIFT_WINTER_SKINS ? UPGRADE_CURRENCY_TOKENS : UPGRADE_CURRENCY_SNOWFLAKES;
+}
+
+ResetUpgradeState(id)
+{
+    remove_task(TASK_UPGRADE_REVEAL + id);
+    g_Upgrading[id] = false;
+    g_UpgradeCurrency[id] = -1;
+    g_UpgradeWeapon[id] = -1;
+    g_UpgradeSkin[id] = -1;
+    g_UpgradeMultiplier[id] = -1;
+    g_UpgradeStake[id] = 0;
+    g_UpgradeWin[id] = 0;
+    g_UpgradeResult[id] = 0;
+}
+
+UpgradeOwnsSkin(const inventory[GIFT_COLLECTION_SIZE], skin)
+{
+    return inventory[skin] != 0;
+}
+
+UpgradeBalanceRoom(currency, const key[], balance)
+{
+    if (currency == UPGRADE_CURRENCY_TOKENS)
+        return max(0, incom_tokens_limit() - incom_tokens_balance(key));
+    return max(0, GIFT_MAX_BALANCE - balance);
+}
+
+UpgradeCurrencyUnit(currency, label[], length)
+{
+    copy(label, length, currency == UPGRADE_CURRENCY_TOKENS ? "жетонов" : "снежинок");
+}
+
+// Full payout (stake * multiplier) rounded in the player's favour, minus the kept skin.
+UpgradeWinAmount(stake, index)
+{
+    return (stake * UPGRADE_MULTIPLIERS[index] + 99) / 100 - stake;
+}
+
+UpgradeMultiplierLabel(index, label[], length)
+{
+    new mult = UPGRADE_MULTIPLIERS[index];
+    if (mult % 100 == 0)
+        formatex(label, length, "x%d", mult / 100);
+    else
+        formatex(label, length, "x%d.%d", mult / 100, mult % 100 / 10);
+}
+
+UpgradeChanceLabel(index, label[], length)
+{
+    new weight = UPGRADE_WIN_WEIGHTS[index];
+    if (weight % 100 == 0)
+        formatex(label, length, "%d%%", weight / 100);
+    else
+        formatex(label, length, "%d.%02d%%", weight / 100, weight % 100);
+}
+
+public ShowUpgradeWeapons(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+
+    g_UpgradeCurrency[id] = -1;
+    g_UpgradeWeapon[id] = -1;
+    g_UpgradeSkin[id] = -1;
+    new title[96];
+    formatex(title, charsmax(title), "\yАпгрейд скина^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectUpgradeWeapon");
+    menu_setprop(menu, MPROP_PERPAGE, 6);
+    new info[5], count;
+    for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            if (UpgradeOwnsSkin(inventory, CollectionVariantIndex(weapon, variant)))
+            {
+                num_to_str(weapon, info, charsmax(info));
+                menu_additem(menu, WEAPON_NAMES[weapon], info);
+                count++;
+                break;
+            }
+        }
+    }
+    if (!count)
+        menu_addtext2(menu, "Нет скинов для апгрейда.");
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeWeapon(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return OpenCaseMenu(id);
+    return ShowUpgradeSkins(id, str_to_num(info));
+}
+
+public ShowUpgradeSkins(id, weapon)
+{
+    if (weapon < 0 || weapon >= sizeof SKIN_WEAPONS)
+        return ShowUpgradeWeapons(id);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    g_UpgradeWeapon[id] = weapon;
+
+    new title[112];
+    formatex(title, charsmax(title), "\yАпгрейд · %s^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             WEAPON_NAMES[weapon], balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectUpgradeSkin");
+    menu_setprop(menu, MPROP_PERPAGE, weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4);
+    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    new name[168], info[8], unit[12], count;
+    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            new skin = CollectionVariantIndex(weapon, variant), rarity = GiftSkinRarity(skin);
+            if (rarity != tier || !UpgradeOwnsSkin(inventory, skin))
+                continue;
+            new label[24];
+            SkinWeaponLabel(skin, label, charsmax(label));
+            UpgradeCurrencyUnit(UpgradeSkinCurrency(skin), unit, charsmax(unit));
+            formatex(name, charsmax(name), "%s[%s]\w %s%s%s%s \y· %d %s",
+                     colors[rarity], RARITY_NAMES[rarity], label, label[0] ? " · " : "",
+                     g_SkinNames[skin], CollectionSkinRetired(skin) ? " \d[Архив]" : "",
+                     InventorySaleValue(skin), unit);
+            num_to_str(skin, info, charsmax(info));
+            menu_additem(menu, name, info);
+            count++;
+        }
+    }
+    if (!count)
+    {
+        menu_destroy(menu);
+        return ShowUpgradeWeapons(id);
+    }
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeSkin(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowUpgradeWeapons(id);
+
+    new skin = str_to_num(info);
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+    g_UpgradeSkin[id] = skin;
+    g_UpgradeCurrency[id] = UpgradeSkinCurrency(skin);
+    return ShowUpgradeMultipliers(id);
+}
+
+public ShowUpgradeMultipliers(id)
+{
+    new skin = g_UpgradeSkin[id], currency = g_UpgradeCurrency[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || currency < UPGRADE_CURRENCY_SNOWFLAKES
+        || currency > UPGRADE_CURRENCY_TOKENS)
+        return ShowUpgradeWeapons(id);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    if (!UpgradeOwnsSkin(inventory, skin))
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+
+    new stake = InventorySaleValue(skin);
+    if (stake <= 0)
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+    g_UpgradeStake[id] = stake;
+    new room = UpgradeBalanceRoom(currency, key, balance);
+
+    new title[168], unit[12], label[24];
+    UpgradeCurrencyUnit(currency, unit, charsmax(unit));
+    SkinWeaponLabel(skin, label, charsmax(label));
+    formatex(title, charsmax(title), "\yАпгрейд · %s%s%s^n\wСтавка: \y%d %s \w| Баланс: \y%d %s",
+             label, label[0] ? " · " : "", g_SkinNames[skin], stake, unit,
+             currency == UPGRADE_CURRENCY_TOKENS ? incom_tokens_balance(key) : balance, unit);
+    new menu = CreateWinterMenu(title, "SelectUpgradeMultiplier");
+    new data[8], item[96], chance[12], multLabel[8];
+    for (new i; i < UPGRADE_MULTIPLIER_COUNT; i++)
+    {
+        new win = UpgradeWinAmount(stake, i);
+        UpgradeMultiplierLabel(i, multLabel, charsmax(multLabel));
+        UpgradeChanceLabel(i, chance, charsmax(chance));
+        num_to_str(UPGRADE_MULTIPLIERS[i], data, charsmax(data));
+        if (win <= room)
+            formatex(item, charsmax(item), "\w%s \d· \y%s \d→ \y+%d %s", multLabel, chance, win, unit);
+        else
+            formatex(item, charsmax(item), "\d%s · %s → +%d %s (нет места)", multLabel, chance, win, unit);
+        menu_additem(menu, item, data);
+    }
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeMultiplier(id, menu, item)
+{
+    new data[8], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(data, "back"))
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+
+    new mult = str_to_num(data), index = -1;
+    for (new i; i < UPGRADE_MULTIPLIER_COUNT; i++)
+    {
+        if (UPGRADE_MULTIPLIERS[i] == mult)
+        {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0)
+        return PLUGIN_HANDLED;
+    if (g_Upgrading[id])
+    {
+        client_print_color(id, print_team_red, "^4[Апгрейд]^1 Дождись окончания ^3текущей рулетки^1.");
+        return PLUGIN_HANDLED;
+    }
+
+    new skin = g_UpgradeSkin[id], currency = g_UpgradeCurrency[id];
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)) || skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowUpgradeWeapons(id);
+    LoadProfile(key, balance, inventory, cases);
+    if (!UpgradeOwnsSkin(inventory, skin))
+    {
+        client_print_color(id, print_team_red, "^4[Апгрейд]^1 Этого скина больше нет в инвентаре.");
+        return ShowUpgradeSkins(id, g_UpgradeWeapon[id]);
+    }
+
+    new stake = InventorySaleValue(skin);
+    new win = UpgradeWinAmount(stake, index);
+    if (win > UpgradeBalanceRoom(currency, key, balance))
+        return ShowUpgradeMultipliers(id);
+
+    new bool:success = random_num(0, 9999) < UPGRADE_WIN_WEIGHTS[index];
+    if (currency == UPGRADE_CURRENCY_TOKENS)
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new queue[CASE_STOCK_MAX + 1], owned;
+        incom_tokens_case_load(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (success)
+        {
+            if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, win, queue, owned))
+            {
+                client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось начислить выигрыш. Попробуй ещё раз.");
+                return ShowUpgradeMultipliers(id);
+            }
+            balance = incom_tokens_balance(key);
+        }
+        else
+        {
+            owned &= ~(1 << (skin - TokenCaseFirstSkin(type)));
+            if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, 0, queue, owned))
+            {
+                client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось сохранить результат. Попробуй ещё раз.");
+                return ShowUpgradeMultipliers(id);
+            }
+            inventory[skin] = 0;
+        }
+    }
+    else
+    {
+        if (success)
+            balance = GiftAddBalance(balance, win);
+        else
+            inventory[skin]--;
+        SaveProfile(key, balance, inventory, cases);
+        if (!success && !inventory[skin])
+            ClearRemovedSkinSelection(id, key, skin);
+    }
+
+    incom_case_stats_add(id, 0, success && currency == UPGRADE_CURRENCY_SNOWFLAKES ? win : 0,
+                         success && currency == UPGRADE_CURRENCY_TOKENS ? win : 0, 0, 0);
+
+    g_UpgradeMultiplier[id] = index;
+    g_UpgradeStake[id] = stake;
+    g_UpgradeWin[id] = win;
+    g_UpgradeResult[id] = success;
+    g_UpgradeBalance[id] = balance;
+    StartUpgradeReveal(id);
+    return PLUGIN_HANDLED;
+}
+
+// The roll is decided and saved before the MOTD opens; the page only replays the outcome.
+StartUpgradeReveal(id)
+{
+    // The win zone straddles the bottom of the wheel: 40% spans 20% left, 20% right.
+    new sector = 360 * UPGRADE_WIN_WEIGHTS[g_UpgradeMultiplier[id]] / 10000;
+    new target;
+    if (g_UpgradeResult[id])
+        target = 180 - sector / 2 + sector * 12 / 100 + random_num(0, sector * 76 / 100);
+    else
+    {
+        new rest = 360 - sector;
+        target = 180 + sector / 2 + rest * 12 / 100 + random_num(0, rest * 76 / 100);
+    }
+    g_UpgradeSector[id] = sector;
+    g_UpgradeTargetDeg[id] = target;
+    g_UpgradeTotalDeg[id] = UPGRADE_FULL_TURNS * 360 + target;
+    g_Upgrading[id] = true;
+    g_UpgradeStep[id] = -1;
+    g_UpgradeDeadline[id] = get_gametime() + UPGRADE_LANDING_TIME + float(UPGRADE_SPIN_MS) / 1000.0;
+    if (ShowUpgradeScene(id))
+        set_task(0.1, "UpgradeMotdTick", TASK_UPGRADE_REVEAL + id);
+    else
+        set_task(UPGRADE_LANDING_TIME + float(UPGRADE_SPIN_MS) / 1000.0,
+                 "UpgradeTextResult", TASK_UPGRADE_REVEAL + id);
+}
+
+bool:ShowUpgradeScene(id)
+{
+    new url[256], address[511];
+    if (!GetCaseMotdUrl(url, charsmax(url)))
+        return false;
+    // Only the outcome and the win-chance wedge travel to the page; it picks its own
+    // random stop point inside the outcome sector so the spin always looks surprising.
+    formatex(address, charsmax(address),
+             "%s%cupgradeview=1&turn=%d-%d#!upgrade;%d;%d;%d;%d;%d;%d;%d;%d;%d",
+             url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
+             g_UpgradeSkin[id], g_UpgradeStake[id], UPGRADE_MULTIPLIERS[g_UpgradeMultiplier[id]],
+             g_UpgradeResult[id], g_UpgradeWin[id], g_UpgradeBalance[id], UPGRADE_SPIN_MS,
+             g_UpgradeSector[id], g_UpgradeCurrency[id] == UPGRADE_CURRENCY_TOKENS);
+    show_motd(id, address, "Апгрейд скина");
+    return true;
+}
+
+public UpgradeTextResult(taskId)
+{
+    new id = taskId - TASK_UPGRADE_REVEAL;
+    if (g_Upgrading[id] && is_user_connected(id))
+        FinishUpgradeReveal(id);
+}
+
+public UpgradeMotdTick(taskId)
+{
+    new id = taskId - TASK_UPGRADE_REVEAL;
+    if (!g_Upgrading[id] || !is_user_connected(id))
+        return;
+
+    new Float:remaining = g_UpgradeDeadline[id] - get_gametime();
+    if (remaining <= 0.0)
+    {
+        FinishUpgradeReveal(id);
+        return;
+    }
+
+    new Float:duration = float(UPGRADE_SPIN_MS) / 1000.0;
+    new position = floatround(UpgradeEase(floatclamp(1.0 - remaining / duration, 0.0, 1.0))
+                              * float(g_UpgradeTotalDeg[id]));
+    if (position / UPGRADE_TICK_DEG != g_UpgradeStep[id])
+    {
+        g_UpgradeStep[id] = position / UPGRADE_TICK_DEG;
+        rh_emit_sound2(id, id, CHAN_ITEM, CASE_TICK, 0.65, ATTN_NONE);
+    }
+    set_task(0.1, "UpgradeMotdTick", taskId);
+}
+
+FinishUpgradeReveal(id)
+{
+    g_Upgrading[id] = false;
+    PrintUpgradeResult(id);
+}
+
+PrintUpgradeResult(id)
+{
+    new skin = g_UpgradeSkin[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return;
+    new label[24], unit[12];
+    SkinWeaponLabel(skin, label, charsmax(label));
+    UpgradeCurrencyUnit(UpgradeSkinCurrency(skin), unit, charsmax(unit));
+    if (g_UpgradeResult[id])
+        client_print_color(id, WinterRarityColor(GiftSkinRarity(skin)),
+                           "^4[Апгрейд]^1 Получилось! ^3[%s]^1 %s%s%s → ^4+%d^1 %s. Баланс: ^3%d^1.",
+                           RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "",
+                           g_SkinNames[skin], g_UpgradeWin[id], unit, g_UpgradeBalance[id]);
+    else
+        client_print_color(id, print_team_red,
+                           "^4[Апгрейд]^1 Не получилось. Ставка ^3[%s]^1 %s%s%s ^1(%d %s) потеряна.",
+                           RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "",
+                           g_SkinNames[skin], g_UpgradeStake[id], unit);
+}
+
 public ShowCollection(id)
 {
 
@@ -2012,6 +2861,7 @@ public ShowCollection(id)
     LoadProfile(key, balance, inventory, cases);
     new menu = CreateWinterMenu("\yМои скины^n\wВыбери оружие", "SelectCollectionWeapon");
     menu_setprop(menu, MPROP_PERPAGE, 0);
+    menu_additem(menu, "\yИнвентарь\w · изображения и редкость", "inventory");
     new info[5], count;
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
     {
@@ -2034,14 +2884,511 @@ public ShowCollection(id)
 
 public SelectCollectionWeapon(id, menu, item)
 {
-    new info[8], access, callback;
+    new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid)
         return PLUGIN_HANDLED;
     if (equal(info, "cases"))
         return OpenCaseMenu(id);
+    if (equal(info, "inventory"))
+        return ShowInventoryMenu(id);
     return ShowCollectionWeapon(id, str_to_num(info));
+}
+
+ShowInventoryMenu(id)
+{
+    new menu = CreateWinterMenu("\yИнвентарь^n\wВыбери действие", "SelectInventoryMenu");
+    menu_setprop(menu, MPROP_PERPAGE, 0);
+    menu_additem(menu, "\wПосмотреть · изображения и редкость", "view");
+    menu_additem(menu, "\wПродать скин", "sell");
+    menu_additem(menu, "\wПередать игроку", "transfer");
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventoryMenu(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowCollection(id);
+    if (equal(info, "view"))
+        return ShowSkinInventory(id);
+    if (equal(info, "sell"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+    if (equal(info, "transfer"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    return ShowInventoryMenu(id);
+}
+
+ShowInventoryWeapons(id, action)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    g_InventoryAction[id] = action;
+    g_InventoryWeapon[id] = -1;
+    g_InventorySkin[id] = -1;
+    g_InventoryTarget[id] = 0;
+
+    new title[64];
+    formatex(title, charsmax(title), "\y%s скина^n\wВыбери оружие", action == INVENTORY_ACTION_SELL ? "Продажа" : "Передача");
+    new menu = CreateWinterMenu(title, "SelectInventoryWeapon");
+    menu_setprop(menu, MPROP_PERPAGE, 6);
+    new info[5], count;
+    for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            if (!inventory[CollectionVariantIndex(weapon, variant)])
+                continue;
+            num_to_str(weapon, info, charsmax(info));
+            menu_additem(menu, WEAPON_NAMES[weapon], info);
+            count++;
+            break;
+        }
+    }
+    menu_additem(menu, "\dНазад", "back");
+    if (!count)
+        menu_addtext2(menu, "В инвентаре пока нет скинов.");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventoryWeapon(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowInventoryMenu(id);
+
+    g_InventoryWeapon[id] = str_to_num(info);
+    return ShowInventorySkins(id, g_InventoryWeapon[id]);
+}
+
+ShowInventorySkins(id, weapon)
+{
+    if (weapon < 0 || weapon >= sizeof SKIN_WEAPONS)
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new title[80];
+    formatex(title, charsmax(title), "\y%s · %s", g_InventoryAction[id] == INVENTORY_ACTION_SELL ? "Продать" : "Передать", WEAPON_NAMES[weapon]);
+    new menu = CreateWinterMenu(title, "SelectInventorySkin");
+    menu_setprop(menu, MPROP_PERPAGE, weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4);
+    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    new name[144], info[8], count;
+    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+    {
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            new skin = CollectionVariantIndex(weapon, variant), rarity = GiftSkinRarity(skin);
+            if (!inventory[skin] || rarity != tier)
+                continue;
+            new label[24];
+            SkinWeaponLabel(skin, label, charsmax(label));
+            formatex(name, charsmax(name), "%s[%s]\w %s%s%s", colors[rarity], RARITY_NAMES[rarity],
+                     label, label[0] ? " · " : "", g_SkinNames[skin]);
+            num_to_str(skin, info, charsmax(info));
+            menu_additem(menu, name, info);
+            count++;
+        }
+    }
+    if (!count)
+    {
+        menu_destroy(menu);
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    }
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventorySkin(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+
+    new skin = str_to_num(info);
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    g_InventorySkin[id] = skin;
+    if (g_InventoryAction[id] == INVENTORY_ACTION_TRANSFER)
+        return ShowTransferTargets(id);
+    if (g_InventoryAction[id] == INVENTORY_ACTION_SELL)
+        return ShowSellConfirmation(id);
+    return ShowInventoryMenu(id);
+}
+
+public ShowSellConfirmation(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)) || g_InventorySkin[id] < 0 || g_InventorySkin[id] >= GIFT_COLLECTION_SIZE)
+        return ShowInventoryMenu(id);
+    LoadProfile(key, balance, inventory, cases);
+    new skin = g_InventorySkin[id];
+    if (!inventory[skin])
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+
+    new currency[16], proceeds, rawValue = InventorySaleValue(skin);
+    if (skin < GIFT_WINTER_SKINS)
+    {
+        copy(currency, charsmax(currency), "снежинок");
+        proceeds = GiftAddBalance(balance, rawValue) - balance;
+    }
+    else
+    {
+        copy(currency, charsmax(currency), "жетонов");
+        balance = incom_tokens_balance(key);
+        proceeds = min(rawValue, max(0, incom_tokens_limit() - balance));
+    }
+    g_InventoryQuote[id] = proceeds;
+    new label[24], title[192];
+    new rarity = GiftSkinRarity(skin);
+    new const rarityColors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    SkinWeaponLabel(skin, label, charsmax(label));
+    formatex(title, charsmax(title), "\yПродать скин?^n\w%s[%s]\w %s%s%s^n\wНачислится: \y%d %s",
+             rarityColors[rarity], RARITY_NAMES[rarity], label, label[0] ? " · " : "",
+             g_SkinNames[skin], proceeds, currency);
+    new menu = CreateWinterMenu(title, "SelectSellConfirmation");
+    menu_additem(menu, proceeds > 0 ? "\yПодтвердить продажу" : "\dБаланс достиг лимита", proceeds > 0 ? "confirm" : "blocked");
+    menu_additem(menu, "\wОтмена", "cancel");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectSellConfirmation(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "cancel"))
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+    if (equal(info, "blocked"))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Нельзя продать: баланс валюты достиг лимита.");
+        return ShowSellConfirmation(id);
+    }
+    if (!equal(info, "confirm"))
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
+    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new skin = g_InventorySkin[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || !GetPlayerKey(id, key, charsmax(key)))
+        return ShowInventoryMenu(id);
+    LoadProfile(key, balance, inventory, cases);
+    if (!inventory[skin])
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Этого скина больше нет в инвентаре.");
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+    }
+
+    new rawValue = InventorySaleValue(skin), proceeds;
+    if (skin < GIFT_WINTER_SKINS)
+    {
+        new updated = GiftAddBalance(balance, rawValue);
+        proceeds = updated - balance;
+        if (!proceeds)
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Нельзя продать: баланс снежинок достиг лимита.");
+            return ShowSellConfirmation(id);
+        }
+        if (proceeds != g_InventoryQuote[id])
+        {
+            client_print_color(id, print_team_grey, "^4[Скины]^1 Баланс изменился, проверь обновлённую сумму перед продажей.");
+            return ShowSellConfirmation(id);
+        }
+        inventory[skin]--;
+        SaveProfile(key, updated, inventory, cases);
+        incom_case_stats_add(id, 0, proceeds, 0, 0, 0);
+    }
+    else
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new tokenType = type - CASE_TYPE_PALETTE;
+        new queue[CASE_STOCK_MAX + 1], owned, tokenBalance = incom_tokens_balance(key);
+        incom_tokens_case_load(key, tokenType, queue, CASE_STOCK_MAX, owned);
+        proceeds = min(rawValue, max(0, incom_tokens_limit() - tokenBalance));
+        if (!proceeds)
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Нельзя продать: баланс жетонов достиг лимита.");
+            return ShowSellConfirmation(id);
+        }
+        if (proceeds != g_InventoryQuote[id])
+        {
+            client_print_color(id, print_team_grey, "^4[Скины]^1 Баланс изменился, проверь обновлённую сумму перед продажей.");
+            return ShowSellConfirmation(id);
+        }
+        owned &= ~(1 << (skin - TokenCaseFirstSkin(type)));
+        if (!incom_tokens_case_commit(key, tokenType, proceeds, queue, owned))
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить продажу. Попробуй ещё раз.");
+            return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+        }
+        inventory[skin] = 0;
+        incom_case_stats_add(id, 0, 0, proceeds, 0, 0);
+    }
+    if (!inventory[skin])
+        ClearRemovedSkinSelection(id, key, skin);
+    new currency[16];
+    FormatCurrencyLabel(skin, currency, charsmax(currency));
+    client_print_color(id, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Продан ^3[%s]^1 %s · ^4%d^1 %s.",
+                       RARITY_NAMES[GiftSkinRarity(skin)], g_SkinNames[skin], proceeds, currency);
+    return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+}
+
+ShowTransferTargets(id)
+{
+    new title[80];
+    formatex(title, charsmax(title), "\yПередать скин^n\wВыбери игрока");
+    new menu = CreateWinterMenu(title, "SelectTransferTarget");
+    menu_setprop(menu, MPROP_PERPAGE, 6);
+    new key[40], info[16], name[MAX_NAME_LENGTH], count;
+    for (new target = 1; target <= MaxClients; target++)
+    {
+        if (target == id || !is_user_connected(target) || is_user_bot(target) || is_user_hltv(target)
+            || !GetPlayerKey(target, key, charsmax(key)))
+            continue;
+        get_user_name(target, name, charsmax(name));
+        num_to_str(get_user_userid(target), info, charsmax(info));
+        menu_additem(menu, name, info);
+        count++;
+    }
+    menu_additem(menu, "\dНазад", "back");
+    if (!count)
+        menu_addtext2(menu, "Нет других авторизованных игроков на сервере.");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectTransferTarget(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
+
+    new userId = str_to_num(info);
+    g_InventoryTarget[id] = userId;
+    if (!FindConnectedUserId(g_InventoryTarget[id]))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Игрок уже отключился.");
+        return ShowTransferTargets(id);
+    }
+    return ShowTransferConfirmation(id);
+}
+
+ShowTransferConfirmation(id)
+{
+    new target = FindConnectedUserId(g_InventoryTarget[id]);
+    new skin = g_InventorySkin[id], targetName[MAX_NAME_LENGTH], label[24], title[192];
+    if (!target || skin < 0 || skin >= GIFT_COLLECTION_SIZE)
+        return ShowTransferTargets(id);
+    get_user_name(target, targetName, charsmax(targetName));
+    SkinWeaponLabel(skin, label, charsmax(label));
+    new rarity = GiftSkinRarity(skin);
+    new const rarityColors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    formatex(title, charsmax(title), "\yПередать скин?^n\w%s[%s]\w %s%s%s^n\wПолучатель: \y%s",
+             rarityColors[rarity], RARITY_NAMES[rarity],
+             label, label[0] ? " · " : "", g_SkinNames[skin], targetName);
+    new menu = CreateWinterMenu(title, "SelectTransferConfirmation");
+    menu_additem(menu, "\yПодтвердить передачу", "confirm");
+    menu_additem(menu, "\wОтмена", "cancel");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectTransferConfirmation(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "cancel"))
+        return ShowTransferTargets(id);
+    if (!equal(info, "confirm"))
+        return ShowTransferTargets(id);
+
+    new sourceKey[40], targetKey[40], sourceInventory[GIFT_COLLECTION_SIZE], targetInventory[GIFT_COLLECTION_SIZE];
+    new sourceBalance, targetBalance, sourceCases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new targetCases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new target = FindConnectedUserId(g_InventoryTarget[id]);
+    new skin = g_InventorySkin[id];
+    if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || !target
+        || !GetPlayerKey(id, sourceKey, charsmax(sourceKey)) || !GetPlayerKey(target, targetKey, charsmax(targetKey)))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Передача отменена: игрок отключился или не авторизован.");
+        return ShowTransferTargets(id);
+    }
+    LoadProfile(sourceKey, sourceBalance, sourceInventory, sourceCases);
+    LoadProfile(targetKey, targetBalance, targetInventory, targetCases);
+    if (!sourceInventory[skin])
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Этого скина больше нет в инвентаре.");
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    }
+    if (targetInventory[skin])
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Получатель уже владеет этим скином.");
+        return ShowTransferTargets(id);
+    }
+
+    if (skin < GIFT_WINTER_SKINS)
+    {
+        sourceInventory[skin]--;
+        targetInventory[skin] = 1;
+        SaveProfile(targetKey, targetBalance, targetInventory, targetCases);
+        SaveProfile(sourceKey, sourceBalance, sourceInventory, sourceCases);
+    }
+    else
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new tokenType = type - CASE_TYPE_PALETTE;
+        new sourceQueue[CASE_STOCK_MAX + 1], targetQueue[CASE_STOCK_MAX + 1];
+        new sourceOwned, targetOwned, bit = 1 << (skin - TokenCaseFirstSkin(type));
+        incom_tokens_case_load(sourceKey, tokenType, sourceQueue, CASE_STOCK_MAX, sourceOwned);
+        incom_tokens_case_load(targetKey, tokenType, targetQueue, CASE_STOCK_MAX, targetOwned);
+        if (targetOwned & bit)
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Получатель уже владеет этим скином.");
+            return ShowTransferTargets(id);
+        }
+        if (!incom_tokens_case_commit(targetKey, tokenType, 0, targetQueue, targetOwned | bit))
+        {
+            client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить скин получателя.");
+            return ShowTransferTargets(id);
+        }
+        if (!incom_tokens_case_commit(sourceKey, tokenType, 0, sourceQueue, sourceOwned & ~bit))
+        {
+            incom_tokens_case_commit(targetKey, tokenType, 0, targetQueue, targetOwned);
+            client_print_color(id, print_team_red, "^4[Скины]^1 Передача не завершена, попробуй ещё раз.");
+            return ShowTransferTargets(id);
+        }
+        sourceInventory[skin] = 0;
+    }
+    ClearRemovedSkinSelection(id, sourceKey, skin);
+    new senderName[MAX_NAME_LENGTH], targetName[MAX_NAME_LENGTH], label[24];
+    get_user_name(id, senderName, charsmax(senderName));
+    get_user_name(target, targetName, charsmax(targetName));
+    SkinWeaponLabel(skin, label, charsmax(label));
+    client_print_color(id, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Ты передал игроку ^3%s^1 скин ^3[%s]^1 %s%s%s.",
+                       targetName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
+    client_print_color(target, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Игрок ^3%s^1 передал тебе скин ^3[%s]^1 %s%s%s.",
+                       senderName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
+    return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+}
+
+InventorySaleValue(skin)
+{
+    new weapon = GiftSkinWeapon(skin), rarity = GiftSkinRarity(skin);
+    if (skin >= GIFT_WINTER_SKINS)
+    {
+        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        return TokenDuplicateValue(type, skin);
+    }
+    new caseId = CASE_TYPE_CT;
+    if (weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
+        caseId = CASE_TYPE_T;
+    else if (weapon == CASE_WEAPON_AWP || weapon == CASE_WEAPON_DEAGLE)
+        caseId = CASE_TYPE_SNIPER;
+    new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
+    return CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity));
+}
+
+FindConnectedUserId(userId)
+{
+    if (!userId)
+        return 0;
+    for (new player = 1; player <= MaxClients; player++)
+        if (is_user_connected(player) && get_user_userid(player) == userId)
+            return player;
+    return 0;
+}
+
+FormatCurrencyLabel(skin, label[], length)
+{
+    copy(label, length, skin < GIFT_WINTER_SKINS ? "снежинок" : "жетонов");
+}
+
+ClearRemovedSkinSelection(id, const key[], skin)
+{
+    if (!LoadSelections(id))
+        return;
+    new weapon = GiftSkinWeapon(skin), selected = g_Selected[id][weapon] - 1;
+    if (selected < 0 || CollectionVariantIndex(weapon, selected) != skin)
+        return;
+    g_Selected[id][weapon] = 0;
+    new vaultKey[56], record[CASE_WEAPON_BUTTERFLY + 2];
+    formatex(vaultKey, charsmax(vaultKey), "equip:%s", key);
+    for (new i = 0; i < sizeof g_Selected[]; i++)
+        record[i] = '0' + g_Selected[id][i];
+    record[sizeof g_Selected[]] = 0;
+    nvault_set(g_Vault, vaultKey, record);
+    if (is_user_alive(id) && get_user_weapon(id) == SKIN_WEAPONS[weapon])
+        ApplySkin(id, SKIN_WEAPONS[weapon]);
+}
+
+public ShowSkinInventory(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+
+    new url[256], address[511], payload[320], length, owned;
+    if (!GetCaseMotdUrl(url, charsmax(url)))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Страница инвентаря временно недоступна.");
+        return PLUGIN_HANDLED;
+    }
+    for (new rarity = CASE_RARITY_COMMON; rarity <= CASE_RARITY_LEGENDARY; rarity++)
+        for (new weapon = 0; weapon < CASE_WEAPON_BUTTERFLY; weapon++)
+            for (new variant; variant < CollectionVariantCount(weapon); variant++)
+            {
+                new skin = CollectionVariantIndex(weapon, variant);
+                if (!inventory[skin] || GiftSkinRarity(skin) != rarity)
+                    continue;
+                if (length + 2 >= charsmax(payload))
+                    break;
+                payload[length++] = CASE_ALPHABET[skin / (sizeof CASE_ALPHABET - 1)];
+                payload[length++] = CASE_ALPHABET[skin % (sizeof CASE_ALPHABET - 1)];
+                owned++;
+            }
+    for (new variant; variant < CollectionVariantCount(CASE_WEAPON_BUTTERFLY); variant++)
+    {
+        new skin = CollectionVariantIndex(CASE_WEAPON_BUTTERFLY, variant);
+        if (!inventory[skin])
+            continue;
+        if (length + 2 >= charsmax(payload))
+            break;
+        payload[length++] = CASE_ALPHABET[skin / (sizeof CASE_ALPHABET - 1)];
+        payload[length++] = CASE_ALPHABET[skin % (sizeof CASE_ALPHABET - 1)];
+        owned++;
+    }
+    payload[length] = 0;
+    if (strlen(url) + length + 40 > charsmax(address))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Инвентарь слишком велик для страницы просмотра.");
+        return PLUGIN_HANDLED;
+    }
+    formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!inventory;%s",
+             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, payload);
+    show_motd(id, address, "Инвентарь скинов");
+    return PLUGIN_HANDLED;
 }
 
 ShowCollectionWeapon(id, weapon)
