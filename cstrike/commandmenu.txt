@@ -49,7 +49,7 @@
 		"1" "#Cstrike_take_underground"		"say_team Take the underground!"
 		"2" "#Cstrike_enemy_garage" 		"say_team Enemy in parking garage!"
 		"3" "#Cstrike_rush_hostage_room"   	"say_team Rush the hostage room!"
-		"4" "#Cstrike_snipers_watch_out" 	"say_team Snipers! Watch out!"
+		"4" "#Cstrike_snipers_watch_out"  	"say_team Snipers! Watch out!"
 		"5" "#Cstrike_take_upper_route"  	"say_team Take the upper route!"
 	}
 
@@ -93,9 +93,9 @@
 	{
 		"1" "#Cstrike_take_bridge"		"say_team Take the bridge!"
 		"2" "#Cstrike_enemy_at_bomb_site"	"say_team Enemy at bomb site!"
-		"3" "#Cstrike_rush_to_bomb_site"	"say_team Rush to the bomb site!"
+		"3" "#Cstrike_rush_to_bomb_site"   	"say_team Rush to the bomb site!"
 		"4" "#Cstrike_bomb_site_secure"		"say_team Bomb site secure!"
-		"5" "#Cstrike_take_water_route"		"say_team Take the water route!"
+		"5" "#Cstrike_take_water_route"  	"say_team Take the water route!"
 	}
 
 	MAP cs_office "1" "#Cstrike_office"
@@ -225,6 +225,132 @@
 
 "4" "#Cstrike_DROP_CURRENT_ITEM" 	"drop"
 
+// ---------------- INCOMSYSTEM: server administration (H) ----------------
 
+"5" "Управление сервером"
+{
+	"1" "Режим возрождения (TDM)"
+	{
+		"1" "Включить режим"			"amx_rcon amx_incom_respawn_enable 1"
+		"2" "Выключить режим"			"amx_rcon amx_incom_respawn_enable 0"
+		"3" "Случайное оружие: ВКЛ"		"amx_rcon amx_incom_respawn_random_weapons_enable 1"
+		"4" "Случайное оружие: ВЫКЛ"		"amx_rcon amx_incom_respawn_random_weapons_enable 0"
+		"5" "Выбор оружия: ВКЛ"			"amx_rcon amx_incom_respawn_weapons_choose_enable 1"
+		"6" "Выбор оружия: ВЫКЛ"		"amx_rcon amx_incom_respawn_weapons_choose_enable 0"
+	}
 
+	"2" "Карты"
+	{
+		"1" "Голосование за смену карты"	"mapm_start_vote"
+		"2" "Отменить голосование"		"mapm_stop_vote"
+		"3" "Продлить карту на 15 минут"	"amx_extendmap 15"
+		"4" "Сколько осталось до смены"		"timeleft"
+		"5" "Сменить карту сейчас"
+		{
+			"1" "$3000$_b3"			"amx_map $3000$_b3"
+			"2" "$2002$"			"amx_map $2002$"
+			"3" "$2000$_xmas"		"amx_map $2000$_xmas"
+			"4" "de_dust2_2x2_xmas_incom"	"amx_map de_dust2_2x2_xmas_incom"
+			"5" "awp_india_xmas"		"amx_map awp_india_xmas"
+			"6" "35hp_xmas"			"amx_map 35hp_xmas"
+			"7" "fy_xmas"			"amx_map fy_xmas"
+		}
+	}
 
+	"3" "Новый год: Подарки"
+	{
+		"1" "Подарки"
+		{
+			"1" "ВКЛ"	"amx_rcon incom_newyear_gifts_enabled 1"
+			"2" "ВЫКЛ"	"amx_rcon incom_newyear_gifts_enabled 0"
+		}
+		"2" "Задания"
+		{
+			"1" "ВКЛ"	"amx_rcon incom_newyear_quests_enabled 1"
+			"2" "ВЫКЛ"	"amx_rcon incom_newyear_quests_enabled 0"
+		}
+		"3" "Волны подарков"
+		{
+			"1" "Интервал: 30 сек"		"amx_rcon incom_newyear_gifts_interval 30"
+			"2" "Интервал: 60 сек"		"amx_rcon incom_newyear_gifts_interval 60"
+			"3" "Интервал: 120 сек"		"amx_rcon incom_newyear_gifts_interval 120"
+			"4" "Мин. игроков: 0"		"amx_rcon incom_newyear_gifts_min_players 0"
+			"5" "Мин. игроков: 2"		"amx_rcon incom_newyear_gifts_min_players 2"
+			"6" "Мин. игроков: 4"		"amx_rcon incom_newyear_gifts_min_players 4"
+			"7" "Волна: 1-3 подарка"	"amx_rcon incom_newyear_gifts_wave_min 1; amx_rcon incom_newyear_gifts_wave_max 3"
+			"8" "Волна: 3-5 подарков"	"amx_rcon incom_newyear_gifts_wave_min 3; amx_rcon incom_newyear_gifts_wave_max 5"
+			"9" "Волна: 5-10 подарков"	"amx_rcon incom_newyear_gifts_wave_min 5; amx_rcon incom_newyear_gifts_wave_max 10"
+			"10" "Макс. на карте: 10"	"amx_rcon incom_newyear_gifts_active_max 10"
+			"11" "Макс. на карте: 15"	"amx_rcon incom_newyear_gifts_active_max 15"
+			"12" "Макс. на карте: 24"	"amx_rcon incom_newyear_gifts_active_max 24"
+		}
+		"4" "Снежинки за подарок"
+		{
+			"1" "10-25 (обычно)"	"amx_rcon incom_newyear_gifts_reward_min 10; amx_rcon incom_newyear_gifts_reward_max 25"
+			"2" "20-50 (щедро)"	"amx_rcon incom_newyear_gifts_reward_min 20; amx_rcon incom_newyear_gifts_reward_max 50"
+			"3" "50-125 (жирно)"	"amx_rcon incom_newyear_gifts_reward_min 50; amx_rcon incom_newyear_gifts_reward_max 125"
+		}
+		"5" "Редкий подарок"
+		{
+			"1" "Шанс: 5%"		"amx_rcon incom_newyear_gifts_rare_chance 5"
+			"2" "Шанс: 10%"		"amx_rcon incom_newyear_gifts_rare_chance 10"
+			"3" "Шанс: 20%"		"amx_rcon incom_newyear_gifts_rare_chance 20"
+			"4" "Множитель: x2.0"	"amx_rcon incom_newyear_gifts_rare_multiplier 2.0"
+			"5" "Множитель: x3.0"	"amx_rcon incom_newyear_gifts_rare_multiplier 3.0"
+			"6" "Множитель: x5.0"	"amx_rcon incom_newyear_gifts_rare_multiplier 5.0"
+		}
+		"6" "Кейсы из подарков"
+		{
+			"1" "Шанс: 0 (выкл)"	"amx_rcon incom_newyear_gifts_case_chance 0"
+			"2" "Шанс: 10%"		"amx_rcon incom_newyear_gifts_case_chance 10"
+			"3" "Шанс: 25%"		"amx_rcon incom_newyear_gifts_case_chance 25"
+			"4" "Легендарный: выкл"	"amx_rcon incom_newyear_gifts_legendary_chance 0"
+			"5" "Легендарный: 1%"	"amx_rcon incom_newyear_gifts_legendary_chance 1"
+			"6" "Легендарный: 5%"	"amx_rcon incom_newyear_gifts_legendary_chance 5"
+			"7" "Кейсов: 5-10"	"amx_rcon incom_newyear_gifts_legendary_case_min 5; amx_rcon incom_newyear_gifts_legendary_case_max 10"
+		}
+		"7" "Снежинки за убийство"
+		{
+			"1" "Награда: 0"	"amx_rcon incom_newyear_gifts_kill_reward 0"
+			"2" "Награда: 3"	"amx_rcon incom_newyear_gifts_kill_reward 3"
+			"3" "Награда: 10"	"amx_rcon incom_newyear_gifts_kill_reward 10"
+			"4" "Пауза: 2 сек"	"amx_rcon incom_newyear_gifts_kill_cooldown 2"
+			"5" "Пауза: 10 сек"	"amx_rcon incom_newyear_gifts_kill_cooldown 10"
+		}
+		"8" "Мины-подарки"
+		{
+			"1" "Перезарядка: 1 мин"	"amx_rcon incom_newyear_gifts_mine_cooldown 1"
+			"2" "Перезарядка: 5 мин"	"amx_rcon incom_newyear_gifts_mine_cooldown 5"
+			"3" "Перезарядка: 15 мин"	"amx_rcon incom_newyear_gifts_mine_cooldown 15"
+			"4" "Установка: 1 сек"		"amx_rcon incom_newyear_gifts_mine_plant_time 1"
+			"5" "Установка: 3 сек"		"amx_rcon incom_newyear_gifts_mine_plant_time 3"
+		}
+		"9" "Эффекты подарков"
+		{
+			"1" "Шанс: 0 (выкл)"	"amx_rcon incom_newyear_gifts_effect_chance 0"
+			"2" "Шанс: 25%"		"amx_rcon incom_newyear_gifts_effect_chance 25"
+			"3" "Шанс: 50%"		"amx_rcon incom_newyear_gifts_effect_chance 50"
+			"4" "Длительность: 0"	"amx_rcon incom_newyear_gifts_effect_duration 0"
+			"5" "Длительность: 60"	"amx_rcon incom_newyear_gifts_effect_duration 60"
+			"6" "Длительность: 120"	"amx_rcon incom_newyear_gifts_effect_duration 120"
+		}
+		"10" "Цены кейсов"
+		{
+			"1" "Кейс: 30"		"amx_rcon incom_newyear_gifts_case_price 30"
+			"2" "Кейс: 60"		"amx_rcon incom_newyear_gifts_case_price 60"
+			"3" "Кейс: 100"		"amx_rcon incom_newyear_gifts_case_price 100"
+			"4" "Палитра: 30"	"amx_rcon incom_palette_case_price 30"
+			"5" "Палитра: 60"	"amx_rcon incom_palette_case_price 60"
+			"6" "Палитра: 100"	"amx_rcon incom_palette_case_price 100"
+			"7" "Наследие: 30"	"amx_rcon incom_heritage_case_price 30"
+			"8" "Наследие: 60"	"amx_rcon incom_heritage_case_price 60"
+			"9" "Наследие: 100"	"amx_rcon incom_heritage_case_price 100"
+		}
+	}
+
+	"4" "Рука"
+	{
+		"1" "Правая рука"	"cl_righthand 1"
+		"2" "Левая рука"	"cl_righthand 0"
+	}
+}
