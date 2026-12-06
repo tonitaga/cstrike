@@ -80,16 +80,14 @@
     var multiplierText = multiplier % 100 ? (multiplier / 100).toFixed(1) : String(multiplier / 100);
     document.getElementById("upgrade-title").textContent = "АПГРЕЙД СКИНА · x" + multiplierText;
 
-    // The green wedge starts at 12 o'clock and spans exactly the real win chance.
-    // Drawn as two SVG arcs: stroke-dasharray works in the in-game browser (IE9+),
-    // unlike conic-gradient used on desktop browsers only.
+    // The green wedge sits at the bottom, split evenly by the wheel's vertical axis:
+    // a 40% chance spans 20% left and 20% right of the lowest point. Drawn as SVG
+    // arcs — stroke-dasharray works in the in-game browser (IE9+).
     var circumference = 2 * Math.PI * 78;
     var winLength = circumference * sector / 360;
-    document.getElementById("upgrade-win-arc").setAttribute("stroke-dasharray",
-        winLength.toFixed(2) + " " + circumference.toFixed(2));
-    var loseArc = document.getElementById("upgrade-lose-arc");
-    loseArc.setAttribute("stroke-dasharray", circumference.toFixed(2) + " " + circumference.toFixed(2));
-    loseArc.setAttribute("stroke-dashoffset", String(-winLength));
+    var winArc = document.getElementById("upgrade-win-arc");
+    winArc.setAttribute("stroke-dasharray", winLength.toFixed(2) + " " + circumference.toFixed(2));
+    winArc.setAttribute("transform", "rotate(" + (90 - sector / 2) + " 100 100)");
 
     var chance = sector / 3.6;
     document.getElementById("upgrade-percent").textContent =
@@ -100,13 +98,14 @@
     var lastDeg = -1;
 
     // The backend decided the outcome; the page picks its own random stop point inside
-    // that sector (kept away from the edges) and spins exactly eight full turns to it.
+    // that zone (kept away from the edges) and spins exactly eight full turns to it.
+    // The win zone straddles the bottom of the wheel, so it starts at 180 - sector/2.
     var rest = 360 - sector, margin = 0.12;
     var stopDeg, spinDeg;
     if (won) {
-        stopDeg = Math.round(sector * margin + Math.random() * sector * (1 - 2 * margin));
+        stopDeg = 180 - sector / 2 + sector * margin + Math.random() * sector * (1 - 2 * margin);
     } else {
-        stopDeg = Math.round(sector + rest * margin + Math.random() * rest * (1 - 2 * margin));
+        stopDeg = 180 + sector / 2 + rest * margin + Math.random() * rest * (1 - 2 * margin);
     }
     spinDeg = 8 * 360 + stopDeg;
 

@@ -2720,14 +2720,15 @@ public SelectUpgradeMultiplier(id, menu, item)
 // The roll is decided and saved before the MOTD opens; the page only replays the outcome.
 StartUpgradeReveal(id)
 {
+    // The win zone straddles the bottom of the wheel: 40% spans 20% left, 20% right.
     new sector = 360 * UPGRADE_WIN_WEIGHTS[g_UpgradeMultiplier[id]] / 10000;
     new target;
     if (g_UpgradeResult[id])
-        target = sector ? random_num(sector / 8, sector * 7 / 8) : 0;
+        target = 180 - sector / 2 + sector * 12 / 100 + random_num(0, sector * 76 / 100);
     else
     {
         new rest = 360 - sector;
-        target = sector + random_num(rest / 8, rest * 7 / 8);
+        target = 180 + sector / 2 + rest * 12 / 100 + random_num(0, rest * 76 / 100);
     }
     g_UpgradeSector[id] = sector;
     g_UpgradeTargetDeg[id] = target;
