@@ -19,7 +19,7 @@
   «Снайпер» (AWP/Deagle/ножи).
 - За жетоны: «Палитра» (AWP + 2 ножа), «Наследие» (18 скинов CS).
 
-Шансы выпадения (`configs/../include/incom_case_drops.inc`, `CASE_DROP_WEIGHTS`,
+Шансы выпадения (`scripting/include/incom_case_drops.inc`, `CASE_DROP_WEIGHTS`,
 ролл из 10 000):
 
 | Редкость | Оружейная строка | На одно оружие (группа из 2) | Нож |

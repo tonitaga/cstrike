@@ -17,6 +17,7 @@
 | [cases-skins.md](./cases-skins.md) | Кейсы, скины, апгрейд: цены, шансы, схемы выпадения, MOTD-страницы |
 | [currency-admin.md](./currency-admin.md) | Снежинки и жетоны: команда `amx_currency`, программный API, лимиты |
 | [player-commands.md](./player-commands.md) | Все игровые команды чата (`/menu`, `/case`, `/skins`…) и админ-команды |
+| [map-manager.md](./map-manager.md) | MapManager: голосования, RTV, номинации, планировщик, списки карт |
 
 ## Справочники по инструментам
 

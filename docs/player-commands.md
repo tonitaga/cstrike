@@ -45,7 +45,7 @@
 | `/msounds`, `/switch`, `/report`, `/score`, `/me`, `/hp` | Статистика/звуки |
 | `/rus`, `/eng` | Переключение языка чата |
 | `timeleft`, `thetime`, `nextmap`, `currentmap`, `ff` | Информация о карте |
-| `rtv`, `/maps` | Номинация и голосование за карту |
+| `rtv`, `/rtv`, `nominate <карта>`, `maps` | Досрочная смена карты и номинации — см. [map-manager.md](./map-manager.md) |
 | `/mode`, `/box`, `/change` | Управление режимом карты |
 
 ### Статистика
@@ -95,7 +95,9 @@
 | `cm_set_prefix …` | `ADMIN_RCON` | Префикс чата (ChatManager) |
 | `weapon_maxclip …` | `ADMIN_CFG` | Лимит патронов |
 
-### Точки Advent (новый год)
+### Подарки и мины (новый год)
 
 Мины-подарки: удержание `E` у подобранного подарка — установка мины
-(перезарядка `incom_newyear_gifts_mine_cooldown`).
+(перезарядка `incom_newyear_gifts_mine_cooldown`). Подарки появляются на точках
+`configs/incom_gift_points/<карта>.ini`; управление — `amx_gift_add` /
+`amx_gift_remove` / `amx_gift_wave`.

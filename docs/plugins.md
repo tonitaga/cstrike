@@ -29,7 +29,7 @@
 
 | Плагин/конфиг | Назначение |
 |---|---|
-| `plugins-map_manager.ini`, `configs/map_manager*.ini` | MapManager: голосование (`mapm_rtv_percent 60`), планировщик (`mapm_timeleft_to_vote 2`), номинации, информер, эффекты голосования |
+| `plugins-map_manager.ini`, `configs/map_manager*.ini` | MapManager: голосование, RTV, номинации, планировщик — см. [map-manager.md](./map-manager.md) |
 | `configs/maps.ini`, `maplists.ini`, `mappacks.ini`, `nightmaps.ini` | Списки карт, ночная ротация |
 | `mode.amxx` + `configs/mode/` | Авто-уменьшение карты при низком онлайне; `/mode`, `/box`, `/change` |
 
@@ -56,7 +56,6 @@
 | `reapi_parachute.amxx` | Парашют | — |
 | `amx_damager.amxx` | Показ урона | `amx_damager_*` |
 | `amxx_grafity.amxx` | Кастомное граффити | — |
-| `incom_random_health.amxx` | Событие случайного HP | `amx_incom_random_health_*` |
 | `incom_camera_changer.amxx` | Камера при подключении | `amx_incom_camera_changer_*` |
 | `incom_podbot.amxx` | Видимость PODBot в тёмных местах | `incom_podbot_dark_visibility 1` |
 | `spectator_bot.amxx` | Боты-наблюдатели с рекламой | `configs/spectator_bot.ini` |
