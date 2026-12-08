@@ -197,7 +197,10 @@ new g_UpgradeSector[MAX_PLAYERS + 1], g_UpgradeTargetDeg[MAX_PLAYERS + 1], g_Upg
 new bool:g_Upgrading[MAX_PLAYERS + 1];
 new Float:g_UpgradeDeadline[MAX_PLAYERS + 1];
 new g_ExchangeRate;
-new g_ConvertDirection[MAX_PLAYERS + 1];
+// Where the exchange menu was opened from, to restore context on «Назад».
+#define CONVERT_FROM_SKINS 0
+#define CONVERT_FROM_CASES 1
+new g_ConvertFrom[MAX_PLAYERS + 1];
 
 public plugin_precache()
 {
@@ -448,8 +451,8 @@ public plugin_init()
     register_clcmd("say_team /skins", "ShowCollection");
     register_clcmd("say /skins-inventory", "ShowSkinInventory");
     register_clcmd("say_team /skins-inventory", "ShowSkinInventory");
-    register_clcmd("say /convert", "ShowConvertMenu");
-    register_clcmd("say_team /convert", "ShowConvertMenu");
+    register_clcmd("say /convert", "CmdConvert");
+    register_clcmd("say_team /convert", "CmdConvert");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
@@ -1330,7 +1333,7 @@ public client_disconnected(id)
     g_InventorySkin[id] = -1;
     g_InventoryTarget[id] = 0;
     g_InventoryQuote[id] = -1;
-    g_ConvertDirection[id] = CONVERT_TOKENS_TO_SNOW;
+    g_ConvertFrom[id] = CONVERT_FROM_SKINS;
     ResetUpgradeState(id);
     ResetSkinFallback(id);
     for (new other = 1; other <= MaxClients; other++)
@@ -1652,13 +1655,21 @@ public ShowConvertMenu(id)
     return PLUGIN_HANDLED;
 }
 
+public CmdConvert(id)
+{
+    g_ConvertFrom[id] = CONVERT_FROM_SKINS;
+    return ShowConvertMenu(id);
+}
+
 public SelectConvertDirection(id, menu, item)
 {
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
-    if (!valid || equal(info, "back"))
-        return ShowCollection(id);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return g_ConvertFrom[id] == CONVERT_FROM_CASES ? OpenCaseMenu(id) : ShowCollection(id);
     return ShowConvertAmount(id, str_to_num(info));
 }
 
@@ -1670,8 +1681,9 @@ ShowConvertAmount(id, direction)
     if (!GetPlayerKey(id, key, charsmax(key)))
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
-    g_ConvertDirection[id] = direction;
     new tokens = incom_tokens_balance(key), rate = ExchangeRateHundredth();
+    new snowRoom = GIFT_MAX_BALANCE - balance;
+    new tokenRoom = max(0, incom_tokens_limit() - tokens);
     new title[176], label[104], data[16];
     if (direction == CONVERT_TOKENS_TO_SNOW)
         formatex(title, charsmax(title), "\yОбмен · Жетоны → Снежинки^n\wСнежинки: \y%d \w| Жетоны: \y%d",
@@ -1683,19 +1695,22 @@ ShowConvertAmount(id, direction)
     new const amounts[] = {1, 5, 10, 25, 50};
     for (new i; i < sizeof amounts; i++)
     {
-        new amount = amounts[i], spend, receive;
+        new amount = amounts[i], spend, receive, blocked;
         if (direction == CONVERT_TOKENS_TO_SNOW)
         {
             spend = amount;
             receive = (amount * rate + 99) / 100;
+            blocked = spend > tokens || receive > snowRoom;
         }
         else
         {
-            receive = min(amount * 100 / rate, max(0, incom_tokens_limit() - tokens));
-            spend = min(amount, receive * rate / 100);
+            new base = min(amount, balance);
+            receive = min(base * 100 / rate, tokenRoom);
+            spend = receive * rate / 100;
+            blocked = base < amount || receive <= 0 || spend <= 0;
         }
         formatex(data, charsmax(data), "%d %d", direction, amount);
-        if (receive <= 0 || spend <= 0)
+        if (blocked)
         {
             formatex(label, charsmax(label), "\d%d %s → %d %s (не хватает)",
                      amount, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
@@ -1710,17 +1725,15 @@ ShowConvertAmount(id, direction)
         }
         menu_additem(menu, label, data);
     }
-    new allSpend, allReceive, room;
+    new allSpend, allReceive;
     if (direction == CONVERT_TOKENS_TO_SNOW)
     {
-        room = GIFT_MAX_BALANCE - balance;
-        allSpend = min(tokens, room * 100 / rate);
+        allSpend = min(tokens, snowRoom * 100 / rate);
         allReceive = (allSpend * rate + 99) / 100;
     }
     else
     {
-        room = max(0, incom_tokens_limit() - tokens);
-        allReceive = min(balance * 100 / rate, room);
+        allReceive = min(balance * 100 / rate, tokenRoom);
         allSpend = min(balance, allReceive * rate / 100);
     }
     formatex(data, charsmax(data), "%d -1", direction);
@@ -1759,8 +1772,9 @@ ExecuteConvert(id, direction, amount)
     new spend, receive;
     if (direction == CONVERT_TOKENS_TO_SNOW)
     {
-        spend = amount > 0 ? amount : min(incom_tokens_balance(key),
-            (GIFT_MAX_BALANCE - balance) * 100 / rate);
+        new tokens = incom_tokens_balance(key);
+        spend = amount > 0 ? min(amount, tokens)
+            : min(tokens, (GIFT_MAX_BALANCE - balance) * 100 / rate);
         receive = (spend * rate + 99) / 100;
         // Keep the payout within the snowflake cap even with fractional rates.
         while (receive > GIFT_MAX_BALANCE - balance)
@@ -1771,9 +1785,12 @@ ExecuteConvert(id, direction, amount)
     }
     else
     {
-        receive = min((amount > 0 ? amount : balance) * 100 / rate,
+        // The base never exceeds the snowflake balance: spending is capped before
+        // any wallet write, so a stale menu click cannot mint tokens from nothing.
+        new base = amount > 0 ? min(amount, balance) : balance;
+        receive = min(base * 100 / rate,
                       max(0, incom_tokens_limit() - incom_tokens_balance(key)));
-        spend = min(amount > 0 ? amount : balance, receive * rate / 100);
+        spend = receive * rate / 100;
     }
     if (spend <= 0 || receive <= 0)
     {
@@ -1844,7 +1861,10 @@ public SelectCaseEvent(id, menu, item)
     if (equal(data, "upgrade"))
         return ShowUpgradeWeapons(id);
     if (equal(data, "convert"))
+    {
+        g_ConvertFrom[id] = CONVERT_FROM_CASES;
         return ShowConvertMenu(id);
+    }
     return ShowCaseGroup(id, str_to_num(data));
 }
 
@@ -2099,7 +2119,7 @@ ShowCaseQuantity(id, type, bool:purchase)
         if (stored > 1)
         {
             formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL_FAST);
-            formatex(label, charsmax(label), "\yОткрыть все (быстро) \w(%d рулеток разом)", stored);
+            formatex(label, charsmax(label), "\yОткрыть все (быстро) \w(%d шт., по 5 разом)", stored);
             menu_additem(menu, label, data);
         }
     }
@@ -3163,7 +3183,10 @@ public SelectCollectionAction(id, menu, item)
     if (equal(info, "transfer"))
         return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
     if (equal(info, "convert"))
+    {
+        g_ConvertFrom[id] = CONVERT_FROM_SKINS;
         return ShowConvertMenu(id);
+    }
     return ShowCollection(id);
 }
 
