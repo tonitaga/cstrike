@@ -68,6 +68,12 @@ enum _:InventoryAction
     INVENTORY_ACTION_TRANSFER
 };
 
+enum
+{
+    CONVERT_TOKENS_TO_SNOW,
+    CONVERT_SNOW_TO_TOKENS
+};
+
 new const CASE_EVENTS[][] = {"Новый год", "Кейсы за жетоны"};
 #define CASE_TYPE_PALETTE CASE_TYPE_COUNT
 #define CASE_TYPE_HERITAGE (CASE_TYPE_COUNT + TOKEN_CASE_HERITAGE)
@@ -187,6 +193,8 @@ new g_UpgradeResult[MAX_PLAYERS + 1], g_UpgradeStep[MAX_PLAYERS + 1], g_UpgradeB
 new g_UpgradeSector[MAX_PLAYERS + 1], g_UpgradeTargetDeg[MAX_PLAYERS + 1], g_UpgradeTotalDeg[MAX_PLAYERS + 1];
 new bool:g_Upgrading[MAX_PLAYERS + 1];
 new Float:g_UpgradeDeadline[MAX_PLAYERS + 1];
+new g_ExchangeRate;
+new g_ConvertDirection[MAX_PLAYERS + 1];
 
 public plugin_precache()
 {
@@ -423,6 +431,7 @@ public plugin_init()
     g_HeritagePrice = register_cvar("incom_heritage_case_price", "90");
     g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "60");
     g_CaseMotdUrl = register_cvar("incom_newyear_gifts_case_motd_url", "");
+    g_ExchangeRate = register_cvar("incom_exchange_snowflakes", "2.0");
 
     register_touch(GIFT_CLASS, "player", "GiftTouch");
     register_think(GIFT_CLASS, "GiftExpire");
@@ -436,6 +445,8 @@ public plugin_init()
     register_clcmd("say_team /skins", "ShowCollection");
     register_clcmd("say /skins-inventory", "ShowSkinInventory");
     register_clcmd("say_team /skins-inventory", "ShowSkinInventory");
+    register_clcmd("say /convert", "ShowConvertMenu");
+    register_clcmd("say_team /convert", "ShowConvertMenu");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
@@ -1315,6 +1326,7 @@ public client_disconnected(id)
     g_InventorySkin[id] = -1;
     g_InventoryTarget[id] = 0;
     g_InventoryQuote[id] = -1;
+    g_ConvertDirection[id] = CONVERT_TOKENS_TO_SNOW;
     ResetUpgradeState(id);
     ResetSkinFallback(id);
     for (new other = 1; other <= MaxClients; other++)
@@ -1582,6 +1594,218 @@ public ShowBalance(id)
     else
         client_print_color(id, print_team_red, "^4[Новый год]^1 Баланс доступен ^3после авторизации^1.");
     return PLUGIN_HANDLED;
+}
+
+// ===== Currency exchange =====
+// Tokens are the permanent currency; seasonal ones (snowflakes today) convert both
+// ways at a per-currency rate. A future seasonal currency plugs in with its own
+// incom_exchange_<name> cvar and two menu rows in ShowConvertMenu.
+
+ExchangeRateHundredth()
+{
+    new Float:rate = floatclamp(get_pcvar_float(g_ExchangeRate), 0.01, 1000.0);
+    return max(1, floatround(rate * 100.0));
+}
+
+ExchangeRateLabel(direction, label[], length)
+{
+    new rate = ExchangeRateHundredth(), whole = rate / 100, frac = rate % 100;
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        if (frac)
+            formatex(label, length, "1 жетон = %d.%02d снежинок", whole, frac);
+        else
+            formatex(label, length, "1 жетон = %d снежинок", whole);
+    }
+    else
+    {
+        if (frac)
+            formatex(label, length, "%d.%02d снежинок = 1 жетон", whole, frac);
+        else
+            formatex(label, length, "%d снежинок = 1 жетон", whole);
+    }
+}
+
+public ShowConvertMenu(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new title[128];
+    formatex(title, charsmax(title), "\yКонвертация валюты^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectConvertDirection");
+    new rate[48], label[104];
+    ExchangeRateLabel(CONVERT_TOKENS_TO_SNOW, rate, charsmax(rate));
+    formatex(label, charsmax(label), "\wЖетоны \y→\w Снежинки \d(%s)", rate);
+    menu_additem(menu, label, "0");
+    ExchangeRateLabel(CONVERT_SNOW_TO_TOKENS, rate, charsmax(rate));
+    formatex(label, charsmax(label), "\wСнежинки \y→\w Жетоны \d(%s)", rate);
+    menu_additem(menu, label, "1");
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectConvertDirection(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid || equal(info, "back"))
+        return ShowCollection(id);
+    return ShowConvertAmount(id, str_to_num(info));
+}
+
+ShowConvertAmount(id, direction)
+{
+    if (direction != CONVERT_TOKENS_TO_SNOW && direction != CONVERT_SNOW_TO_TOKENS)
+        return ShowConvertMenu(id);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    g_ConvertDirection[id] = direction;
+    new tokens = incom_tokens_balance(key), rate = ExchangeRateHundredth();
+    new title[176], label[104], data[16];
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+        formatex(title, charsmax(title), "\yОбмен · Жетоны → Снежинки^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+                 balance, tokens);
+    else
+        formatex(title, charsmax(title), "\yОбмен · Снежинки → Жетоны^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+                 balance, tokens);
+    new menu = CreateWinterMenu(title, "SelectConvertAmount");
+    new const amounts[] = {1, 5, 10, 25, 50};
+    for (new i; i < sizeof amounts; i++)
+    {
+        new amount = amounts[i], spend, receive;
+        if (direction == CONVERT_TOKENS_TO_SNOW)
+        {
+            spend = amount;
+            receive = (amount * rate + 99) / 100;
+        }
+        else
+        {
+            receive = min(amount * 100 / rate, max(0, incom_tokens_limit() - tokens));
+            spend = min(amount, receive * rate / 100);
+        }
+        formatex(data, charsmax(data), "%d %d", direction, amount);
+        if (receive <= 0 || spend <= 0)
+        {
+            formatex(label, charsmax(label), "\d%d %s → %d %s (не хватает)",
+                     amount, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
+                     direction == CONVERT_TOKENS_TO_SNOW ? (amount * rate + 99) / 100 : amount * 100 / rate,
+                     direction == CONVERT_TOKENS_TO_SNOW ? "снежинок" : "жетонов");
+        }
+        else
+        {
+            formatex(label, charsmax(label), "\w%d %s \y→\w %d %s",
+                     spend, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
+                     receive, direction == CONVERT_TOKENS_TO_SNOW ? "снежинок" : "жетонов");
+        }
+        menu_additem(menu, label, data);
+    }
+    new allSpend, allReceive, room;
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        room = GIFT_MAX_BALANCE - balance;
+        allSpend = min(tokens, room * 100 / rate);
+        allReceive = (allSpend * rate + 99) / 100;
+    }
+    else
+    {
+        room = max(0, incom_tokens_limit() - tokens);
+        allReceive = min(balance * 100 / rate, room);
+        allSpend = min(balance, allReceive * rate / 100);
+    }
+    formatex(data, charsmax(data), "%d -1", direction);
+    if (allSpend > 0 && allReceive > 0)
+        formatex(label, charsmax(label), "\yВсе возможные \w(%d %s → %d %s)",
+                 allSpend, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
+                 allReceive, direction == CONVERT_TOKENS_TO_SNOW ? "снежинок" : "жетонов");
+    else
+        formatex(label, charsmax(label), "\dВсе возможные (лимит баланса)");
+    menu_additem(menu, label, data);
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectConvertAmount(id, menu, item)
+{
+    new data[16], directionText[4], amountText[8], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(data, "back"))
+        return ShowConvertMenu(id);
+    parse(data, directionText, charsmax(directionText), amountText, charsmax(amountText));
+    return ExecuteConvert(id, str_to_num(directionText), str_to_num(amountText));
+}
+
+ExecuteConvert(id, direction, amount)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new rate = ExchangeRateHundredth();
+    new spend, receive;
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        spend = amount > 0 ? amount : min(incom_tokens_balance(key),
+            (GIFT_MAX_BALANCE - balance) * 100 / rate);
+        receive = (spend * rate + 99) / 100;
+        // Keep the payout within the snowflake cap even with fractional rates.
+        while (receive > GIFT_MAX_BALANCE - balance)
+        {
+            spend--;
+            receive = (spend * rate + 99) / 100;
+        }
+    }
+    else
+    {
+        receive = min((amount > 0 ? amount : balance) * 100 / rate,
+                      max(0, incom_tokens_limit() - incom_tokens_balance(key)));
+        spend = min(amount > 0 ? amount : balance, receive * rate / 100);
+    }
+    if (spend <= 0 || receive <= 0)
+    {
+        client_print_color(id, print_team_red, "^4[Конвертация]^1 Обмен недоступен: не хватает валюты или достигнут лимит баланса.");
+        return ShowConvertAmount(id, direction);
+    }
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        new queue[CASE_STOCK_MAX + 1], owned;
+        incom_tokens_case_load(key, TOKEN_CASE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (!incom_tokens_case_commit(key, TOKEN_CASE_PALETTE, -spend, queue, owned))
+        {
+            client_print_color(id, print_team_red, "^4[Конвертация]^1 Не удалось списать жетоны. Попробуй ещё раз.");
+            return ShowConvertMenu(id);
+        }
+        SaveProfile(key, balance + receive, inventory, cases);
+        incom_case_stats_add(id, 0, receive, 0, 0, 0);
+        client_print_color(id, print_team_default, "^4[Конвертация]^1 Обменяно ^3%d^1 жетонов → ^4+%d^1 снежинок. Снежинки: ^3%d^1 | Жетоны: ^4%d^1.",
+                           spend, receive, balance + receive, incom_tokens_balance(key));
+    }
+    else
+    {
+        SaveProfile(key, balance - spend, inventory, cases);
+        new queue[CASE_STOCK_MAX + 1], owned;
+        incom_tokens_case_load(key, TOKEN_CASE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (!incom_tokens_case_commit(key, TOKEN_CASE_PALETTE, receive, queue, owned))
+        {
+            SaveProfile(key, balance, inventory, cases);
+            client_print_color(id, print_team_red, "^4[Конвертация]^1 Не удалось начислить жетоны. Попробуй ещё раз.");
+            return ShowConvertMenu(id);
+        }
+        incom_case_stats_add(id, 0, 0, receive, 0, 0);
+        client_print_color(id, print_team_default, "^4[Конвертация]^1 Обменяно ^3%d^1 снежинок → ^4+%d^1 жетонов. Снежинки: ^3%d^1 | Жетоны: ^4%d^1.",
+                           spend, receive, balance - spend, incom_tokens_balance(key));
+    }
+    return ShowConvertAmount(id, direction);
 }
 
 CreateWinterMenu(const title[], const handler[])
