@@ -1839,6 +1839,8 @@ public SelectCaseEvent(id, menu, item)
         return ShowCollection(id);
     if (equal(data, "upgrade"))
         return ShowUpgradeWeapons(id);
+    if (equal(data, "convert"))
+        return ShowConvertMenu(id);
     return ShowCaseGroup(id, str_to_num(data));
 }
 
@@ -1993,6 +1995,7 @@ SelectCaseEvents(id)
         menu_additem(menu, CASE_EVENTS[event], data);
     }
     menu_additem(menu, "\yАпгрейд скина", "upgrade");
+    menu_additem(menu, "\wКонвертация валюты", "convert");
     menu_additem(menu, "\wМои скины", "skins");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
@@ -3097,9 +3100,53 @@ public ShowCollection(id)
         return ShowBalance(id);
 
     LoadProfile(key, balance, inventory, cases);
-    new menu = CreateWinterMenu("\yМои скины^n\wВыбери оружие", "SelectCollectionWeapon");
+    new title[148];
+    formatex(title, charsmax(title), "\yМои скины^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectCollectionAction");
     menu_setprop(menu, MPROP_PERPAGE, 0);
-    menu_additem(menu, "\yИнвентарь\w · изображения и редкость", "inventory");
+    menu_additem(menu, "\wПосмотреть инвентарь \d· изображения и редкость", "inventory");
+    menu_additem(menu, "\wЭкипировать", "equip");
+    menu_additem(menu, "\wПродать", "sell");
+    menu_additem(menu, "\wПередать", "transfer");
+    menu_additem(menu, "\wКонвертация валюты", "convert");
+    menu_additem(menu, "\dКейсы", "cases");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectCollectionAction(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "cases"))
+        return OpenCaseMenu(id);
+    if (equal(info, "inventory"))
+        return ShowSkinInventory(id);
+    if (equal(info, "equip"))
+        return ShowEquipWeapons(id);
+    if (equal(info, "sell"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+    if (equal(info, "transfer"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    if (equal(info, "convert"))
+        return ShowConvertMenu(id);
+    return ShowCollection(id);
+}
+
+// Equipping lives in its own weapon list so the root /skins menu stays compact.
+ShowEquipWeapons(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+
+    LoadProfile(key, balance, inventory, cases);
+    new menu = CreateWinterMenu("\yЭкипировка^n\wВыбери оружие", "SelectEquipWeapon");
+    menu_setprop(menu, MPROP_PERPAGE, 0);
     new info[5], count;
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
     {
@@ -3115,51 +3162,19 @@ public ShowCollection(id)
     }
     if (!count)
         menu_addtext2(menu, "Открой кейс, чтобы получить первый скин.");
-    menu_additem(menu, "Кейсы", "cases");
-    menu_display(id, menu);
-    return PLUGIN_HANDLED;
-}
-
-public SelectCollectionWeapon(id, menu, item)
-{
-    new info[16], access, callback;
-    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
-    menu_destroy(menu);
-    if (!valid)
-        return PLUGIN_HANDLED;
-    if (equal(info, "cases"))
-        return OpenCaseMenu(id);
-    if (equal(info, "inventory"))
-        return ShowInventoryMenu(id);
-    return ShowCollectionWeapon(id, str_to_num(info));
-}
-
-ShowInventoryMenu(id)
-{
-    new menu = CreateWinterMenu("\yИнвентарь^n\wВыбери действие", "SelectInventoryMenu");
-    menu_setprop(menu, MPROP_PERPAGE, 0);
-    menu_additem(menu, "\wПосмотреть · изображения и редкость", "view");
-    menu_additem(menu, "\wПродать скин", "sell");
-    menu_additem(menu, "\wПередать игроку", "transfer");
     menu_additem(menu, "\dНазад", "back");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
 }
 
-public SelectInventoryMenu(id, menu, item)
+public SelectEquipWeapon(id, menu, item)
 {
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid || equal(info, "back"))
         return ShowCollection(id);
-    if (equal(info, "view"))
-        return ShowSkinInventory(id);
-    if (equal(info, "sell"))
-        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
-    if (equal(info, "transfer"))
-        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
-    return ShowInventoryMenu(id);
+    return ShowCollectionWeapon(id, str_to_num(info));
 }
 
 ShowInventoryWeapons(id, action)
@@ -3204,7 +3219,7 @@ public SelectInventoryWeapon(id, menu, item)
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid || equal(info, "back"))
-        return ShowInventoryMenu(id);
+        return ShowCollection(id);
 
     g_InventoryWeapon[id] = str_to_num(info);
     return ShowInventorySkins(id, g_InventoryWeapon[id]);
@@ -3267,7 +3282,7 @@ public SelectInventorySkin(id, menu, item)
         return ShowTransferTargets(id);
     if (g_InventoryAction[id] == INVENTORY_ACTION_SELL)
         return ShowSellConfirmation(id);
-    return ShowInventoryMenu(id);
+    return ShowCollection(id);
 }
 
 public ShowSellConfirmation(id)
@@ -3275,7 +3290,7 @@ public ShowSellConfirmation(id)
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
     new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)) || g_InventorySkin[id] < 0 || g_InventorySkin[id] >= GIFT_COLLECTION_SIZE)
-        return ShowInventoryMenu(id);
+        return ShowCollection(id);
     LoadProfile(key, balance, inventory, cases);
     new skin = g_InventorySkin[id];
     if (!inventory[skin])
@@ -3327,7 +3342,7 @@ public SelectSellConfirmation(id, menu, item)
     new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     new skin = g_InventorySkin[id];
     if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || !GetPlayerKey(id, key, charsmax(key)))
-        return ShowInventoryMenu(id);
+        return ShowCollection(id);
     LoadProfile(key, balance, inventory, cases);
     if (!inventory[skin])
     {
@@ -3685,7 +3700,7 @@ public SelectCollectionSkin(id, menu, item)
     if (!valid)
         return PLUGIN_HANDLED;
     if (equal(info, "back"))
-        return ShowCollection(id);
+        return ShowEquipWeapons(id);
 
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)))
