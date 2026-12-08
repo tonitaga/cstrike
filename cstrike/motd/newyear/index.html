@@ -147,6 +147,10 @@ h1{position:relative;margin:0;text-align:center;font-size:18px;letter-spacing:2p
 .batch-result .result-card{display:inline-block;vertical-align:top;width:126px;margin:3px}
 .batch-result .result-card strong,.batch-result .result-card span,.batch-result .sale{font-size:10px}
 .batch-result .result-card img{height:48px;object-fit:contain}
+.batch-result .result-card.selected{box-shadow:inset 0 0 0 1px currentColor,0 0 9px 2px currentColor}
+.batch-banner{font-size:clamp(13px,4vh,25px);color:#fff2c7;font-weight:bold;letter-spacing:3px;text-shadow:0 0 18px #ffae51;margin:4px 0}
+.batch-continue{display:block;margin:10px auto 4px;padding:6px 17px;border:1px solid #ffdd9a;border-radius:5px;background:#ffe0a2;color:#271a23;font-weight:bold;cursor:pointer}
+.batch-continue:disabled{opacity:.55;cursor:default}
 @media(max-height:310px){#roulette{top:34px;right:5px;bottom:5px;left:5px}#result{padding:0 5px}.batch-result .result-card{width:30%;min-width:96px;min-height:50px;padding:4px}.batch-result .result-card img{float:left;width:38%;height:30px;margin-right:4px}.batch-result .sale{margin-top:3px}}
 </style>
 </head>
@@ -233,7 +237,7 @@ h1{position:relative;margin:0;text-align:center;font-size:18px;letter-spacing:2p
 </main>
 <script src="catalog.js?v=65"></script>
 <script src="contents.js?v=4"></script>
-<script src="reveal.js?v=33"></script>
+<script src="reveal.js?v=34"></script>
 <script src="upgrade.js?v=7"></script>
 </body>
 </html>

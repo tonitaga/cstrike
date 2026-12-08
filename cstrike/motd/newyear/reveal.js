@@ -14,7 +14,7 @@
     var extended = location.hash.indexOf("#!.") === 0;
     var hash = extended ? "#!" + location.hash.slice(3) : location.hash;
     var request = /^#([0-9a-zA-V,]+);(\d+);(\d+);(\d+);(\d+);([0-9,]+);(\d+)$/.exec(hash);
-    var sequence = /^#!([0-9a-zA-V]+);([0-9a-zA-V]+);(\d+);(\d+);(\d+);(\d+);(\d+)(?:;([0-9a-zA-V]*);([0-9a-zA-V]*);(\d+);(\d+))?$/.exec(hash);
+    var sequence = /^#!([0-9a-zA-V]+);([0-9a-zA-V]+);(\d+);(\d+);(\d+);(\d+);(\d+)(?:;([0-9a-zA-V]*);([0-9a-zA-V]*);(\d+);(\d+)(?:;(\d+))?)?$/.exec(hash);
 
     function show(element) {
         element.className = element.className.replace(/\s*hidden\b/, "");
@@ -89,6 +89,8 @@
     var headingText = heading.textContent;
     var rails = [];
     var sequenceItems = [];
+    var fastGroups = [];
+    var fast = sequence && sequence[12] === "1";
     var sequenceIndex = 0;
     var currentBalance = balance;
     var preload = {};
@@ -121,6 +123,13 @@
             credits.push(String(credit));
             currentBalance -= credit;
         }
+        if (fast) {
+            for (var start = 0; start < encoded.length; start += 5) {
+                var group = [];
+                for (var next = start; next < Math.min(start + 5, encoded.length); next++) group.push(next);
+                fastGroups.push(group);
+            }
+        }
     }
     if (!allowedCards || encoded.length > (sequence ? 50 : 5) || encoded.length !== credits.length || startIndex < 1
         || targetIndex <= startIndex || spinTime < 1000 || spinTime > 15000) {
@@ -128,6 +137,9 @@
         return;
     }
     if (!sequence && encoded.length > 1) {
+        result.className += " batch-result";
+    }
+    if (fast) {
         result.className += " batch-result";
     }
     for (var row = 0; row < encoded.length; row++) {
@@ -148,8 +160,7 @@
             }
         }
         if (sequence) sequenceItems.push(items);
-        if (items[targetIndex].knife) preloadImage(items[targetIndex].image);
-        if (!sequence || row === 0) {
+        if (!sequence || row === 0 || (fast && row < fastGroups[0].length)) {
             var roller = document.createElement("div");
             var marker = document.createElement("div");
             var rail = document.createElement("div");
@@ -169,7 +180,7 @@
             appendWinner(batchItem, Number(credits[row]));
         }
     }
-    if (rails.length === 1) roulette.className += " single-rail";
+    if (rails.length === 1 && !fast) roulette.className += " single-rail";
 
     function preloadImage(path) {
         if (!preload[path]) {
@@ -333,7 +344,22 @@
     function stop() {
         highlightWinner();
         var featured = featuredBatchItem;
-        if (sequence) {
+        if (fast) {
+            featured = null;
+            while (resultContent.firstChild) resultContent.removeChild(resultContent.firstChild);
+            var group = fastGroups[sequenceIndex];
+            resultContent.appendChild(text("div", "Кейсы " + (group[0] + 1) + "-" + (group[group.length - 1] + 1)
+                + " из " + sequenceItems.length));
+            for (var gi = 0; gi < group.length; gi++) {
+                var index = group[gi];
+                var winner = sequenceItems[index][targetIndex];
+                currentBalance += Number(credits[index]);
+                appendWinner(winner, Number(credits[index]));
+                if (needsSpecialResult(winner)) featured = winner;
+            }
+            appendBalance(currentBalance);
+            result.className += " batch-special";
+        } else if (sequence) {
             var credit = Number(credits[sequenceIndex]);
             var winner = sequenceItems[sequenceIndex][targetIndex];
             featured = needsSpecialResult(winner) ? winner : null;
@@ -343,7 +369,7 @@
             appendWinner(winner, credit);
             appendBalance(currentBalance);
         }
-        var button = featured ? showSpecialResult(featured) : null;
+        var button = featured ? (fast ? showBatchSpecial(featured) : showSpecialResult(featured)) : null;
         window.setTimeout(function () {
             window.removeEventListener("resize", queueResize, false);
             hide(roulette);
@@ -359,6 +385,22 @@
 
     function needsSpecialResult(item) {
         return item.knife || item.tier === "legendary";
+    }
+
+    function showBatchSpecial(item) {
+        var banner = text("div", item.knife ? "ВЫПАЛ НОЖ" : "ЛЕГЕНДАРНЫЙ СКИН");
+        banner.className = "batch-banner";
+        resultContent.insertBefore(banner, resultContent.firstChild);
+        var button = text("button", sequenceIndex + 1 < fastGroups.length ? "Продолжить открытие" : "Завершить");
+        button.type = "button";
+        button.className = "batch-continue";
+        button.disabled = true;
+        button.onclick = function () {
+            button.disabled = true;
+            advance();
+        };
+        resultContent.appendChild(button);
+        return button;
     }
 
     function showSpecialResult(item) {
@@ -378,11 +420,29 @@
         return button;
     }
 
+    function rebuildRails(group) {
+        for (var i = 0; i < rails.length; i++) {
+            if (i < group.length) {
+                rails[i].items = sequenceItems[group[i]];
+            } else if (rails[i].roller.parentNode) {
+                rails[i].roller.parentNode.removeChild(rails[i].roller);
+            }
+        }
+        rails.length = group.length;
+        for (var j = 0; j < rails.length; j++) {
+            rails[j].first = -1;
+            while (rails[j].rail.firstChild) rails[j].rail.removeChild(rails[j].rail.firstChild);
+        }
+    }
+
     function advance() {
         hide(result);
-        result.className = result.className.replace(/\s+(special-result|epic|legendary)\b/g, "");
+        result.className = result.className.replace(/\s+(special-result|batch-special|epic|legendary)\b/g, "");
         show(heading);
-        if (sequence && ++sequenceIndex < sequenceItems.length) {
+        if (fast && ++sequenceIndex < fastGroups.length) {
+            rebuildRails(fastGroups[sequenceIndex]);
+            openBox();
+        } else if (!fast && sequence && ++sequenceIndex < sequenceItems.length) {
             rails[0].items = sequenceItems[sequenceIndex];
             openBox();
         } else {
@@ -439,7 +499,10 @@
     box.getElementsByClassName("crate")[0].setAttribute("data-mark", theme[1]);
 
     function openBox() {
-        if (sequence) heading.textContent = headingText + " · " + (sequenceIndex + 1) + "/" + sequenceItems.length;
+        if (sequence) {
+            heading.textContent = headingText + " · " + (sequenceIndex + 1)
+                + "/" + (fast ? fastGroups.length : sequenceItems.length);
+        }
         show(intro);
         animate(openingTime, function (progress) {
             var release = Math.max(0, (progress - theme[8]) / (1 - theme[8]));

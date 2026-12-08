@@ -30,7 +30,9 @@
 #define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
+#define CASE_FAST_BATCH 5
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
+#define CASE_OPEN_ALL_FAST (CASE_STOCK_MAX + 2)
 #define CASE_VIEW_CONTENTS -1
 #define CASE_RESULT_HOLD 1.85
 #define COLLECTION_MODEL_LAST_INDEX 511
@@ -141,6 +143,7 @@ new const KNIFE_FOLDERS[][] = {"butterfly", "skeleton", "karambit", "bayonet"};
 new g_SkinNames[GIFT_COLLECTION_SIZE][72];
 new g_CaseMotdUrl, g_CaseSceneSerial;
 new bool:g_Revealing[MAX_PLAYERS + 1];
+new bool:g_RevealFast[MAX_PLAYERS + 1];
 new g_RevealStep[MAX_PLAYERS + 1];
 new g_RevealCount[MAX_PLAYERS + 1];
 new g_RevealReward[MAX_PLAYERS + 1][CASE_STOCK_MAX], g_RevealCredit[MAX_PLAYERS + 1][CASE_STOCK_MAX];
@@ -1319,6 +1322,7 @@ public client_disconnected(id)
             AnnounceCaseDrop(id, g_RevealReward[id][i]);
     }
     g_RevealCount[id] = 0;
+    g_RevealFast[id] = false;
     g_SelectionLoaded[id] = false;
     arrayset(g_Selected[id], 0, sizeof g_Selected[]);
     g_InventoryAction[id] = INVENTORY_ACTION_NONE;
@@ -2092,6 +2096,12 @@ ShowCaseQuantity(id, type, bool:purchase)
         formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL);
         formatex(label, charsmax(label), "\yОткрыть все \w(%d шт.)", stored);
         menu_additem(menu, label, data);
+        if (stored > 1)
+        {
+            formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL_FAST);
+            formatex(label, charsmax(label), "\yОткрыть все (быстро) \w(%d рулеток разом)", stored);
+            menu_additem(menu, label, data);
+        }
     }
     formatex(data, charsmax(data), "%d %d", type, CASE_VIEW_CONTENTS);
     menu_additem(menu, "\yПросмотр содержимого", data);
@@ -2112,7 +2122,7 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
     count = str_to_num(countText);
     return type >= 0 && type < sizeof CASE_TYPES
         && (count == 0 || count == 1 || count == 2 || count == CASE_BATCH_MAX
-            || count == CASE_OPEN_ALL || count == CASE_VIEW_CONTENTS);
+            || count == CASE_OPEN_ALL || count == CASE_OPEN_ALL_FAST || count == CASE_VIEW_CONTENTS);
 }
 
 ShowCaseContents(id, type)
@@ -2390,6 +2400,9 @@ public OpenCaseQuantity(id, menu, item)
     new bool:sequential = count == CASE_OPEN_ALL;
     if (sequential)
         count = stored;
+    new bool:fast = count == CASE_OPEN_ALL_FAST && stored > 1;
+    if (fast)
+        count = stored;
     if (!count || stored < count)
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
 
@@ -2419,6 +2432,7 @@ public OpenCaseQuantity(id, menu, item)
     incom_case_stats_add(id, count, tokens ? 0 : balance - originalBalance,
                          tokens ? balance - originalBalance : 0, legendary, knives);
     g_RevealCount[id] = count;
+    g_RevealFast[id] = fast;
     StartCaseReveal(id, type, balance);
     return PLUGIN_HANDLED;
 }
@@ -2550,12 +2564,12 @@ bool:ShowCaseScene(id, caseId, balance)
         filler[i] = CaseSkinCode(caseId, skin);
     }
     new address[511];
-    if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 85 >= charsmax(address))
+    if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 89 >= charsmax(address))
         return false;
-    formatex(address, charsmax(address), "%s%ccaseview=27&turn=%d-%d#!.%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d",
+    formatex(address, charsmax(address), "%s%ccaseview=27&turn=%d-%d#!.%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d;%d",
              url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
              packet, filler, CASE_MOTD_START, CASE_MOTD_TARGET, balance, CASE_MOTD_SPIN_MS, caseId,
-             epic, legendary, epicWeight, legendaryWeight);
+             epic, legendary, epicWeight, legendaryWeight, g_RevealFast[id] ? 1 : 0);
     show_motd(id, address, CASE_TYPES[caseId][CaseName]);
     return true;
 }
@@ -2590,6 +2604,22 @@ public CaseMotdTick(taskId)
     new Float:remaining = g_RevealDeadline[id] - get_gametime();
     if (remaining <= 0.0)
     {
+        if (g_RevealFast[id])
+        {
+            new batch = min(CASE_FAST_BATCH, g_RevealCount[id] - g_RevealShown[id]);
+            for (new i; i < batch; i++)
+                PrintCaseResult(id, g_RevealShown[id]++);
+            if (g_RevealShown[id] < g_RevealCount[id])
+            {
+                g_RevealStep[id] = -1;
+                g_RevealDeadline[id] = get_gametime() + CASE_RESULT_HOLD + CASE_BOX_OPEN_TIME
+                    + float(CASE_MOTD_SPIN_MS) / 1000.0;
+                set_task(CASE_RESULT_HOLD + CASE_BOX_OPEN_TIME, "CaseMotdTick", taskId);
+            }
+            else
+                FinishCaseReveal(id);
+            return;
+        }
         PrintCaseResult(id, g_RevealShown[id]++);
         if (g_RevealShown[id] < g_RevealCount[id])
         {
