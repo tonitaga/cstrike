@@ -420,7 +420,7 @@ public plugin_init()
     g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "3.0");
     g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.5");
     g_PalettePrice = register_cvar("incom_palette_case_price", "90");
-    g_HeritagePrice = register_cvar("incom_heritage_case_price", "60");
+    g_HeritagePrice = register_cvar("incom_heritage_case_price", "90");
     g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "60");
     g_CaseMotdUrl = register_cvar("incom_newyear_gifts_case_motd_url", "");
 
@@ -1667,6 +1667,18 @@ CasePrice(type)
     return clamp(get_pcvar_num(price), 1, GIFT_MAX_BALANCE);
 }
 
+// Skins inherit the value of their case: the pricier the case, the pricier
+// every skin in it. CASE_PRICE_REFERENCE is the base price the raw formulas
+// assume; round up in the player's favour.
+#define CASE_PRICE_REFERENCE 60
+
+stock ScaleSkinValueToCase(rawValue, type)
+{
+    if (rawValue <= 0)
+        return 0;
+    return (rawValue * CasePrice(type) + CASE_PRICE_REFERENCE - 1) / CASE_PRICE_REFERENCE;
+}
+
 bool:CaseUsesTokens(type)
 {
     return CASE_TYPES[type][CaseEvent] == CASE_EVENT_TOKENS;
@@ -2214,6 +2226,7 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
                 skinCount = 1;
             new sale = tokens ? TokenDuplicateValue(type, reward)
                 : CaseDuplicateValue(type, weapon, rarity, skinCount, DuplicateMultiplierScaled(weapon, rarity));
+            sale = ScaleSkinValueToCase(sale, type);
             new updated = tokens ? balance + min(sale, max(0, incom_tokens_limit() - balance))
                 : GiftAddBalance(balance, sale);
             g_RevealCredit[id][i] = updated - balance;
@@ -2726,6 +2739,7 @@ public SelectUpgradeMultiplier(id, menu, item)
                 return ShowUpgradeMultipliers(id);
             }
             inventory[skin] = 0;
+            ClearRemovedSkinSelection(id, key, skin);
         }
     }
     else
@@ -3298,7 +3312,7 @@ InventorySaleValue(skin)
     if (skin >= GIFT_WINTER_SKINS)
     {
         new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        return TokenDuplicateValue(type, skin);
+        return ScaleSkinValueToCase(TokenDuplicateValue(type, skin), type);
     }
     new caseId = CASE_TYPE_CT;
     if (weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
@@ -3306,7 +3320,9 @@ InventorySaleValue(skin)
     else if (weapon == CASE_WEAPON_AWP || weapon == CASE_WEAPON_DEAGLE)
         caseId = CASE_TYPE_SNIPER;
     new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
-    return CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity));
+    return ScaleSkinValueToCase(
+        CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity)),
+        caseId);
 }
 
 FindConnectedUserId(userId)
