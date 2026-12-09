@@ -134,6 +134,7 @@ public plugin_init()
 	}
 
 	set_task(0.25, "TreeThink", .flags = "b");
+	set_task(150.0, "VaultSync", .flags = "b");
 }
 
 public plugin_end()
@@ -141,6 +142,17 @@ public plugin_end()
 	if (g_TreeVault != INVALID_HANDLE)
 	{
 		nvault_close(g_TreeVault);
+	}
+}
+
+// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault,
+// чтобы резкое закрытие консоли (крестик / Ctrl+C) не теряло кулдауны ёлки.
+public VaultSync()
+{
+	if (g_TreeVault != INVALID_HANDLE)
+	{
+		nvault_close(g_TreeVault);
+		g_TreeVault = nvault_open(TREE_VAULT);
 	}
 }
 

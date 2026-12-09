@@ -507,6 +507,7 @@ public plugin_cfg()
     server_print("[New Year] %d gift points loaded for %s", g_PointCount, map);
     g_LastWave = get_gametime();
     set_task(1.0, "CheckWaves", .flags = "b");
+    set_task(150.0, "VaultSync", .flags = "b");
 }
 
 public plugin_end()
@@ -515,6 +516,33 @@ public plugin_end()
         nvault_close(g_Vault);
     if (g_MineVault != INVALID_HANDLE)
         nvault_close(g_MineVault);
+}
+
+// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault.
+// Резкое закрытие консоли (крестик / Ctrl+C) убивает процесс без flush —
+// без периодической компакции терялись бы покупки за последние минуты.
+bool:SyncSnowflakeVault()
+{
+    if (g_Vault == INVALID_HANDLE)
+        return false;
+    nvault_close(g_Vault);
+    g_Vault = nvault_open("incom_newyear_gifts");
+    if (g_Vault == INVALID_HANDLE)
+    {
+        set_fail_state("Unable to reopen the snowflake wallet");
+        return false;
+    }
+    return true;
+}
+
+public VaultSync()
+{
+    SyncSnowflakeVault();
+    if (g_MineVault != INVALID_HANDLE)
+    {
+        nvault_close(g_MineVault);
+        g_MineVault = nvault_open("incom_newyear_gift_mines");
+    }
 }
 
 LoadPoints()
@@ -2315,7 +2343,11 @@ public BuyCaseQuantity(id, menu, item)
             return ShowCaseQuantity(id, type, true);
     }
     else
+    {
         SaveProfile(key, balance - total, inventory, cases);
+        if (!SyncSnowflakeVault())
+            return PLUGIN_HANDLED;
+    }
     client_print_color(id, print_team_blue, "^4[Кейсы]^1 «%s»: куплено ^4%d^1, потрачено ^3%d^1 %s.",
                        CASE_TYPES[type][CaseName], count, total, unit);
     return ShowCaseReceipt(id, type, stored + count, available - total);
@@ -2482,7 +2514,11 @@ public OpenCaseQuantity(id, menu, item)
             return PLUGIN_HANDLED;
     }
     else
+    {
         SaveProfile(key, balance, inventory, cases);
+        if (!SyncSnowflakeVault())
+            return PLUGIN_HANDLED;
+    }
     new legendary, knives;
     for (new i; i < count; i++)
     {

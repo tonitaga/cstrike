@@ -32,12 +32,25 @@ public plugin_init()
     g_Vault = nvault_open("incom_case_stats");
     if (g_Vault == INVALID_HANDLE)
         set_fail_state("Unable to open the lifetime case statistics vault");
+
+    set_task(150.0, "VaultSync", .flags = "b");
 }
 
 public plugin_end()
 {
     if (g_Vault != INVALID_HANDLE)
         nvault_close(g_Vault);
+}
+
+// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault,
+// чтобы резкое закрытие консоли (крестик / Ctrl+C) не теряло свежую статистику.
+public VaultSync()
+{
+    if (g_Vault != INVALID_HANDLE)
+    {
+        nvault_close(g_Vault);
+        g_Vault = nvault_open("incom_case_stats");
+    }
 }
 
 bool:GetPlayerKey(id, key[], length)

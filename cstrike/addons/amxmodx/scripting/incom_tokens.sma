@@ -184,7 +184,7 @@ bool:UpdateTokenCase(type, offset)
     if (delta > 0)
         delta = min(delta, max(0, TokenLimit() - balance));
     SaveWallet(key, balance + delta, stamp, queues, owned);
-    return true;
+    return SyncTokenVault();
 }
 
 public plugin_init()
@@ -213,12 +213,34 @@ public plugin_cfg()
     get_configsdir(configs, charsmax(configs));
     server_cmd("exec ^"%s/incom_tokens.cfg^"", configs);
     server_exec();
+    set_task(150.0, "VaultSync", .flags = "b");
 }
 
 public plugin_end()
 {
     if (g_Vault != INVALID_HANDLE)
         nvault_close(g_Vault);
+}
+
+// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault,
+// чтобы резкое закрытие консоли (крестик / Ctrl+C) не теряло свежие записи.
+bool:SyncTokenVault()
+{
+    if (g_Vault == INVALID_HANDLE)
+        return false;
+    nvault_close(g_Vault);
+    g_Vault = nvault_open("incom_tokens");
+    if (g_Vault == INVALID_HANDLE)
+    {
+        set_fail_state("Unable to reopen the token wallet");
+        return false;
+    }
+    return true;
+}
+
+public VaultSync()
+{
+    SyncTokenVault();
 }
 
 bool:GetTokenKey(id, key[], length)
