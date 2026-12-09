@@ -111,14 +111,14 @@ enum _:PaletteRifleData
 };
 
 new const PALETTE_RIFLES[PALETTE_RIFLE_COUNT][PaletteRifleData] = {
-    {"Ледяной синий", "ak47_common_bright"},
-    {"Бирюза", "ak47_rare_bright"},
-    {"Бордо", "ak47_epic_bright"},
-    {"Градиент", "ak47_legendary_v4"},
-    {"Олива", "m4a1_common_bright"},
-    {"Кобальт", "m4a1_rare_bright"},
-    {"Кармин", "m4a1_epic_bright"},
-    {"Градиент", "m4a1_legendary_v3"}
+    {"Ледяной синий", "ak47_common_form"},
+    {"Бирюза", "ak47_rare_form"},
+    {"Бордо", "ak47_epic_form"},
+    {"Градиент", "ak47_legendary_form"},
+    {"Олива", "m4a1_common_form"},
+    {"Кобальт", "m4a1_rare_form"},
+    {"Кармин", "m4a1_epic_form"},
+    {"Градиент", "m4a1_legendary_form"}
 };
 new const PALETTE_WEIGHTS[] = {7000, 2430, 500, 50, 20};
 
