@@ -72,6 +72,7 @@ public plugin_cfg()
 {
 	server_cmd("exec ^"addons/amxmodx/configs/incom_boost.cfg^"");
 	server_exec();
+	set_task(150.0, "VaultSync", .flags = "b");
 }
 
 public plugin_end()
@@ -79,6 +80,17 @@ public plugin_end()
 	if (g_Vault != INVALID_HANDLE)
 	{
 		nvault_close(g_Vault);
+	}
+}
+
+// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault,
+// чтобы резкое закрытие консоли (крестик / Ctrl+C) не теряло свежие подписки.
+public VaultSync()
+{
+	if (g_Vault != INVALID_HANDLE)
+	{
+		nvault_close(g_Vault);
+		g_Vault = nvault_open("incom_boost");
 	}
 }
 

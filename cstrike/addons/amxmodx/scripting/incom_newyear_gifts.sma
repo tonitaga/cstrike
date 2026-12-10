@@ -30,7 +30,9 @@
 #define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
+#define CASE_FAST_BATCH 5
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
+#define CASE_OPEN_ALL_FAST (CASE_STOCK_MAX + 2)
 #define CASE_VIEW_CONTENTS -1
 #define CASE_RESULT_HOLD 1.85
 #define COLLECTION_MODEL_LAST_INDEX 511
@@ -68,6 +70,12 @@ enum _:InventoryAction
     INVENTORY_ACTION_TRANSFER
 };
 
+enum
+{
+    CONVERT_TOKENS_TO_SNOW,
+    CONVERT_SNOW_TO_TOKENS
+};
+
 new const CASE_EVENTS[][] = {"Новый год", "Кейсы за жетоны"};
 #define CASE_TYPE_PALETTE CASE_TYPE_COUNT
 #define CASE_TYPE_HERITAGE (CASE_TYPE_COUNT + TOKEN_CASE_HERITAGE)
@@ -92,9 +100,25 @@ new const CASE_BATCH_QUANTITIES[] = {1, 2, CASE_BATCH_MAX};
 new const UPGRADE_MULTIPLIERS[UPGRADE_MULTIPLIER_COUNT] = {150, 200, 500, 1000, 2500};
 new const UPGRADE_WIN_WEIGHTS[UPGRADE_MULTIPLIER_COUNT] = {6667, 5000, 2000, 1000, 400};
 
-new const PALETTE_NAMES[PALETTE_SKIN_COUNT][] = {
+new const PALETTE_NAMES[PALETTE_LEGACY_COUNT][] = {
     "Графит", "Олива", "Песок", "Кобальт", "Бирюза", "Фуксия",
     "Кармин", "Бордо", "Лайм", "Градиент", "Градиент", "Градиент", "Градиент"
+};
+enum _:PaletteRifleData
+{
+    PaletteRifleName[28],
+    PaletteRifleFile[24]
+};
+
+new const PALETTE_RIFLES[PALETTE_RIFLE_COUNT][PaletteRifleData] = {
+    {"Ледяной синий", "ak47_common_form"},
+    {"Бирюза", "ak47_rare_form"},
+    {"Бордо", "ak47_epic_form"},
+    {"Градиент", "ak47_legendary_v4"},
+    {"Олива", "m4a1_common_form"},
+    {"Кобальт", "m4a1_rare_form"},
+    {"Кармин", "m4a1_epic_form"},
+    {"Градиент", "m4a1_legendary_v3"}
 };
 new const PALETTE_WEIGHTS[] = {7000, 2430, 500, 50, 20};
 
@@ -135,6 +159,7 @@ new const KNIFE_FOLDERS[][] = {"butterfly", "skeleton", "karambit", "bayonet"};
 new g_SkinNames[GIFT_COLLECTION_SIZE][72];
 new g_CaseMotdUrl, g_CaseSceneSerial;
 new bool:g_Revealing[MAX_PLAYERS + 1];
+new bool:g_RevealFast[MAX_PLAYERS + 1];
 new g_RevealStep[MAX_PLAYERS + 1];
 new g_RevealCount[MAX_PLAYERS + 1];
 new g_RevealReward[MAX_PLAYERS + 1][CASE_STOCK_MAX], g_RevealCredit[MAX_PLAYERS + 1][CASE_STOCK_MAX];
@@ -187,6 +212,11 @@ new g_UpgradeResult[MAX_PLAYERS + 1], g_UpgradeStep[MAX_PLAYERS + 1], g_UpgradeB
 new g_UpgradeSector[MAX_PLAYERS + 1], g_UpgradeTargetDeg[MAX_PLAYERS + 1], g_UpgradeTotalDeg[MAX_PLAYERS + 1];
 new bool:g_Upgrading[MAX_PLAYERS + 1];
 new Float:g_UpgradeDeadline[MAX_PLAYERS + 1];
+new g_ExchangeRate;
+// Where the exchange menu was opened from, to restore context on «Назад».
+#define CONVERT_FROM_SKINS 0
+#define CONVERT_FROM_CASES 1
+new g_ConvertFrom[MAX_PLAYERS + 1];
 
 public plugin_precache()
 {
@@ -263,7 +293,7 @@ public plugin_precache()
             }
         }
     }
-    for (new slot; slot < PALETTE_SKIN_COUNT; slot++)
+    for (new slot; slot < PALETTE_LEGACY_COUNT; slot++)
     {
         new index = GIFT_WINTER_SKINS + slot;
         copy(g_SkinNames[index], charsmax(g_SkinNames[]), PALETTE_NAMES[slot]);
@@ -284,6 +314,13 @@ public plugin_precache()
             replace(g_View[index], charsmax(g_View[]), ".mdl", "b1.mdl");
             replace(g_Player[index], charsmax(g_Player[]), ".mdl", "b1.mdl");
         }
+    }
+    for (new slot; slot < sizeof PALETTE_RIFLES; slot++)
+    {
+        new index = PALETTE_RIFLE_FIRST + slot;
+        copy(g_SkinNames[index], charsmax(g_SkinNames[]), PALETTE_RIFLES[slot][PaletteRifleName]);
+        formatex(g_View[index], charsmax(g_View[]), "models/incom/palette/v_palette_%s.mdl", PALETTE_RIFLES[slot][PaletteRifleFile]);
+        formatex(g_Player[index], charsmax(g_Player[]), "models/incom/palette/p_palette_%s.mdl", PALETTE_RIFLES[slot][PaletteRifleFile]);
     }
     for (new slot; slot < sizeof HERITAGE_SKINS; slot++)
     {
@@ -417,12 +454,13 @@ public plugin_init()
     g_KillCooldown = register_cvar("incom_newyear_gifts_kill_cooldown", "20");
     g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "10.0");
     g_DuplicateMultiplierLegendary = register_cvar("incom_case_duplicate_multiplier_legendary_weapon", "6.0");
-    g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "3.0");
-    g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.5");
+    g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "4.0");
+    g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.0");
     g_PalettePrice = register_cvar("incom_palette_case_price", "90");
-    g_HeritagePrice = register_cvar("incom_heritage_case_price", "60");
+    g_HeritagePrice = register_cvar("incom_heritage_case_price", "90");
     g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "60");
     g_CaseMotdUrl = register_cvar("incom_newyear_gifts_case_motd_url", "");
+    g_ExchangeRate = register_cvar("incom_exchange_snowflakes", "2.0");
 
     register_touch(GIFT_CLASS, "player", "GiftTouch");
     register_think(GIFT_CLASS, "GiftExpire");
@@ -436,6 +474,8 @@ public plugin_init()
     register_clcmd("say_team /skins", "ShowCollection");
     register_clcmd("say /skins-inventory", "ShowSkinInventory");
     register_clcmd("say_team /skins-inventory", "ShowSkinInventory");
+    register_clcmd("say /convert", "CmdConvert");
+    register_clcmd("say_team /convert", "CmdConvert");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
@@ -467,6 +507,7 @@ public plugin_cfg()
     server_print("[New Year] %d gift points loaded for %s", g_PointCount, map);
     g_LastWave = get_gametime();
     set_task(1.0, "CheckWaves", .flags = "b");
+    set_task(150.0, "VaultSync", .flags = "b");
 }
 
 public plugin_end()
@@ -475,6 +516,33 @@ public plugin_end()
         nvault_close(g_Vault);
     if (g_MineVault != INVALID_HANDLE)
         nvault_close(g_MineVault);
+}
+
+// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault.
+// Резкое закрытие консоли (крестик / Ctrl+C) убивает процесс без flush —
+// без периодической компакции терялись бы покупки за последние минуты.
+bool:SyncSnowflakeVault()
+{
+    if (g_Vault == INVALID_HANDLE)
+        return false;
+    nvault_close(g_Vault);
+    g_Vault = nvault_open("incom_newyear_gifts");
+    if (g_Vault == INVALID_HANDLE)
+    {
+        set_fail_state("Unable to reopen the snowflake wallet");
+        return false;
+    }
+    return true;
+}
+
+public VaultSync()
+{
+    SyncSnowflakeVault();
+    if (g_MineVault != INVALID_HANDLE)
+    {
+        nvault_close(g_MineVault);
+        g_MineVault = nvault_open("incom_newyear_gift_mines");
+    }
 }
 
 LoadPoints()
@@ -1308,6 +1376,7 @@ public client_disconnected(id)
             AnnounceCaseDrop(id, g_RevealReward[id][i]);
     }
     g_RevealCount[id] = 0;
+    g_RevealFast[id] = false;
     g_SelectionLoaded[id] = false;
     arrayset(g_Selected[id], 0, sizeof g_Selected[]);
     g_InventoryAction[id] = INVENTORY_ACTION_NONE;
@@ -1315,6 +1384,7 @@ public client_disconnected(id)
     g_InventorySkin[id] = -1;
     g_InventoryTarget[id] = 0;
     g_InventoryQuote[id] = -1;
+    g_ConvertFrom[id] = CONVERT_FROM_SKINS;
     ResetUpgradeState(id);
     ResetSkinFallback(id);
     for (new other = 1; other <= MaxClients; other++)
@@ -1523,7 +1593,7 @@ LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof
 
 LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE])
 {
-    new owned, start = TokenCaseFirstSkin(type), count = TokenCaseSkinCount(type);
+    new owned, count = TokenCaseSkinCount(type);
     incom_tokens_case_load(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, owned);
     new originalOwned = owned;
     new bool:migratedCases;
@@ -1539,15 +1609,15 @@ LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE]
     }
     for (new slot; slot < count; slot++)
     {
-        new skin = start + slot;
+        new skin = TokenCaseSkin(type, slot);
         new replacement = GiftSkinReplacement(skin);
         if (replacement != skin && (originalOwned & (1 << slot)))
-            owned = (owned & ~(1 << slot)) | (1 << (replacement - start));
+            owned = (owned & ~(1 << slot)) | (1 << TokenCaseSlot(type, replacement));
     }
     if (originalOwned != owned || migratedCases)
         incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, 0, queue, owned);
     for (new slot; slot < count; slot++)
-        inventory[start + slot] = (owned & (1 << slot)) != 0;
+        inventory[TokenCaseSkin(type, slot)] = (owned & (1 << slot)) != 0;
 }
 
 SaveProfile(const key[], balance, const inventory[GIFT_COLLECTION_SIZE], const cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1], const quests[] = "")
@@ -1584,6 +1654,232 @@ public ShowBalance(id)
     return PLUGIN_HANDLED;
 }
 
+// ===== Currency exchange =====
+// Tokens are the permanent currency; seasonal ones (snowflakes today) convert both
+// ways at a per-currency rate. A future seasonal currency plugs in with its own
+// incom_exchange_<name> cvar and two menu rows in ShowConvertMenu.
+
+ExchangeRateHundredth()
+{
+    new Float:rate = floatclamp(get_pcvar_float(g_ExchangeRate), 0.01, 1000.0);
+    return max(1, floatround(rate * 100.0));
+}
+
+ExchangeRateLabel(direction, label[], length)
+{
+    new rate = ExchangeRateHundredth(), whole = rate / 100, frac = rate % 100;
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        if (frac)
+            formatex(label, length, "1 жетон = %d.%02d снежинок", whole, frac);
+        else
+            formatex(label, length, "1 жетон = %d снежинок", whole);
+    }
+    else
+    {
+        if (frac)
+            formatex(label, length, "%d.%02d снежинок = 1 жетон", whole, frac);
+        else
+            formatex(label, length, "%d снежинок = 1 жетон", whole);
+    }
+}
+
+public ShowConvertMenu(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new title[128];
+    formatex(title, charsmax(title), "\yКонвертация валюты^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectConvertDirection");
+    new rate[48], label[104];
+    ExchangeRateLabel(CONVERT_TOKENS_TO_SNOW, rate, charsmax(rate));
+    formatex(label, charsmax(label), "\wЖетоны \y→\w Снежинки \d(%s)", rate);
+    menu_additem(menu, label, "0");
+    ExchangeRateLabel(CONVERT_SNOW_TO_TOKENS, rate, charsmax(rate));
+    formatex(label, charsmax(label), "\wСнежинки \y→\w Жетоны \d(%s)", rate);
+    menu_additem(menu, label, "1");
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public CmdConvert(id)
+{
+    g_ConvertFrom[id] = CONVERT_FROM_SKINS;
+    return ShowConvertMenu(id);
+}
+
+public SelectConvertDirection(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return g_ConvertFrom[id] == CONVERT_FROM_CASES ? OpenCaseMenu(id) : ShowCollection(id);
+    return ShowConvertAmount(id, str_to_num(info));
+}
+
+ShowConvertAmount(id, direction)
+{
+    if (direction != CONVERT_TOKENS_TO_SNOW && direction != CONVERT_SNOW_TO_TOKENS)
+        return ShowConvertMenu(id);
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new tokens = incom_tokens_balance(key), rate = ExchangeRateHundredth();
+    new snowRoom = GIFT_MAX_BALANCE - balance;
+    new tokenRoom = max(0, incom_tokens_limit() - tokens);
+    new title[176], label[104], data[16];
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+        formatex(title, charsmax(title), "\yОбмен · Жетоны → Снежинки^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+                 balance, tokens);
+    else
+        formatex(title, charsmax(title), "\yОбмен · Снежинки → Жетоны^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+                 balance, tokens);
+    new menu = CreateWinterMenu(title, "SelectConvertAmount");
+    new const amounts[] = {1, 5, 10, 25, 50};
+    for (new i; i < sizeof amounts; i++)
+    {
+        new amount = amounts[i], spend, receive, blocked;
+        if (direction == CONVERT_TOKENS_TO_SNOW)
+        {
+            spend = amount;
+            receive = (amount * rate + 99) / 100;
+            blocked = spend > tokens || receive > snowRoom;
+        }
+        else
+        {
+            new base = min(amount, balance);
+            receive = min(base * 100 / rate, tokenRoom);
+            spend = receive * rate / 100;
+            blocked = base < amount || receive <= 0 || spend <= 0;
+        }
+        formatex(data, charsmax(data), "%d %d", direction, amount);
+        if (blocked)
+        {
+            formatex(label, charsmax(label), "\d%d %s → %d %s (не хватает)",
+                     amount, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
+                     direction == CONVERT_TOKENS_TO_SNOW ? (amount * rate + 99) / 100 : amount * 100 / rate,
+                     direction == CONVERT_TOKENS_TO_SNOW ? "снежинок" : "жетонов");
+        }
+        else
+        {
+            formatex(label, charsmax(label), "\w%d %s \y→\w %d %s",
+                     spend, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
+                     receive, direction == CONVERT_TOKENS_TO_SNOW ? "снежинок" : "жетонов");
+        }
+        menu_additem(menu, label, data);
+    }
+    new allSpend, allReceive;
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        allSpend = min(tokens, snowRoom * 100 / rate);
+        allReceive = (allSpend * rate + 99) / 100;
+    }
+    else
+    {
+        allReceive = min(balance * 100 / rate, tokenRoom);
+        allSpend = min(balance, allReceive * rate / 100);
+    }
+    formatex(data, charsmax(data), "%d -1", direction);
+    if (allSpend > 0 && allReceive > 0)
+        formatex(label, charsmax(label), "\yВсе возможные \w(%d %s → %d %s)",
+                 allSpend, direction == CONVERT_TOKENS_TO_SNOW ? "жетонов" : "снежинок",
+                 allReceive, direction == CONVERT_TOKENS_TO_SNOW ? "снежинок" : "жетонов");
+    else
+        formatex(label, charsmax(label), "\dВсе возможные (лимит баланса)");
+    menu_additem(menu, label, data);
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectConvertAmount(id, menu, item)
+{
+    new data[16], directionText[4], amountText[8], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(data, "back"))
+        return ShowConvertMenu(id);
+    parse(data, directionText, charsmax(directionText), amountText, charsmax(amountText));
+    return ExecuteConvert(id, str_to_num(directionText), str_to_num(amountText));
+}
+
+ExecuteConvert(id, direction, amount)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+    LoadProfile(key, balance, inventory, cases);
+    new rate = ExchangeRateHundredth();
+    new spend, receive;
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        new tokens = incom_tokens_balance(key);
+        spend = amount > 0 ? min(amount, tokens)
+            : min(tokens, (GIFT_MAX_BALANCE - balance) * 100 / rate);
+        receive = (spend * rate + 99) / 100;
+        // Keep the payout within the snowflake cap even with fractional rates.
+        while (receive > GIFT_MAX_BALANCE - balance)
+        {
+            spend--;
+            receive = (spend * rate + 99) / 100;
+        }
+    }
+    else
+    {
+        // The base never exceeds the snowflake balance: spending is capped before
+        // any wallet write, so a stale menu click cannot mint tokens from nothing.
+        new base = amount > 0 ? min(amount, balance) : balance;
+        receive = min(base * 100 / rate,
+                      max(0, incom_tokens_limit() - incom_tokens_balance(key)));
+        spend = receive * rate / 100;
+    }
+    if (spend <= 0 || receive <= 0)
+    {
+        client_print_color(id, print_team_red, "^4[Конвертация]^1 Обмен недоступен: не хватает валюты или достигнут лимит баланса.");
+        return ShowConvertAmount(id, direction);
+    }
+    if (direction == CONVERT_TOKENS_TO_SNOW)
+    {
+        new queue[CASE_STOCK_MAX + 1], owned;
+        incom_tokens_case_load(key, TOKEN_CASE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (!incom_tokens_case_commit(key, TOKEN_CASE_PALETTE, -spend, queue, owned))
+        {
+            client_print_color(id, print_team_red, "^4[Конвертация]^1 Не удалось списать жетоны. Попробуй ещё раз.");
+            return ShowConvertMenu(id);
+        }
+        SaveProfile(key, balance + receive, inventory, cases);
+        incom_case_stats_add(id, 0, receive, 0, 0, 0);
+        client_print_color(id, print_team_default, "^4[Конвертация]^1 Обменяно ^3%d^1 жетонов → ^4+%d^1 снежинок. Снежинки: ^3%d^1 | Жетоны: ^4%d^1.",
+                           spend, receive, balance + receive, incom_tokens_balance(key));
+    }
+    else
+    {
+        SaveProfile(key, balance - spend, inventory, cases);
+        new queue[CASE_STOCK_MAX + 1], owned;
+        incom_tokens_case_load(key, TOKEN_CASE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (!incom_tokens_case_commit(key, TOKEN_CASE_PALETTE, receive, queue, owned))
+        {
+            SaveProfile(key, balance, inventory, cases);
+            client_print_color(id, print_team_red, "^4[Конвертация]^1 Не удалось начислить жетоны. Попробуй ещё раз.");
+            return ShowConvertMenu(id);
+        }
+        incom_case_stats_add(id, 0, 0, receive, 0, 0);
+        client_print_color(id, print_team_default, "^4[Конвертация]^1 Обменяно ^3%d^1 снежинок → ^4+%d^1 жетонов. Снежинки: ^3%d^1 | Жетоны: ^4%d^1.",
+                           spend, receive, balance - spend, incom_tokens_balance(key));
+    }
+    return ShowConvertAmount(id, direction);
+}
+
 CreateWinterMenu(const title[], const handler[])
 {
     new menu = menu_create(title, handler);
@@ -1615,6 +1911,11 @@ public SelectCaseEvent(id, menu, item)
         return ShowCollection(id);
     if (equal(data, "upgrade"))
         return ShowUpgradeWeapons(id);
+    if (equal(data, "convert"))
+    {
+        g_ConvertFrom[id] = CONVERT_FROM_CASES;
+        return ShowConvertMenu(id);
+    }
     return ShowCaseGroup(id, str_to_num(data));
 }
 
@@ -1667,14 +1968,40 @@ CasePrice(type)
     return clamp(get_pcvar_num(price), 1, GIFT_MAX_BALANCE);
 }
 
+// Skins inherit the value of their case: the pricier the case, the pricier
+// every skin in it. CASE_PRICE_REFERENCE is the base price the raw formulas
+// assume; round up in the player's favour.
+#define CASE_PRICE_REFERENCE 60
+
+stock ScaleSkinValueToCase(rawValue, type)
+{
+    if (rawValue <= 0)
+        return 0;
+    return (rawValue * CasePrice(type) + CASE_PRICE_REFERENCE - 1) / CASE_PRICE_REFERENCE;
+}
+
 bool:CaseUsesTokens(type)
 {
     return CASE_TYPES[type][CaseEvent] == CASE_EVENT_TOKENS;
 }
 
-TokenCaseFirstSkin(type)
+// Keep the saved ownership bits and reward codes stable for both token cases.
+TokenCaseSkin(type, slot)
 {
-    return type == CASE_TYPE_HERITAGE ? HERITAGE_FIRST_SKIN : GIFT_WINTER_SKINS;
+    if (type == CASE_TYPE_HERITAGE)
+        return HERITAGE_FIRST_SKIN + slot;
+    if (slot < PALETTE_LEGACY_COUNT)
+        return GIFT_WINTER_SKINS + slot;
+    return PALETTE_RIFLE_FIRST + slot - PALETTE_LEGACY_COUNT;
+}
+
+TokenCaseSlot(type, skin)
+{
+    if (type == CASE_TYPE_HERITAGE)
+        return skin - HERITAGE_FIRST_SKIN;
+    if (skin < PALETTE_RIFLE_FIRST)
+        return skin - GIFT_WINTER_SKINS;
+    return PALETTE_LEGACY_COUNT + skin - PALETTE_RIFLE_FIRST;
 }
 
 TokenCaseSkinCount(type)
@@ -1719,7 +2046,7 @@ ShowEventCases(id, event)
         new first = CaseFirearm(type, 0), second = CaseFirearm(type, 1);
         if (CaseUsesTokens(type))
             formatex(label, charsmax(label), "\w%s \d· %s / ножи \y%d жетонов",
-                     CASE_TYPES[type][CaseName], type == CASE_TYPE_PALETTE ? "AWP" : "Оружие", CasePrice(type));
+                     CASE_TYPES[type][CaseName], "Оружие", CasePrice(type));
         else if (second >= 0)
             formatex(label, charsmax(label), "\y[%s] \w%s \d· %s / %s / ножи", CASE_EVENTS[event],
                      CASE_TYPES[type][CaseName], WEAPON_NAMES[first], WEAPON_NAMES[second]);
@@ -1757,6 +2084,7 @@ SelectCaseEvents(id)
         menu_additem(menu, CASE_EVENTS[event], data);
     }
     menu_additem(menu, "\yАпгрейд скина", "upgrade");
+    menu_additem(menu, "\wКонвертация валюты", "convert");
     menu_additem(menu, "\wМои скины", "skins");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
@@ -1853,6 +2181,12 @@ ShowCaseQuantity(id, type, bool:purchase)
         formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL);
         formatex(label, charsmax(label), "\yОткрыть все \w(%d шт.)", stored);
         menu_additem(menu, label, data);
+        if (stored > 1)
+        {
+            formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL_FAST);
+            formatex(label, charsmax(label), "\yОткрыть все (быстро) \w(%d шт., по 5 разом)", stored);
+            menu_additem(menu, label, data);
+        }
     }
     formatex(data, charsmax(data), "%d %d", type, CASE_VIEW_CONTENTS);
     menu_additem(menu, "\yПросмотр содержимого", data);
@@ -1873,7 +2207,7 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
     count = str_to_num(countText);
     return type >= 0 && type < sizeof CASE_TYPES
         && (count == 0 || count == 1 || count == 2 || count == CASE_BATCH_MAX
-            || count == CASE_OPEN_ALL || count == CASE_VIEW_CONTENTS);
+            || count == CASE_OPEN_ALL || count == CASE_OPEN_ALL_FAST || count == CASE_VIEW_CONTENTS);
 }
 
 ShowCaseContents(id, type)
@@ -1946,7 +2280,7 @@ CaseStoredSkin(type, code)
     if (slot < 0 || slot >= sizeof CASE_ALPHABET - 1 || CASE_ALPHABET[slot] != code)
         return -1;
     if (CaseUsesTokens(type))
-        return slot < TokenCaseSkinCount(type) ? TokenCaseFirstSkin(type) + slot : -1;
+        return slot < TokenCaseSkinCount(type) ? TokenCaseSkin(type, slot) : -1;
     if (slot < GIFT_WEAPON_VARIANTS)
         return GiftVariantIndex(CaseFirearm(type, 0), slot);
     if (slot < GIFT_WEAPON_VARIANTS + GIFT_LEGACY_KNIFE_VARIANTS)
@@ -1963,7 +2297,7 @@ CaseStoredSkin(type, code)
 CaseSkinCode(type, skin)
 {
     if (CaseUsesTokens(type))
-        return CASE_ALPHABET[skin - TokenCaseFirstSkin(type)];
+        return CASE_ALPHABET[TokenCaseSlot(type, skin)];
     new weapon = GiftSkinWeapon(skin), slot = GiftSkinVariant(skin);
     if (weapon == CASE_WEAPON_BUTTERFLY)
         slot += slot < GIFT_LEGACY_KNIFE_VARIANTS ? GIFT_WEAPON_VARIANTS : 2 * GIFT_WEAPON_VARIANTS;
@@ -2009,7 +2343,11 @@ public BuyCaseQuantity(id, menu, item)
             return ShowCaseQuantity(id, type, true);
     }
     else
+    {
         SaveProfile(key, balance - total, inventory, cases);
+        if (!SyncSnowflakeVault())
+            return PLUGIN_HANDLED;
+    }
     client_print_color(id, print_team_blue, "^4[Кейсы]^1 «%s»: куплено ^4%d^1, потрачено ^3%d^1 %s.",
                        CASE_TYPES[type][CaseName], count, total, unit);
     return ShowCaseReceipt(id, type, stored + count, available - total);
@@ -2044,9 +2382,9 @@ public SelectCaseReceipt(id, menu, item)
 
 TokenCaseOwnership(type, const inventory[GIFT_COLLECTION_SIZE])
 {
-    new owned, start = TokenCaseFirstSkin(type), count = TokenCaseSkinCount(type);
+    new owned, count = TokenCaseSkinCount(type);
     for (new slot; slot < count; slot++)
-        if (inventory[start + slot])
+        if (inventory[TokenCaseSkin(type, slot)])
             owned |= 1 << slot;
     return owned;
 }
@@ -2058,10 +2396,16 @@ TokenSkinGroup(skin)
 
 TokenGroupSkins(type, group, skins[5])
 {
-    new count, first = TokenCaseFirstSkin(type), end = first + TokenCaseSkinCount(type);
-    for (new index = first; index < end; index++)
+    new count, slots = TokenCaseSkinCount(type);
+    for (new slot; slot < slots; slot++)
+    {
+        // Keep previously issued AWP skins available in inventories and queued cases.
+        if (type == CASE_TYPE_PALETTE && (slot == 0 || slot == 3))
+            continue;
+        new index = TokenCaseSkin(type, slot);
         if (TokenSkinGroup(index) == group && !CollectionSkinRetired(index))
             skins[count++] = index;
+    }
     return count;
 }
 
@@ -2151,6 +2495,9 @@ public OpenCaseQuantity(id, menu, item)
     new bool:sequential = count == CASE_OPEN_ALL;
     if (sequential)
         count = stored;
+    new bool:fast = count == CASE_OPEN_ALL_FAST && stored > 1;
+    if (fast)
+        count = stored;
     if (!count || stored < count)
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
 
@@ -2167,7 +2514,11 @@ public OpenCaseQuantity(id, menu, item)
             return PLUGIN_HANDLED;
     }
     else
+    {
         SaveProfile(key, balance, inventory, cases);
+        if (!SyncSnowflakeVault())
+            return PLUGIN_HANDLED;
+    }
     new legendary, knives;
     for (new i; i < count; i++)
     {
@@ -2180,6 +2531,7 @@ public OpenCaseQuantity(id, menu, item)
     incom_case_stats_add(id, count, tokens ? 0 : balance - originalBalance,
                          tokens ? balance - originalBalance : 0, legendary, knives);
     g_RevealCount[id] = count;
+    g_RevealFast[id] = fast;
     StartCaseReveal(id, type, balance);
     return PLUGIN_HANDLED;
 }
@@ -2214,6 +2566,7 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
                 skinCount = 1;
             new sale = tokens ? TokenDuplicateValue(type, reward)
                 : CaseDuplicateValue(type, weapon, rarity, skinCount, DuplicateMultiplierScaled(weapon, rarity));
+            sale = ScaleSkinValueToCase(sale, type);
             new updated = tokens ? balance + min(sale, max(0, incom_tokens_limit() - balance))
                 : GiftAddBalance(balance, sale);
             g_RevealCredit[id][i] = updated - balance;
@@ -2310,12 +2663,12 @@ bool:ShowCaseScene(id, caseId, balance)
         filler[i] = CaseSkinCode(caseId, skin);
     }
     new address[511];
-    if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 85 >= charsmax(address))
+    if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 89 >= charsmax(address))
         return false;
-    formatex(address, charsmax(address), "%s%ccaseview=27&turn=%d-%d#!.%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d",
+    formatex(address, charsmax(address), "%s%ccaseview=27&turn=%d-%d#!.%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d;%d",
              url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
              packet, filler, CASE_MOTD_START, CASE_MOTD_TARGET, balance, CASE_MOTD_SPIN_MS, caseId,
-             epic, legendary, epicWeight, legendaryWeight);
+             epic, legendary, epicWeight, legendaryWeight, g_RevealFast[id] ? 1 : 0);
     show_motd(id, address, CASE_TYPES[caseId][CaseName]);
     return true;
 }
@@ -2350,6 +2703,22 @@ public CaseMotdTick(taskId)
     new Float:remaining = g_RevealDeadline[id] - get_gametime();
     if (remaining <= 0.0)
     {
+        if (g_RevealFast[id])
+        {
+            new batch = min(CASE_FAST_BATCH, g_RevealCount[id] - g_RevealShown[id]);
+            for (new i; i < batch; i++)
+                PrintCaseResult(id, g_RevealShown[id]++);
+            if (g_RevealShown[id] < g_RevealCount[id])
+            {
+                g_RevealStep[id] = -1;
+                g_RevealDeadline[id] = get_gametime() + CASE_RESULT_HOLD + CASE_BOX_OPEN_TIME
+                    + float(CASE_MOTD_SPIN_MS) / 1000.0;
+                set_task(CASE_RESULT_HOLD + CASE_BOX_OPEN_TIME, "CaseMotdTick", taskId);
+            }
+            else
+                FinishCaseReveal(id);
+            return;
+        }
         PrintCaseResult(id, g_RevealShown[id]++);
         if (g_RevealShown[id] < g_RevealCount[id])
         {
@@ -2428,7 +2797,7 @@ SkinWeaponLabel(index, label[], size)
     {
         new variant = GiftSkinVariant(index);
         new family = index < GIFT_WINTER_SKINS ? variant / 8 : (variant == GIFT_KNIFE_VARIANTS ? 0 : 2);
-        if (index >= HERITAGE_FIRST_SKIN)
+        if (IsHeritageSkin(index))
             family = HERITAGE_SKINS[index - HERITAGE_FIRST_SKIN][HeritageKnifeFamily];
         copy(label, size, KNIFE_NAMES[family]);
     }
@@ -2705,7 +3074,7 @@ public SelectUpgradeMultiplier(id, menu, item)
     new bool:success = random_num(0, 9999) < UPGRADE_WIN_WEIGHTS[index];
     if (currency == UPGRADE_CURRENCY_TOKENS)
     {
-        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
         new queue[CASE_STOCK_MAX + 1], owned;
         incom_tokens_case_load(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, owned);
         if (success)
@@ -2719,13 +3088,14 @@ public SelectUpgradeMultiplier(id, menu, item)
         }
         else
         {
-            owned &= ~(1 << (skin - TokenCaseFirstSkin(type)));
+            owned &= ~(1 << (TokenCaseSlot(type, skin)));
             if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, 0, queue, owned))
             {
                 client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось сохранить результат. Попробуй ещё раз.");
                 return ShowUpgradeMultipliers(id);
             }
             inventory[skin] = 0;
+            ClearRemovedSkinSelection(id, key, skin);
         }
     }
     else
@@ -2859,9 +3229,56 @@ public ShowCollection(id)
         return ShowBalance(id);
 
     LoadProfile(key, balance, inventory, cases);
-    new menu = CreateWinterMenu("\yМои скины^n\wВыбери оружие", "SelectCollectionWeapon");
+    new title[148];
+    formatex(title, charsmax(title), "\yМои скины^n\wСнежинки: \y%d \w| Жетоны: \y%d",
+             balance, incom_tokens_balance(key));
+    new menu = CreateWinterMenu(title, "SelectCollectionAction");
     menu_setprop(menu, MPROP_PERPAGE, 0);
-    menu_additem(menu, "\yИнвентарь\w · изображения и редкость", "inventory");
+    menu_additem(menu, "\wПосмотреть инвентарь \d· изображения и редкость", "inventory");
+    menu_additem(menu, "\wЭкипировать", "equip");
+    menu_additem(menu, "\wПродать", "sell");
+    menu_additem(menu, "\wПередать", "transfer");
+    menu_additem(menu, "\wКонвертация валюты", "convert");
+    menu_additem(menu, "\dКейсы", "cases");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectCollectionAction(id, menu, item)
+{
+    new info[16], access, callback;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "cases"))
+        return OpenCaseMenu(id);
+    if (equal(info, "inventory"))
+        return ShowSkinInventory(id);
+    if (equal(info, "equip"))
+        return ShowEquipWeapons(id);
+    if (equal(info, "sell"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
+    if (equal(info, "transfer"))
+        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    if (equal(info, "convert"))
+    {
+        g_ConvertFrom[id] = CONVERT_FROM_SKINS;
+        return ShowConvertMenu(id);
+    }
+    return ShowCollection(id);
+}
+
+// Equipping lives in its own weapon list so the root /skins menu stays compact.
+ShowEquipWeapons(id)
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return ShowBalance(id);
+
+    LoadProfile(key, balance, inventory, cases);
+    new menu = CreateWinterMenu("\yЭкипировка^n\wВыбери оружие", "SelectEquipWeapon");
+    menu_setprop(menu, MPROP_PERPAGE, 0);
     new info[5], count;
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
     {
@@ -2877,51 +3294,19 @@ public ShowCollection(id)
     }
     if (!count)
         menu_addtext2(menu, "Открой кейс, чтобы получить первый скин.");
-    menu_additem(menu, "Кейсы", "cases");
-    menu_display(id, menu);
-    return PLUGIN_HANDLED;
-}
-
-public SelectCollectionWeapon(id, menu, item)
-{
-    new info[16], access, callback;
-    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
-    menu_destroy(menu);
-    if (!valid)
-        return PLUGIN_HANDLED;
-    if (equal(info, "cases"))
-        return OpenCaseMenu(id);
-    if (equal(info, "inventory"))
-        return ShowInventoryMenu(id);
-    return ShowCollectionWeapon(id, str_to_num(info));
-}
-
-ShowInventoryMenu(id)
-{
-    new menu = CreateWinterMenu("\yИнвентарь^n\wВыбери действие", "SelectInventoryMenu");
-    menu_setprop(menu, MPROP_PERPAGE, 0);
-    menu_additem(menu, "\wПосмотреть · изображения и редкость", "view");
-    menu_additem(menu, "\wПродать скин", "sell");
-    menu_additem(menu, "\wПередать игроку", "transfer");
     menu_additem(menu, "\dНазад", "back");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
 }
 
-public SelectInventoryMenu(id, menu, item)
+public SelectEquipWeapon(id, menu, item)
 {
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid || equal(info, "back"))
         return ShowCollection(id);
-    if (equal(info, "view"))
-        return ShowSkinInventory(id);
-    if (equal(info, "sell"))
-        return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
-    if (equal(info, "transfer"))
-        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
-    return ShowInventoryMenu(id);
+    return ShowCollectionWeapon(id, str_to_num(info));
 }
 
 ShowInventoryWeapons(id, action)
@@ -2966,7 +3351,7 @@ public SelectInventoryWeapon(id, menu, item)
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid || equal(info, "back"))
-        return ShowInventoryMenu(id);
+        return ShowCollection(id);
 
     g_InventoryWeapon[id] = str_to_num(info);
     return ShowInventorySkins(id, g_InventoryWeapon[id]);
@@ -3029,7 +3414,7 @@ public SelectInventorySkin(id, menu, item)
         return ShowTransferTargets(id);
     if (g_InventoryAction[id] == INVENTORY_ACTION_SELL)
         return ShowSellConfirmation(id);
-    return ShowInventoryMenu(id);
+    return ShowCollection(id);
 }
 
 public ShowSellConfirmation(id)
@@ -3037,7 +3422,7 @@ public ShowSellConfirmation(id)
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
     new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)) || g_InventorySkin[id] < 0 || g_InventorySkin[id] >= GIFT_COLLECTION_SIZE)
-        return ShowInventoryMenu(id);
+        return ShowCollection(id);
     LoadProfile(key, balance, inventory, cases);
     new skin = g_InventorySkin[id];
     if (!inventory[skin])
@@ -3089,7 +3474,7 @@ public SelectSellConfirmation(id, menu, item)
     new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     new skin = g_InventorySkin[id];
     if (skin < 0 || skin >= GIFT_COLLECTION_SIZE || !GetPlayerKey(id, key, charsmax(key)))
-        return ShowInventoryMenu(id);
+        return ShowCollection(id);
     LoadProfile(key, balance, inventory, cases);
     if (!inventory[skin])
     {
@@ -3118,7 +3503,7 @@ public SelectSellConfirmation(id, menu, item)
     }
     else
     {
-        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
         new tokenType = type - CASE_TYPE_PALETTE;
         new queue[CASE_STOCK_MAX + 1], owned, tokenBalance = incom_tokens_balance(key);
         incom_tokens_case_load(key, tokenType, queue, CASE_STOCK_MAX, owned);
@@ -3133,7 +3518,7 @@ public SelectSellConfirmation(id, menu, item)
             client_print_color(id, print_team_grey, "^4[Скины]^1 Баланс изменился, проверь обновлённую сумму перед продажей.");
             return ShowSellConfirmation(id);
         }
-        owned &= ~(1 << (skin - TokenCaseFirstSkin(type)));
+        owned &= ~(1 << (TokenCaseSlot(type, skin)));
         if (!incom_tokens_case_commit(key, tokenType, proceeds, queue, owned))
         {
             client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить продажу. Попробуй ещё раз.");
@@ -3256,10 +3641,10 @@ public SelectTransferConfirmation(id, menu, item)
     }
     else
     {
-        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
         new tokenType = type - CASE_TYPE_PALETTE;
         new sourceQueue[CASE_STOCK_MAX + 1], targetQueue[CASE_STOCK_MAX + 1];
-        new sourceOwned, targetOwned, bit = 1 << (skin - TokenCaseFirstSkin(type));
+        new sourceOwned, targetOwned, bit = 1 << (TokenCaseSlot(type, skin));
         incom_tokens_case_load(sourceKey, tokenType, sourceQueue, CASE_STOCK_MAX, sourceOwned);
         incom_tokens_case_load(targetKey, tokenType, targetQueue, CASE_STOCK_MAX, targetOwned);
         if (targetOwned & bit)
@@ -3297,8 +3682,8 @@ InventorySaleValue(skin)
     new weapon = GiftSkinWeapon(skin), rarity = GiftSkinRarity(skin);
     if (skin >= GIFT_WINTER_SKINS)
     {
-        new type = skin >= HERITAGE_FIRST_SKIN ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        return TokenDuplicateValue(type, skin);
+        new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
+        return ScaleSkinValueToCase(TokenDuplicateValue(type, skin), type);
     }
     new caseId = CASE_TYPE_CT;
     if (weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
@@ -3306,7 +3691,9 @@ InventorySaleValue(skin)
     else if (weapon == CASE_WEAPON_AWP || weapon == CASE_WEAPON_DEAGLE)
         caseId = CASE_TYPE_SNIPER;
     new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
-    return CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity));
+    return ScaleSkinValueToCase(
+        CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity)),
+        caseId);
 }
 
 FindConnectedUserId(userId)
@@ -3445,7 +3832,7 @@ public SelectCollectionSkin(id, menu, item)
     if (!valid)
         return PLUGIN_HANDLED;
     if (equal(info, "back"))
-        return ShowCollection(id);
+        return ShowEquipWeapons(id);
 
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)))

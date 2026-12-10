@@ -24,10 +24,13 @@ native incom_newyear_snowflakes_credit(id, amount);
 #define GIFT_KNIFE_VARIANTS 32
 #define GIFT_WINTER_SKINS (GIFT_FIREARM_END + GIFT_KNIFE_VARIANTS - CASE_RARITY_COUNT)
 #define PALETTE_AWP_COUNT 11
-#define PALETTE_SKIN_COUNT 13
-#define HERITAGE_FIRST_SKIN (GIFT_WINTER_SKINS + PALETTE_SKIN_COUNT)
+#define PALETTE_LEGACY_COUNT 13
+#define PALETTE_RIFLE_COUNT (2 * CASE_RARITY_COUNT)
+#define PALETTE_SKIN_COUNT (PALETTE_LEGACY_COUNT + PALETTE_RIFLE_COUNT)
+#define HERITAGE_FIRST_SKIN (GIFT_WINTER_SKINS + PALETTE_LEGACY_COUNT)
 #define HERITAGE_SKIN_COUNT 18
-#define GIFT_COLLECTION_SIZE (HERITAGE_FIRST_SKIN + HERITAGE_SKIN_COUNT)
+#define PALETTE_RIFLE_FIRST (HERITAGE_FIRST_SKIN + HERITAGE_SKIN_COUNT)
+#define GIFT_COLLECTION_SIZE (PALETTE_RIFLE_FIRST + PALETTE_RIFLE_COUNT)
 
 enum _:HeritageSkinData
 {
@@ -108,16 +111,36 @@ stock GiftVariantIndex(weapon, variant)
 stock PaletteVariantCount(weapon)
 {
     return weapon == CASE_WEAPON_AWP ? PALETTE_AWP_COUNT
-        : (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_SKIN_COUNT - PALETTE_AWP_COUNT : 0);
+        : (weapon == CASE_WEAPON_BUTTERFLY ? PALETTE_LEGACY_COUNT - PALETTE_AWP_COUNT : 0);
 }
 
-stock CollectionVariantCount(weapon)
+stock PaletteRifleOffset(weapon)
+{
+    switch (weapon)
+    {
+        case CASE_WEAPON_AK47: return 0;
+        case CASE_WEAPON_M4A1: return CASE_RARITY_COUNT;
+    }
+    return -1;
+}
+
+stock bool:IsHeritageSkin(index)
+{
+    return index >= HERITAGE_FIRST_SKIN && index < PALETTE_RIFLE_FIRST;
+}
+
+stock LegacyCollectionVariantCount(weapon)
 {
     new count = GiftVariantCount(weapon) + PaletteVariantCount(weapon);
     for (new slot; slot < sizeof HERITAGE_SKINS; slot++)
         if (HERITAGE_SKINS[slot][HeritageWeapon] == weapon)
             count++;
     return count;
+}
+
+stock CollectionVariantCount(weapon)
+{
+    return LegacyCollectionVariantCount(weapon) + (PaletteRifleOffset(weapon) < 0 ? 0 : CASE_RARITY_COUNT);
 }
 
 stock CollectionVariantIndex(weapon, variant)
@@ -133,12 +156,17 @@ stock CollectionVariantIndex(weapon, variant)
     for (new slot; slot < sizeof HERITAGE_SKINS; slot++)
         if (HERITAGE_SKINS[slot][HeritageWeapon] == weapon && variant-- == 0)
             return HERITAGE_FIRST_SKIN + slot;
+    new offset = PaletteRifleOffset(weapon);
+    if (offset >= 0 && variant < CASE_RARITY_COUNT)
+        return PALETTE_RIFLE_FIRST + offset + variant;
     return -1;
 }
 
 stock GiftSkinWeapon(index)
 {
-    if (index >= HERITAGE_FIRST_SKIN)
+    if (index >= PALETTE_RIFLE_FIRST)
+        return index - PALETTE_RIFLE_FIRST < CASE_RARITY_COUNT ? CASE_WEAPON_AK47 : CASE_WEAPON_M4A1;
+    if (IsHeritageSkin(index))
         return HERITAGE_SKINS[index - HERITAGE_FIRST_SKIN][HeritageWeapon];
     if (index >= GIFT_WINTER_SKINS)
         return index < GIFT_WINTER_SKINS + PALETTE_AWP_COUNT ? CASE_WEAPON_AWP : CASE_WEAPON_BUTTERFLY;
@@ -150,7 +178,9 @@ stock GiftSkinWeapon(index)
 
 stock GiftSkinVariant(index)
 {
-    if (index >= HERITAGE_FIRST_SKIN)
+    if (index >= PALETTE_RIFLE_FIRST)
+        return LegacyCollectionVariantCount(GiftSkinWeapon(index)) + (index - PALETTE_RIFLE_FIRST) % CASE_RARITY_COUNT;
+    if (IsHeritageSkin(index))
     {
         new weapon = GiftSkinWeapon(index), variant = GiftVariantCount(weapon) + PaletteVariantCount(weapon);
         for (new slot; slot < index - HERITAGE_FIRST_SKIN; slot++)
@@ -172,7 +202,9 @@ stock GiftSkinVariant(index)
 
 stock GiftSkinRarity(index)
 {
-    if (index >= HERITAGE_FIRST_SKIN)
+    if (index >= PALETTE_RIFLE_FIRST)
+        return (index - PALETTE_RIFLE_FIRST) % CASE_RARITY_COUNT;
+    if (IsHeritageSkin(index))
         return HERITAGE_SKINS[index - HERITAGE_FIRST_SKIN][HeritageRarity];
     if (index >= GIFT_WINTER_SKINS)
         return min((index - GIFT_WINTER_SKINS) / 3, CASE_RARITY_LEGENDARY);
