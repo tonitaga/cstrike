@@ -1593,10 +1593,9 @@ LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof
 
 LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE])
 {
-    new owned, count = TokenCaseSkinCount(type);
-    incom_tokens_case_load(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, owned);
-    new originalOwned = owned;
-    new bool:migratedCases;
+    new counts[TOKEN_CASE_SLOTS], count = TokenCaseSkinCount(type);
+    incom_tokens_case_load_counts(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, counts);
+    new bool:migrated;
     for (new i; queue[i]; i++)
     {
         new reward = CaseStoredSkin(type, queue[i]);
@@ -1604,20 +1603,24 @@ LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE]
         if (replacement != reward)
         {
             queue[i] = CaseSkinCode(type, replacement);
-            migratedCases = true;
+            migrated = true;
         }
     }
     for (new slot; slot < count; slot++)
     {
         new skin = TokenCaseSkin(type, slot);
         new replacement = GiftSkinReplacement(skin);
-        if (replacement != skin && (originalOwned & (1 << slot)))
-            owned = (owned & ~(1 << slot)) | (1 << TokenCaseSlot(type, replacement));
+        if (replacement == skin || !counts[slot])
+            continue;
+        new destination = TokenCaseSlot(type, replacement);
+        counts[destination] = max(counts[destination], counts[slot]);
+        counts[slot] = 0;
+        migrated = true;
     }
-    if (originalOwned != owned || migratedCases)
-        incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, 0, queue, owned);
+    if (migrated)
+        incom_tokens_case_commit_counts(key, type - CASE_TYPE_PALETTE, 0, queue, counts);
     for (new slot; slot < count; slot++)
-        inventory[TokenCaseSkin(type, slot)] = (owned & (1 << slot)) != 0;
+        inventory[TokenCaseSkin(type, slot)] = counts[slot];
 }
 
 SaveProfile(const key[], balance, const inventory[GIFT_COLLECTION_SIZE], const cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1], const quests[] = "")
@@ -2339,7 +2342,7 @@ public BuyCaseQuantity(id, menu, item)
         return PLUGIN_HANDLED;
     if (tokens)
     {
-        if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, -total, cases[type], TokenCaseOwnership(type, inventory)))
+        if (!CommitTokenCaseInventory(key, type, -total, cases[type], inventory))
             return ShowCaseQuantity(id, type, true);
     }
     else
@@ -2380,13 +2383,12 @@ public SelectCaseReceipt(id, menu, item)
     return ShowCaseQuantity(id, type, action == 1);
 }
 
-TokenCaseOwnership(type, const inventory[GIFT_COLLECTION_SIZE])
+bool:CommitTokenCaseInventory(const key[], type, delta, const queue[], const inventory[GIFT_COLLECTION_SIZE])
 {
-    new owned, count = TokenCaseSkinCount(type);
+    new counts[TOKEN_CASE_SLOTS], count = TokenCaseSkinCount(type);
     for (new slot; slot < count; slot++)
-        if (inventory[TokenCaseSkin(type, slot)])
-            owned |= 1 << slot;
-    return owned;
+        counts[slot] = inventory[TokenCaseSkin(type, slot)];
+    return incom_tokens_case_commit_counts(key, type - CASE_TYPE_PALETTE, delta, queue, counts);
 }
 
 TokenSkinGroup(skin)
@@ -2509,8 +2511,7 @@ public OpenCaseQuantity(id, menu, item)
         return PLUGIN_HANDLED;
     if (tokens)
     {
-        if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, balance - originalBalance,
-                                      cases[type], TokenCaseOwnership(type, inventory)))
+        if (!CommitTokenCaseInventory(key, type, balance - originalBalance, cases[type], inventory))
             return PLUGIN_HANDLED;
     }
     else
@@ -2536,6 +2537,11 @@ public OpenCaseQuantity(id, menu, item)
     return PLUGIN_HANDLED;
 }
 
+bool:KeepCaseCopies(skin)
+{
+    return GiftSkinRarity(skin) == CASE_RARITY_LEGENDARY || GiftSkinWeapon(skin) == CASE_WEAPON_BUTTERFLY;
+}
+
 bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &balance,
                         inventory[GIFT_COLLECTION_SIZE])
 {
@@ -2558,6 +2564,16 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         }
         g_RevealReward[id][i] = reward;
         g_RevealCredit[id][i] = 0;
+        if (KeepCaseCopies(reward))
+        {
+            if (inventory[reward] >= GIFT_MAX_BALANCE)
+            {
+                client_print_color(id, print_team_red, "^4[Кейсы]^1 Достигнут лимит копий скина ^3%s^1.", g_SkinNames[reward]);
+                return false;
+            }
+            inventory[reward]++;
+            continue;
+        }
         if (inventory[reward])
         {
             new weapon = GiftSkinWeapon(reward), rarity = GiftSkinRarity(reward);
@@ -2759,6 +2775,8 @@ PrintCaseResult(id, i)
         new sale[64];
         if (g_RevealCredit[id][i])
             formatex(sale, charsmax(sale), " · Дубликат ^4+%d^1.", g_RevealCredit[id][i]);
+        else if (KeepCaseCopies(reward))
+            copy(sale, charsmax(sale), " · Добавлено в инвентарь.");
         client_print_color(id, WinterRarityColor(rarity), "^4[Кейсы]^1 #%d ^3[%s]^1 %s · ^4%s^1%s",
                            i + 1, RARITY_NAMES[rarity], weaponName, g_SkinNames[reward], sale);
         AnnounceCaseDrop(id, reward);
@@ -2953,6 +2971,7 @@ public ShowUpgradeSkins(id, weapon)
                      colors[rarity], RARITY_NAMES[rarity], label, label[0] ? " · " : "",
                      g_SkinNames[skin], CollectionSkinRetired(skin) ? " \d[Архив]" : "",
                      InventorySaleValue(skin), unit);
+            AppendSkinCopies(name, charsmax(name), inventory[skin]);
             num_to_str(skin, info, charsmax(info));
             menu_additem(menu, name, info);
             count++;
@@ -3075,28 +3094,17 @@ public SelectUpgradeMultiplier(id, menu, item)
     if (currency == UPGRADE_CURRENCY_TOKENS)
     {
         new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        new queue[CASE_STOCK_MAX + 1], owned;
-        incom_tokens_case_load(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, owned);
+        if (!success)
+            inventory[skin]--;
+        if (!CommitTokenCaseInventory(key, type, success ? win : 0, cases[type], inventory))
+        {
+            client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось сохранить результат. Попробуй ещё раз.");
+            return ShowUpgradeMultipliers(id);
+        }
         if (success)
-        {
-            if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, win, queue, owned))
-            {
-                client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось начислить выигрыш. Попробуй ещё раз.");
-                return ShowUpgradeMultipliers(id);
-            }
             balance = incom_tokens_balance(key);
-        }
-        else
-        {
-            owned &= ~(1 << (TokenCaseSlot(type, skin)));
-            if (!incom_tokens_case_commit(key, type - CASE_TYPE_PALETTE, 0, queue, owned))
-            {
-                client_print_color(id, print_team_red, "^4[Апгрейд]^1 Не удалось сохранить результат. Попробуй ещё раз.");
-                return ShowUpgradeMultipliers(id);
-            }
-            inventory[skin] = 0;
+        else if (!inventory[skin])
             ClearRemovedSkinSelection(id, key, skin);
-        }
     }
     else
     {
@@ -3383,6 +3391,7 @@ ShowInventorySkins(id, weapon)
             SkinWeaponLabel(skin, label, charsmax(label));
             formatex(name, charsmax(name), "%s[%s]\w %s%s%s", colors[rarity], RARITY_NAMES[rarity],
                      label, label[0] ? " · " : "", g_SkinNames[skin]);
+            AppendSkinCopies(name, charsmax(name), inventory[skin]);
             num_to_str(skin, info, charsmax(info));
             menu_additem(menu, name, info);
             count++;
@@ -3504,9 +3513,7 @@ public SelectSellConfirmation(id, menu, item)
     else
     {
         new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        new tokenType = type - CASE_TYPE_PALETTE;
-        new queue[CASE_STOCK_MAX + 1], owned, tokenBalance = incom_tokens_balance(key);
-        incom_tokens_case_load(key, tokenType, queue, CASE_STOCK_MAX, owned);
+        new tokenBalance = incom_tokens_balance(key);
         proceeds = min(rawValue, max(0, incom_tokens_limit() - tokenBalance));
         if (!proceeds)
         {
@@ -3518,13 +3525,12 @@ public SelectSellConfirmation(id, menu, item)
             client_print_color(id, print_team_grey, "^4[Скины]^1 Баланс изменился, проверь обновлённую сумму перед продажей.");
             return ShowSellConfirmation(id);
         }
-        owned &= ~(1 << (TokenCaseSlot(type, skin)));
-        if (!incom_tokens_case_commit(key, tokenType, proceeds, queue, owned))
+        inventory[skin]--;
+        if (!CommitTokenCaseInventory(key, type, proceeds, cases[type], inventory))
         {
             client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить продажу. Попробуй ещё раз.");
             return ShowInventoryWeapons(id, INVENTORY_ACTION_SELL);
         }
-        inventory[skin] = 0;
         incom_case_stats_add(id, 0, 0, proceeds, 0, 0);
     }
     if (!inventory[skin])
@@ -3626,46 +3632,39 @@ public SelectTransferConfirmation(id, menu, item)
         client_print_color(id, print_team_red, "^4[Скины]^1 Этого скина больше нет в инвентаре.");
         return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
     }
-    if (targetInventory[skin])
+    if (equal(sourceKey, targetKey))
+        return ShowTransferTargets(id);
+    if ((targetInventory[skin] && !KeepCaseCopies(skin)) || targetInventory[skin] >= GIFT_MAX_BALANCE)
     {
-        client_print_color(id, print_team_red, "^4[Скины]^1 Получатель уже владеет этим скином.");
+        client_print_color(id, print_team_red, "^4[Скины]^1 У получателя уже максимум копий этого скина.");
         return ShowTransferTargets(id);
     }
 
+    sourceInventory[skin]--;
+    targetInventory[skin]++;
     if (skin < GIFT_WINTER_SKINS)
     {
-        sourceInventory[skin]--;
-        targetInventory[skin] = 1;
         SaveProfile(targetKey, targetBalance, targetInventory, targetCases);
         SaveProfile(sourceKey, sourceBalance, sourceInventory, sourceCases);
     }
     else
     {
         new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        new tokenType = type - CASE_TYPE_PALETTE;
-        new sourceQueue[CASE_STOCK_MAX + 1], targetQueue[CASE_STOCK_MAX + 1];
-        new sourceOwned, targetOwned, bit = 1 << (TokenCaseSlot(type, skin));
-        incom_tokens_case_load(sourceKey, tokenType, sourceQueue, CASE_STOCK_MAX, sourceOwned);
-        incom_tokens_case_load(targetKey, tokenType, targetQueue, CASE_STOCK_MAX, targetOwned);
-        if (targetOwned & bit)
-        {
-            client_print_color(id, print_team_red, "^4[Скины]^1 Получатель уже владеет этим скином.");
-            return ShowTransferTargets(id);
-        }
-        if (!incom_tokens_case_commit(targetKey, tokenType, 0, targetQueue, targetOwned | bit))
+        if (!CommitTokenCaseInventory(targetKey, type, 0, targetCases[type], targetInventory))
         {
             client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить скин получателя.");
             return ShowTransferTargets(id);
         }
-        if (!incom_tokens_case_commit(sourceKey, tokenType, 0, sourceQueue, sourceOwned & ~bit))
+        if (!CommitTokenCaseInventory(sourceKey, type, 0, sourceCases[type], sourceInventory))
         {
-            incom_tokens_case_commit(targetKey, tokenType, 0, targetQueue, targetOwned);
+            targetInventory[skin]--;
+            CommitTokenCaseInventory(targetKey, type, 0, targetCases[type], targetInventory);
             client_print_color(id, print_team_red, "^4[Скины]^1 Передача не завершена, попробуй ещё раз.");
             return ShowTransferTargets(id);
         }
-        sourceInventory[skin] = 0;
     }
-    ClearRemovedSkinSelection(id, sourceKey, skin);
+    if (!sourceInventory[skin])
+        ClearRemovedSkinSelection(id, sourceKey, skin);
     new senderName[MAX_NAME_LENGTH], targetName[MAX_NAME_LENGTH], label[24];
     get_user_name(id, senderName, charsmax(senderName));
     get_user_name(target, targetName, charsmax(targetName));
@@ -3729,6 +3728,21 @@ ClearRemovedSkinSelection(id, const key[], skin)
         ApplySkin(id, SKIN_WEAPONS[weapon]);
 }
 
+CaseCodeDigit(code)
+{
+    return code >= '0' && code <= '9' ? code - '0'
+        : (code >= 'a' && code <= 'z' ? code - 'a' + 10 : code - 'A' + 36);
+}
+
+AppendSkinCopies(label[], size, count)
+{
+    if (count > 1)
+    {
+        new length = strlen(label);
+        formatex(label[length], size - length, " \y×%d", count);
+    }
+}
+
 public ShowSkinInventory(id)
 {
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
@@ -3736,7 +3750,7 @@ public ShowSkinInventory(id)
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
 
-    new url[256], address[511], payload[320], length, owned;
+    new url[256], address[511], payload[320], length;
     if (!GetCaseMotdUrl(url, charsmax(url)))
     {
         client_print_color(id, print_team_red, "^4[Скины]^1 Страница инвентаря временно недоступна.");
@@ -3753,7 +3767,6 @@ public ShowSkinInventory(id)
                     break;
                 payload[length++] = CASE_ALPHABET[skin / (sizeof CASE_ALPHABET - 1)];
                 payload[length++] = CASE_ALPHABET[skin % (sizeof CASE_ALPHABET - 1)];
-                owned++;
             }
     for (new variant; variant < CollectionVariantCount(CASE_WEAPON_BUTTERFLY); variant++)
     {
@@ -3764,7 +3777,6 @@ public ShowSkinInventory(id)
             break;
         payload[length++] = CASE_ALPHABET[skin / (sizeof CASE_ALPHABET - 1)];
         payload[length++] = CASE_ALPHABET[skin % (sizeof CASE_ALPHABET - 1)];
-        owned++;
     }
     payload[length] = 0;
     if (strlen(url) + length + 40 > charsmax(address))
@@ -3772,8 +3784,22 @@ public ShowSkinInventory(id)
         client_print_color(id, print_team_red, "^4[Скины]^1 Инвентарь слишком велик для страницы просмотра.");
         return PLUGIN_HANDLED;
     }
-    formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!inventory;%s",
-             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, payload);
+    length = formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!inventory;%s",
+                      url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, payload);
+    new base = sizeof CASE_ALPHABET - 1, appended;
+    for (new i; payload[i]; i += 2)
+    {
+        new skin = CaseCodeDigit(payload[i]) * base + CaseCodeDigit(payload[i + 1]);
+        if (inventory[skin] < 2)
+            continue;
+        new entry[12];
+        new written = formatex(entry, charsmax(entry), "%c%c%c%d", appended ? ',' : ';', payload[i], payload[i + 1], inventory[skin]);
+        if (length + written > charsmax(address))
+            break;
+        copy(address[length], charsmax(address) - length, entry);
+        length += written;
+        appended++;
+    }
     show_motd(id, address, "Инвентарь скинов");
     return PLUGIN_HANDLED;
 }
@@ -3809,6 +3835,7 @@ ShowCollectionWeapon(id, weapon)
             formatex(name, charsmax(name), "%s[%s]\w %s%s%s%s", colors[rarity], RARITY_NAMES[rarity],
                      label, label[0] ? " · " : "", g_SkinNames[index],
                      archived ? " \d[Архив]" : (g_Selected[id][weapon] == variant + 1 ? " \y[+]" : ""));
+            AppendSkinCopies(name, charsmax(name), inventory[index]);
             num_to_str(index, info, charsmax(info));
             menu_additem(menu, name, info);
             count++;

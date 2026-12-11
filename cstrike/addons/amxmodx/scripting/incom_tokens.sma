@@ -9,6 +9,7 @@
 
 #define TOKEN_MAX_BALANCE 2000000000
 #define TOKEN_QUEUE_SIZE 51
+#define TOKEN_WALLET_SIZE (176 + TOKEN_CASE_COUNT * TOKEN_CASE_SLOTS * 7)
 
 new g_Vault = INVALID_HANDLE;
 new g_Enabled, g_KillReward, g_KillCooldown, g_MinPlayers, g_BotVictims, g_BalanceLimit, g_Notify;
@@ -24,16 +25,28 @@ public plugin_natives()
     register_native("incom_tokens_palette_commit", "NativePaletteCommit");
     register_native("incom_tokens_case_load", "NativeCaseLoad");
     register_native("incom_tokens_case_commit", "NativeCaseCommit");
+    register_native("incom_tokens_case_load_counts", "NativeCaseLoadCounts");
+    register_native("incom_tokens_case_commit_counts", "NativeCaseCommitCounts");
 }
 
-LoadWallet(const key[], &balance, &lastReward, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT])
+LoadWallet(const key[], &balance, &lastReward, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS])
 {
-    new record[176], amount[16], stamp[16], mask[16], updated;
+    new record[TOKEN_WALLET_SIZE], amount[16], stamp[16], mask[16], updated;
     if (!nvault_lookup(g_Vault, key, record, charsmax(record), updated))
         return;
     new heritage = contain(record, "|");
     if (heritage >= 0)
         record[heritage++] = 0;
+    new extras = -1;
+    if (heritage > 0)
+    {
+        new separator = contain(record[heritage], "|");
+        if (separator >= 0)
+        {
+            extras = heritage + separator;
+            record[extras++] = 0;
+        }
+    }
     new fields = parse(record, amount, charsmax(amount), stamp, charsmax(stamp),
                        mask, charsmax(mask), queues[TOKEN_CASE_PALETTE], TOKEN_QUEUE_SIZE - 1);
     balance = clamp(str_to_num(amount), 0, TOKEN_MAX_BALANCE);
@@ -45,13 +58,36 @@ LoadWallet(const key[], &balance, &lastReward, queues[TOKEN_CASE_COUNT][TOKEN_QU
         parse(record[heritage], mask, charsmax(mask), queues[TOKEN_CASE_HERITAGE], TOKEN_QUEUE_SIZE - 1);
         owned[TOKEN_CASE_HERITAGE] = str_to_num(mask);
     }
+    // Old records have only the ownership mask, which represents one copy per set bit.
+    for (new type; type < TOKEN_CASE_COUNT; type++)
+        for (new slot; slot < TOKEN_CASE_SLOTS; slot++)
+        {
+            new extra;
+            if (extras > 0 && record[extras])
+            {
+                extra = clamp(str_to_num(record[extras]), 0, TOKEN_CASE_SKIN_LIMIT - 1);
+                while (record[extras] && record[extras] != ' ')
+                    extras++;
+                if (record[extras])
+                    extras++;
+            }
+            counts[type][slot] = (owned[type] & (1 << slot)) ? 1 + extra : 0;
+        }
 }
 
-SaveWallet(const key[], balance, lastReward, const queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], const owned[TOKEN_CASE_COUNT])
+SaveWallet(const key[], balance, lastReward, const queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], const owned[TOKEN_CASE_COUNT], const counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS])
 {
-    new record[176];
-    formatex(record, charsmax(record), "%d %d %d %s|%d %s", balance, lastReward,
-             owned[TOKEN_CASE_PALETTE], queues[TOKEN_CASE_PALETTE], owned[TOKEN_CASE_HERITAGE], queues[TOKEN_CASE_HERITAGE]);
+    new record[TOKEN_WALLET_SIZE];
+    new length = formatex(record, charsmax(record), "%d %d %d %s|%d %s", balance, lastReward,
+                          owned[TOKEN_CASE_PALETTE], queues[TOKEN_CASE_PALETTE], owned[TOKEN_CASE_HERITAGE], queues[TOKEN_CASE_HERITAGE]);
+    new last = -1;
+    for (new type; type < TOKEN_CASE_COUNT; type++)
+        for (new slot; slot < TOKEN_CASE_SLOTS; slot++)
+            if (counts[type][slot] > 1)
+                last = type * TOKEN_CASE_SLOTS + slot;
+    for (new i; i <= last; i++)
+        length += formatex(record[length], charsmax(record) - length, "%c%d", i ? ' ' : '|',
+                           max(0, counts[i / TOKEN_CASE_SLOTS][i % TOKEN_CASE_SLOTS] - 1));
     nvault_set(g_Vault, key, record);
 }
 
@@ -68,9 +104,9 @@ public NativeTokenLimit(plugin, params)
 
 public NativeTokenBalance(plugin, params)
 {
-    new key[40], balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
+    new key[40], balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
     get_string(1, key, charsmax(key));
-    LoadWallet(key, balance, stamp, queues, owned);
+    LoadWallet(key, balance, stamp, queues, owned, counts);
     return balance;
 }
 
@@ -81,12 +117,12 @@ public NativeTokenCredit(plugin, params)
         || !GetTokenKey(id, key, charsmax(key)))
         return 0;
 
-    new balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
-    LoadWallet(key, balance, stamp, queues, owned);
+    new balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
+    LoadWallet(key, balance, stamp, queues, owned, counts);
     new award = min(amount, max(0, TokenLimit() - balance));
     if (award)
     {
-        SaveWallet(key, balance + award, stamp, queues, owned);
+        SaveWallet(key, balance + award, stamp, queues, owned, counts);
         incom_case_stats_add(get_param(1), 0, 0, award, 0, 0);
     }
     return award;
@@ -103,8 +139,8 @@ public NativeAdminAdjustTokens(plugin, params)
         || !IsCurrencyAuthKey(key))
         return 0;
 
-    new oldBalance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
-    LoadWallet(key, oldBalance, stamp, queues, owned);
+    new oldBalance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
+    LoadWallet(key, oldBalance, stamp, queues, owned, counts);
     new limit = TokenLimit(), newBalance;
     switch (mode)
     {
@@ -114,7 +150,7 @@ public NativeAdminAdjustTokens(plugin, params)
         case CURRENCY_SET: newBalance = min(amount, limit);
     }
     if (newBalance != oldBalance)
-        SaveWallet(key, newBalance, stamp, queues, owned);
+        SaveWallet(key, newBalance, stamp, queues, owned, counts);
 
     set_param_byref(4, oldBalance);
     set_param_byref(5, newBalance);
@@ -147,15 +183,23 @@ public NativeCaseLoad(plugin, params)
     return ReadTokenCase(get_param(2), 1);
 }
 
-ReadTokenCase(type, offset)
+public NativeCaseLoadCounts(plugin, params)
+{
+    return ReadTokenCase(get_param(2), 1, true);
+}
+
+ReadTokenCase(type, offset, bool:withCounts = false)
 {
     if (type < 0 || type >= TOKEN_CASE_COUNT)
         return 0;
-    new key[40], balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
+    new key[40], balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
     get_string(1, key, charsmax(key));
-    LoadWallet(key, balance, stamp, queues, owned);
+    LoadWallet(key, balance, stamp, queues, owned, counts);
     set_string(2 + offset, queues[type], get_param(3 + offset));
-    set_param_byref(4 + offset, owned[type]);
+    if (withCounts)
+        set_array(4 + offset, counts[type], TOKEN_CASE_SLOTS);
+    else
+        set_param_byref(4 + offset, owned[type]);
     return balance;
 }
 
@@ -169,21 +213,40 @@ public NativeCaseCommit(plugin, params)
     return UpdateTokenCase(get_param(2), 1);
 }
 
-bool:UpdateTokenCase(type, offset)
+public NativeCaseCommitCounts(plugin, params)
+{
+    return UpdateTokenCase(get_param(2), 1, true);
+}
+
+bool:UpdateTokenCase(type, offset, bool:withCounts = false)
 {
     if (type < 0 || type >= TOKEN_CASE_COUNT)
         return false;
-    new key[40], balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
+    new key[40], balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
     get_string(1, key, charsmax(key));
-    LoadWallet(key, balance, stamp, queues, owned);
+    LoadWallet(key, balance, stamp, queues, owned, counts);
     new delta = get_param(2 + offset);
     if (delta < -balance)
         return false;
     get_string(3 + offset, queues[type], TOKEN_QUEUE_SIZE - 1);
-    owned[type] = get_param(4 + offset);
+    owned[type] = 0;
+    if (withCounts)
+        get_array(4 + offset, counts[type], TOKEN_CASE_SLOTS);
+    else
+    {
+        new mask = get_param(4 + offset);
+        for (new slot; slot < TOKEN_CASE_SLOTS; slot++)
+            counts[type][slot] = (mask & (1 << slot)) ? max(1, counts[type][slot]) : 0;
+    }
+    for (new slot; slot < TOKEN_CASE_SLOTS; slot++)
+    {
+        counts[type][slot] = clamp(counts[type][slot], 0, TOKEN_CASE_SKIN_LIMIT);
+        if (counts[type][slot])
+            owned[type] |= 1 << slot;
+    }
     if (delta > 0)
         delta = min(delta, max(0, TokenLimit() - balance));
-    SaveWallet(key, balance + delta, stamp, queues, owned);
+    SaveWallet(key, balance + delta, stamp, queues, owned, counts);
     return SyncTokenVault();
 }
 
@@ -256,8 +319,8 @@ public ShowTokens(id)
     new key[40];
     if (GetTokenKey(id, key, charsmax(key)))
     {
-        new balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
-        LoadWallet(key, balance, stamp, queues, owned);
+        new balance, stamp, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
+        LoadWallet(key, balance, stamp, queues, owned, counts);
         client_print_color(id, print_team_default, "^4[Жетоны]^1 Баланс: ^4%d^1.", balance);
     }
     else
@@ -300,8 +363,8 @@ public OnDeath()
             return;
     }
 
-    new timestamp, balance, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT];
-    LoadWallet(key, balance, timestamp, queues, owned);
+    new timestamp, balance, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
+    LoadWallet(key, balance, timestamp, queues, owned, counts);
 
     // Keep the cooldown across map changes and reconnects.
     new now = get_systime(), cooldown = max(0, get_pcvar_num(g_KillCooldown));
@@ -312,7 +375,7 @@ public OnDeath()
     if (!award)
         return;
 
-    SaveWallet(key, balance + award, now, queues, owned);
+    SaveWallet(key, balance + award, now, queues, owned, counts);
     incom_case_stats_add(killer, 0, 0, award, 0, 0);
     if (get_pcvar_num(g_Notify))
         client_print_color(killer, print_team_default, "^4[Жетоны]^1 За убийство ^4+%d^1. Баланс: ^4%d^1.",
