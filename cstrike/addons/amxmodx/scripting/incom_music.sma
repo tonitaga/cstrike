@@ -52,7 +52,7 @@ new Array:g_SongRequestSoundNames;
 new Array:g_RoundendSounds;
 new Array:g_RoundendSoundNames;
 
-#define MUSIC_WAVE_TRACKS 5
+#define MUSIC_WAVE_TRACKS 10
 #define MUSIC_WAVE_AUDIO_TASK 20990
 
 new Array:g_CatalogNames, Array:g_CatalogSongs, Array:g_CatalogPaths, Array:g_CatalogOwners;
