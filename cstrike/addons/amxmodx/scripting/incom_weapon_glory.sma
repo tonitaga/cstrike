@@ -47,8 +47,8 @@ public plugin_cfg()
 {
     g_Enable = register_cvar("amx_incom_weapon_glory_enable", "1");
     g_Interval = register_cvar("amx_incom_weapon_glory_interval", "120");
-    g_Duration = register_cvar("amx_incom_weapon_glory_duration", "45");
-    g_Chance = register_cvar("amx_incom_weapon_glory_chance", "10");
+    g_Duration = register_cvar("amx_incom_weapon_glory_duration", "60");
+    g_Chance = register_cvar("amx_incom_weapon_glory_chance", "5");
     g_WeaponList = register_cvar("amx_incom_weapon_glory_weapons", DEFAULT_WEAPONS);
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_weapon_glory.cfg^"");
     server_exec();

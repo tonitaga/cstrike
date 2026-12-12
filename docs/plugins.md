@@ -101,8 +101,8 @@ BarTime как при разминировании; рядом в HUD вывод
 |---|---|---|
 | `amx_incom_weapon_glory_enable` | 1 | Включает событие в TeamDM на картах с обычной выдачей комплектов |
 | `amx_incom_weapon_glory_interval` | 120 | Интервал проверки в секундах. 0 отключает событие |
-| `amx_incom_weapon_glory_chance` | 10 | Шанс запуска при проверке в процентах |
-| `amx_incom_weapon_glory_duration` | 45 | Длительность события в секундах |
+| `amx_incom_weapon_glory_chance` | 5 | Шанс запуска при проверке в процентах |
+| `amx_incom_weapon_glory_duration` | 60 | Длительность события в секундах |
 | `amx_incom_weapon_glory_weapons` | P90, M249, M3, Scout, FAMAS, UMP45 | Классы огнестрельного оружия через пробел |
 
 Один случайный ствол сразу заменяет основное и дополнительное оружие у
