@@ -52,7 +52,9 @@ new Array:g_SongRequestSoundNames;
 new Array:g_RoundendSounds;
 new Array:g_RoundendSoundNames;
 
-#define MUSIC_WAVE_TRACKS 10
+#define MUSIC_WAVE_DEFAULT_TRACKS 10
+#define MUSIC_WAVE_MAX_TRACKS 32
+#define MUSIC_WAVE_ORDER_SIZE (MUSIC_WAVE_MAX_TRACKS * 11 + 1)
 #define MUSIC_WAVE_AUDIO_TASK 20990
 
 new Array:g_CatalogNames, Array:g_CatalogSongs, Array:g_CatalogPaths, Array:g_CatalogOwners;
@@ -63,8 +65,8 @@ new g_WaveCatalog = -1;
 new g_WaveSource[MAX_STR_LENGTH], g_WaveName[MAX_STR_LENGTH];
 new g_AnnouncementSeconds = 8, g_WaveClipSeconds = 18;
 new g_WaveLast, g_WaveStep = -1, g_WaveReadyAt, g_LastAnnouncement = -1;
-new g_WaveOrder[MUSIC_WAVE_TRACKS];
-new g_WaveTrackCount;
+new g_WaveOrder[MUSIC_WAVE_MAX_TRACKS];
+new g_WaveTrackCount, g_WaveSongs = MUSIC_WAVE_DEFAULT_TRACKS, g_WaveLength;
 new g_DeferredLegacyPath[MAX_STR_LENGTH];
 new g_MusicVault = INVALID_HANDLE, g_WaveInterval, g_MusicPrice;
 new bool:g_MusicMuted[33];
@@ -293,6 +295,8 @@ public OnIniKeyValue(INIParser:handle, const key[], const value[], bool:invalid_
                 copy(g_WaveName, charsmax(g_WaveName), quotelessValue);
             else if (equali(quotelessKey, "catalog"))
                 copy(g_WaveSource, charsmax(g_WaveSource), quotelessValue);
+            else if (equali(quotelessKey, "tracks"))
+                g_WaveSongs = clamp(str_to_num(quotelessValue), 1, MUSIC_WAVE_MAX_TRACKS);
             else if (equali(quotelessKey, "announcement") && ValidMusicFile(quotelessValue))
             {
                 ArrayPushString(g_WaveAnnouncements, quotelessValue);
@@ -884,25 +888,35 @@ public ConfirmCatalogSong(id, menu, item)
 
 LoadWave()
 {
-    new record[192], values[5][16], order[120];
+    new record[MUSIC_WAVE_ORDER_SIZE + 64], values[5][16], order[MUSIC_WAVE_ORDER_SIZE];
     if (nvault_get(g_MusicVault, "wave", record, charsmax(record))
         && parse(record, values[0], 15, values[1], 15, values[2], 15, values[3], 15, values[4], 15, order, charsmax(order)) >= 4)
     {
         g_WaveLast = str_to_num(values[0]);
-        g_WaveStep = clamp(str_to_num(values[1]), -1, MUSIC_WAVE_TRACKS - 1);
+        g_WaveStep = max(-1, str_to_num(values[1]));
         g_WaveReadyAt = str_to_num(values[3]);
         g_LastAnnouncement = values[4][0] ? str_to_num(values[4]) : -1;
-        if (g_WaveStep >= 0 && g_WaveTrackCount >= MUSIC_WAVE_TRACKS && !RestoreWaveOrder(order))
+        if (g_WaveStep >= 0 && !RestoreWaveOrder(order))
         {
-            if (order[0])
-                SelectWaveOrder();
-            else
+            if (!order[0] && g_WaveTrackCount >= MUSIC_WAVE_DEFAULT_TRACKS)
             {
                 // Preserve the rest of a wave saved by the old circular selection.
                 new offset = max(0, str_to_num(values[2])) % g_WaveTrackCount;
-                for (new step; step < MUSIC_WAVE_TRACKS; step++)
+                g_WaveLength = MUSIC_WAVE_DEFAULT_TRACKS;
+                for (new step; step < g_WaveLength; step++)
                     g_WaveOrder[step] = (offset + step) % g_WaveTrackCount;
             }
+            else if (order[0] && g_WaveTrackCount >= g_WaveSongs)
+            {
+                g_WaveLength = g_WaveSongs;
+                SelectWaveOrder();
+            }
+        }
+        if (g_WaveStep >= 0 && g_WaveStep >= g_WaveLength)
+        {
+            g_WaveStep = -1;
+            g_WaveReadyAt = 0;
+            SaveWave();
         }
     }
     if (!g_WaveLast)
@@ -915,7 +929,7 @@ LoadWave()
 bool:RestoreWaveOrder(const order[])
 {
     new offset;
-    for (new step; step < MUSIC_WAVE_TRACKS; step++)
+    for (new step; step < MUSIC_WAVE_MAX_TRACKS; step++)
     {
         if (order[offset] < '0' || order[offset] > '9')
             return false;
@@ -928,8 +942,11 @@ bool:RestoreWaveOrder(const order[])
         g_WaveOrder[step] = slot;
         while (order[offset] >= '0' && order[offset] <= '9')
             offset++;
-        if (step == MUSIC_WAVE_TRACKS - 1)
-            return !order[offset];
+        if (!order[offset])
+        {
+            g_WaveLength = step + 1;
+            return true;
+        }
         if (order[offset++] != ',')
             return false;
     }
@@ -941,7 +958,7 @@ SelectWaveOrder()
     new Array:remaining = ArrayCreate(1, g_WaveTrackCount);
     for (new slot; slot < g_WaveTrackCount; slot++)
         ArrayPushCell(remaining, slot);
-    for (new step; step < MUSIC_WAVE_TRACKS; step++)
+    for (new step; step < g_WaveLength; step++)
     {
         new last = g_WaveTrackCount - step - 1;
         new picked = random_num(0, last);
@@ -953,11 +970,11 @@ SelectWaveOrder()
 
 SaveWave()
 {
-    new record[192];
+    new record[MUSIC_WAVE_ORDER_SIZE + 64];
     new length = formatex(record, charsmax(record), "%d %d %d %d %d",
                           g_WaveLast, g_WaveStep, g_WaveOrder[0], g_WaveReadyAt, g_LastAnnouncement);
     if (g_WaveStep >= 0)
-        for (new step; step < MUSIC_WAVE_TRACKS; step++)
+        for (new step; step < g_WaveLength; step++)
             length += formatex(record[length], charsmax(record) - length, "%c%d", step ? ',' : ' ', g_WaveOrder[step]);
     nvault_set(g_MusicVault, "wave", record);
     SyncMusicVault();
@@ -981,7 +998,7 @@ public CheckMusicWave()
     new minutes = clamp(get_pcvar_num(g_WaveInterval), 0, 1440);
     if (g_MusicVault == INVALID_HANDLE)
         return;
-    if (!amx_incom_music_enable || !minutes || g_WaveTrackCount < MUSIC_WAVE_TRACKS)
+    if (!amx_incom_music_enable || !minutes)
     {
         if (WaveActive())
         {
@@ -995,10 +1012,11 @@ public CheckMusicWave()
         return;
     }
     new now = get_systime();
-    if (!WaveActive() && now >= g_WaveLast + minutes * 60)
+    if (!WaveActive() && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60)
     {
         g_WaveLast = now;
         g_WaveStep = 0;
+        g_WaveLength = g_WaveSongs;
         SelectWaveOrder();
         SetSongRequested(false);
         StopSound(0);
@@ -1050,8 +1068,8 @@ PlayDeferredSong()
 
 PlayWaveTrack()
 {
-    if (g_MusicVault == INVALID_HANDLE || g_WaveTrackCount < MUSIC_WAVE_TRACKS
-        || get_pcvar_num(g_WaveInterval) <= 0 || g_WaveStep < 0)
+    if (g_MusicVault == INVALID_HANDLE || get_pcvar_num(g_WaveInterval) <= 0
+        || g_WaveStep < 0 || g_WaveStep >= g_WaveLength)
         return;
     new wanted = g_WaveOrder[g_WaveStep];
     for (new i; i < ArraySize(g_CatalogOwners); i++)
@@ -1064,8 +1082,8 @@ PlayWaveTrack()
         if (!TrieGetString(g_WaveClips, path, clip, charsmax(clip)))
             copy(clip, charsmax(clip), path);
 
-        client_print_color(0, print_team_default, "^4[Музыка]^1 %s · %d/%d · %s", g_WaveName, g_WaveStep + 1, MUSIC_WAVE_TRACKS, song);
-        g_WaveStep = g_WaveStep + 1 == MUSIC_WAVE_TRACKS ? -1 : g_WaveStep + 1;
+        client_print_color(0, print_team_default, "^4[Музыка]^1 %s · %d/%d · %s", g_WaveName, g_WaveStep + 1, g_WaveLength, song);
+        g_WaveStep = g_WaveStep + 1 == g_WaveLength ? -1 : g_WaveStep + 1;
         g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
         SaveWave();
         StopSound(0);

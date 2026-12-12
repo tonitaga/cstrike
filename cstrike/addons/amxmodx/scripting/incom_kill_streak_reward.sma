@@ -7,6 +7,7 @@
 #include <incom_tokens>
 #include <incom_newyear_gifts>
 #include <incom_boost>
+#include <incom_weapon_glory>
 
 #define TASK_STREAK_ITEMS 15400
 
@@ -91,12 +92,13 @@ new g_NotifyTaskId = 15382;
 
 public plugin_natives()
 {
-	set_native_filter("FilterCurrencyNatives");
+	set_native_filter("FilterOptionalNatives");
 }
 
-public FilterCurrencyNatives(const name[], index, trap)
+public FilterOptionalNatives(const name[], index, trap)
 {
-	if (!trap && (equal(name, "incom_tokens_credit") || equal(name, "incom_newyear_snowflakes_credit")))
+	if (!trap && (equal(name, "incom_tokens_credit") || equal(name, "incom_newyear_snowflakes_credit")
+		|| equal(name, "incom_glory_blocks_weapon")))
 		return PLUGIN_HANDLED;
 	return PLUGIN_CONTINUE;
 }
@@ -301,7 +303,8 @@ public GiveKillStreakItems(const row[], taskId)
 
 stock GiveRewardItem(playerId, const rewardItem[])
 {
-	if (!is_user_alive(playerId))
+	if (!is_user_alive(playerId)
+		|| (LibraryExists("incom_weapon_glory", LibType_Library) && incom_glory_blocks_weapon(rewardItem)))
 	{
 		return;
 	}

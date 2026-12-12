@@ -69,6 +69,45 @@ new g_NotifyAboutWeaponSelectTaskId = 12472;
 new g_SelectedWeaponsStorage[33];
 
 new weapon_choose_blocked_by_map = false;
+new bool:g_GloryOverride;
+
+public plugin_natives()
+{
+    register_library("incom_respawn");
+    register_native("incom_respawn_glory_allowed", "NativeGloryAllowed");
+    register_native("incom_respawn_set_glory_override", "NativeSetGloryOverride");
+}
+
+public NativeGloryAllowed(plugin, params)
+{
+    return GloryAllowed();
+}
+
+public NativeSetGloryOverride(plugin, params)
+{
+    new bool:active = bool:get_param(1);
+
+    if (active && !GloryAllowed())
+        return false;
+    if (g_GloryOverride == active)
+        return true;
+
+    g_GloryOverride = active;
+    if (!active && GloryAllowed())
+        GiveWeaponsToAllPlayers();
+    return true;
+}
+
+bool:GloryAllowed()
+{
+    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0
+        && !IsWeaponsChooseBlockedByMap();
+}
+
+ShowGloryWeaponsMessage(id)
+{
+    client_print_color(id, print_team_default, "^4[Оружие славы]^1 Выбор оружия откроется после окончания режима.");
+}
 
 public plugin_init()
 {
@@ -200,20 +239,23 @@ public OnRandomWeaponsEnabledChanged(cvar, const old_value[], const new_value[])
 
 public NotifyAboutWeaponSelect()
 {
-	if (!get_pcvar_num(g_RespawnEnabled))
-	{
-		return;
-	}
+    if (g_GloryOverride)
+        return;
 
-	if (IsWeaponsChooseBlockedByMap())
-	{
-		return;
-	}
+    if (!get_pcvar_num(g_RespawnEnabled))
+    {
+        return;
+    }
 
-	if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
-	{
-		client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "WEAPONS_NOTIFY", WEAPONS_COMMAND);
-	}
+    if (IsWeaponsChooseBlockedByMap())
+    {
+        return;
+    }
+
+    if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
+    {
+        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "WEAPONS_NOTIFY", WEAPONS_COMMAND);
+    }
 }
 
 public OnPlayerDeath()
@@ -409,89 +451,107 @@ stock StopGodmodeEffects(playerId)
 
 public ShowWeaponsMenu(playerId)
 {
-	if (!get_pcvar_num(g_RespawnEnabled))
-	{
-		return PLUGIN_HANDLED;
-	}
+    if (g_GloryOverride)
+    {
+        ShowGloryWeaponsMessage(playerId);
+        return PLUGIN_HANDLED;
+    }
 
-	if (IsWeaponsChooseBlockedByMap())
-	{
-		return PLUGIN_HANDLED;
-	}
+    if (!get_pcvar_num(g_RespawnEnabled))
+    {
+        return PLUGIN_HANDLED;
+    }
 
-	if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
-	{
-		new menu = menu_create("\y>>>>> \rWeapon selection menu \y<<<<<^n \dby >>\rTonitaga\d<<", "WeaponCase")
+    if (IsWeaponsChooseBlockedByMap())
+    {
+        return PLUGIN_HANDLED;
+    }
 
-		menu_additem(menu, "\yAK47 & Deagle", SET_STRINGS[AK47_DEAGLE_SET], 0);
-		menu_additem(menu, "\yM4A1 & Deagle", SET_STRINGS[M4A1_DEAGLE_SET], 0);
-		menu_additem(menu, "\yAWP  & Deagle", SET_STRINGS[AWP_DEAGLE_SET], 0);
-		menu_additem(menu, "\yRandom",        SET_STRINGS[RANDOM_SET], 0);
-		
-		menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
-		menu_display(playerId, menu, 0);
-	}
+    if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
+    {
+        new menu = menu_create("\y>>>>> \rWeapon selection menu \y<<<<<^n \dby >>\rTonitaga\d<<", "WeaponCase")
 
-	return PLUGIN_HANDLED;
+        menu_additem(menu, "\yAK47 & Deagle", SET_STRINGS[AK47_DEAGLE_SET], 0);
+        menu_additem(menu, "\yM4A1 & Deagle", SET_STRINGS[M4A1_DEAGLE_SET], 0);
+        menu_additem(menu, "\yAWP  & Deagle", SET_STRINGS[AWP_DEAGLE_SET], 0);
+        menu_additem(menu, "\yRandom",        SET_STRINGS[RANDOM_SET], 0);
+
+        menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
+        menu_display(playerId, menu, 0);
+    }
+
+    return PLUGIN_HANDLED;
 }
 
 public WeaponCase(playerId, menu, item)
 {
-	if (item == MENU_EXIT)
-	{
-		return PLUGIN_HANDLED;
-	}
-	
-	new data[6], name[64], access, callback;
-	menu_item_getinfo(menu, item, access, data, charsmax(data), name, charsmax(name), callback);
-	
-	g_SelectedWeaponsStorage[playerId] = str_to_num(data)
+    if (item == MENU_EXIT)
+    {
+        menu_destroy(menu);
+        return PLUGIN_HANDLED;
+    }
 
-	if (is_user_alive(playerId))
-	{
-		GiveWeapons(playerId);
-	}
+    if (g_GloryOverride)
+    {
+        menu_destroy(menu);
+        ShowGloryWeaponsMessage(playerId);
+        return PLUGIN_HANDLED;
+    }
 
-	return PLUGIN_HANDLED;
+    new data[6], name[64], access, callback;
+    menu_item_getinfo(menu, item, access, data, charsmax(data), name, charsmax(name), callback);
+    menu_destroy(menu);
+
+    g_SelectedWeaponsStorage[playerId] = str_to_num(data)
+
+    if (is_user_alive(playerId))
+    {
+        GiveWeapons(playerId);
+    }
+
+    return PLUGIN_HANDLED;
 }
 
 stock GiveWeapons(playerId)
 {
-	if (g_SelectedWeaponsStorage[playerId] == UNDEFINED_SET)
-	{
-		SetDefaultWeapons(playerId);
-	}
+    if (g_GloryOverride)
+        return PLUGIN_HANDLED;
 
-	new selectedType = g_SelectedWeaponsStorage[playerId];
-	if (get_pcvar_num(g_RandomWeaponsEnabled) || selectedType == RANDOM_SET)
-	{
-		GiveRandomWeapons(playerId);
-		return PLUGIN_HANDLED;
-	}
+    if (g_SelectedWeaponsStorage[playerId] == UNDEFINED_SET)
+    {
+        SetDefaultWeapons(playerId);
+    }
 
-	switch (selectedType)
-	{
-		case AK47_DEAGLE_SET:
-		{
-			rg_give_item(playerId, "weapon_ak47", GT_REPLACE);
-			cs_set_user_bpammo(playerId, WEAPON_AK47, AMMO_COUNT);
-		}
-		case M4A1_DEAGLE_SET:
-		{
-			rg_give_item(playerId, "weapon_m4a1", GT_REPLACE);
-			rg_set_user_bpammo(playerId, WEAPON_M4A1, AMMO_COUNT);
-		}
-		case AWP_DEAGLE_SET:
-		{
-			rg_give_item(playerId, "weapon_awp", GT_REPLACE);
-			rg_set_user_bpammo(playerId, WEAPON_AWP, AMMO_COUNT);
-		}
-	}
+    new selectedType = g_SelectedWeaponsStorage[playerId];
+    if (get_pcvar_num(g_RandomWeaponsEnabled) || selectedType == RANDOM_SET)
+    {
+        GiveRandomWeapons(playerId);
+        return PLUGIN_HANDLED;
+    }
 
-	rg_give_item(playerId, "weapon_deagle", GT_REPLACE);
-	rg_set_user_bpammo(playerId, WEAPON_DEAGLE, AMMO_COUNT);
+    switch (selectedType)
+    {
+        case AK47_DEAGLE_SET:
+        {
+            rg_give_item(playerId, "weapon_ak47", GT_REPLACE);
+            rg_set_user_bpammo(playerId, WEAPON_AK47, AMMO_COUNT);
+        }
+        case M4A1_DEAGLE_SET:
+        {
+            rg_give_item(playerId, "weapon_m4a1", GT_REPLACE);
+            rg_set_user_bpammo(playerId, WEAPON_M4A1, AMMO_COUNT);
+        }
+        case AWP_DEAGLE_SET:
+        {
+            rg_give_item(playerId, "weapon_awp", GT_REPLACE);
+            rg_set_user_bpammo(playerId, WEAPON_AWP, AMMO_COUNT);
+        }
+    }
 
-	return PLUGIN_HANDLED;
+    rg_give_item(playerId, "weapon_deagle", GT_REPLACE);
+    rg_set_user_bpammo(playerId, WEAPON_DEAGLE, AMMO_COUNT);
+
+    return PLUGIN_HANDLED;
 }
 
 stock GiveWeaponsToAllPlayers()
