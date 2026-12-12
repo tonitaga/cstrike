@@ -5,7 +5,7 @@
 new const PLUGIN[] = "Incomsystem Weapon of Glory";
 new const VERSION[] = "1.0";
 new const AUTHOR[] = "Tonitaga";
-new const DEFAULT_WEAPONS[] = "weapon_p90 weapon_m249 weapon_m3 weapon_scout weapon_famas weapon_deagle weapon_usp";
+new const DEFAULT_WEAPONS[] = "weapon_p90 weapon_m249 weapon_m3 weapon_scout weapon_famas weapon_ump45";
 new const AMMO_COUNT = 210;
 
 #define REARM_TASK 21100
