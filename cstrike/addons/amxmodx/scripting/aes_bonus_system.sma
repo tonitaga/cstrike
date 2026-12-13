@@ -652,6 +652,8 @@ public Format_BonusMenu(id,cmdId)
 
 	if(m != -1)
 	{
+		// Leave room for navigation in the client's limited text-menu buffer.
+		menu_setprop(m, MPROP_PERPAGE, 4);
 		F_Format_NavButtons(id,m);
 		menu_display(id,m);
 	}
