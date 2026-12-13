@@ -192,6 +192,23 @@ public plugin_init()
 	register_cvar("aes", VERSION, FCVAR_SERVER | FCVAR_SPONLY | FCVAR_UNLOGGED);
 }
 
+// Long console commands can be dropped by the engine before AES sees the value.
+LoadLevelCvar(const path[])
+{
+	new file = fopen(path, "rt");
+	if (!file)
+		return;
+
+	new line[1040], name[16], levels[1024];
+	while (fgets(file, line, charsmax(line)))
+	{
+		if (parse(line, name, charsmax(name), levels, charsmax(levels)) >= 2
+			&& equali(name, "aes_level") && levels[0])
+			set_pcvar_string(cvar[CVAR_LEVELS], levels);
+	}
+	fclose(file);
+}
+
 #pragma unused max_exp
 
 //
@@ -202,8 +219,10 @@ public plugin_cfg()
 	new cfg_path[256];
 	get_localinfo("amxx_configsdir", cfg_path, charsmax(cfg_path));
 
-	server_cmd("exec %s/aes/aes.cfg",cfg_path);
+	add(cfg_path, charsmax(cfg_path), "/aes/aes.cfg");
+	server_cmd("exec ^"%s^"", cfg_path);
 	server_exec();
+	LoadLevelCvar(cfg_path);
 
 	// парсим уровни
 	new levels_string[1024],level_str[10];
