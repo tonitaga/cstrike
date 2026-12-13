@@ -104,7 +104,8 @@ public CSGameRules_DeathNotice(const iVictim, const iKiller, pevInflictor){
 
 red_screen_effect(killer)
 {
-	if (!amx_e6a_knife_red_screen_enable)
+	// Let the personal kill flash settings control the killer's screen.
+	if (!amx_e6a_knife_red_screen_enable || LibraryExists("incom_kill_flash", LibType_Library))
 		return;
 
 	if (!is_user_connected(killer))
