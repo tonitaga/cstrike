@@ -13,7 +13,6 @@
 #define PRICE_WEEK 1500
 #define FIRST_PRESTIGE_INDEX 17
 #define MAX_PRESTIGE 100
-#define PRESTIGE_STEP 5
 #define CURRENCY_SUBSCRIPTION_BONUS 25
 
 enum _:BoostType
@@ -126,8 +125,7 @@ bool:IsBoostActive(id, type)
 
 PrestigeBonus(id)
 {
-    new prestige = clamp(aes_get_player_level(id) - FIRST_PRESTIGE_INDEX + 1, 0, MAX_PRESTIGE);
-    return (prestige / PRESTIGE_STEP) * PRESTIGE_STEP;
+    return clamp(aes_get_player_level(id) - FIRST_PRESTIGE_INDEX + 1, 0, MAX_PRESTIGE);
 }
 
 CurrencyBonus(id)
