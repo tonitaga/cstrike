@@ -1322,7 +1322,8 @@ GiftMineTouch(victim, slot)
     new mine = g_Gifts[slot];
     entity_set_int(mine, EV_INT_solid, SOLID_NOT);
     emit_sound(mine, CHAN_ITEM, MINE_EXPLOSION_SOUND, VOL_NORM, ATTN_NORM, 0, PITCH_NORM);
-    ExecuteHamB(Ham_TakeDamage, victim, mine, owner, 9999.0, DMG_BLAST);
+    // C4 damage bypasses the normal player-killed path.
+    ExecuteHamB(Ham_TakeDamage, victim, mine, owner, 9999.0, DMG_GRENADE);
     RemoveGift(slot);
     if (!is_user_alive(victim))
         client_print_color(0, print_team_red, "^4[Новый год]^1 Подарок игрока ^3%s^1 взорвал ^3%s^1.", ownerName, victimName);

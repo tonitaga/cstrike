@@ -55,6 +55,8 @@ new const AMMO_COUNT = 210
 #define DEFAULT_RANDOM_WEAPONS_ENABLED "0"
 
 new g_RespawnEnabled;
+new g_RoundInfinite;
+new g_PreviousRoundRules[256], g_TeamDmRoundRules[256];
 new g_GodmodeTime;
 new g_RespawnTime;
 new g_WeaponsChooseEnabled;
@@ -130,6 +132,8 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	g_RoundInfinite = get_cvar_pointer("mp_round_infinite");
+
 	g_RespawnEnabled       = create_cvar(KEY_ENABLED, DEFAULT_ENABLED, _, "Статус плагина^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
 	g_GodmodeTime          = create_cvar(KEY_GODMODE_TIME, DEFAULT_GODMODE_TIME, _, "Длительность режима бога после возрождения", true, 0.0, true, 10.0);
 	g_RespawnTime          = create_cvar(KEY_RESPAWN_TIME, DEFAULT_RESPAWN_TIME, _, "Задержка респавна после смерти", true, 0.0, true, 10.0);
@@ -143,6 +147,44 @@ public plugin_cfg()
 	hook_cvar_change(g_RandomWeaponsEnabled, "OnRandomWeaponsEnabledChanged");
 
 	AutoExecConfig();
+}
+
+public OnConfigsExecuted()
+{
+    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
+}
+
+public plugin_end()
+{
+    UpdateTeamDmRoundRules(false);
+}
+
+UpdateTeamDmRoundRules(bool:enabled)
+{
+    new current[sizeof g_PreviousRoundRules];
+
+    if (!g_RoundInfinite)
+        return;
+
+    get_pcvar_string(g_RoundInfinite, current, charsmax(current));
+    if (!enabled)
+    {
+        // A later config or admin change takes precedence over our override.
+        if (g_TeamDmRoundRules[0] && equal(current, g_TeamDmRoundRules))
+            set_pcvar_string(g_RoundInfinite, g_PreviousRoundRules);
+        g_TeamDmRoundRules[0] = 0;
+        return;
+    }
+
+    if (get_pcvar_num(g_RoundInfinite) > 0 || contain(current, "f") != -1)
+        return;
+
+    copy(g_PreviousRoundRules, charsmax(g_PreviousRoundRules), current);
+    if (equal(current, "0"))
+        current[0] = 0;
+    copy(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules) - 1, current);
+    add(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules), "f");
+    set_pcvar_string(g_RoundInfinite, g_TeamDmRoundRules);
 }
 
 public plugin_precache()
@@ -169,6 +211,8 @@ public OnAgentChoose(playerId)
 
 public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 {
+	UpdateTeamDmRoundRules(str_to_num(new_value) != 0);
+
 	new oldVal = str_to_num(old_value);
 	new newVal = str_to_num(new_value);
 

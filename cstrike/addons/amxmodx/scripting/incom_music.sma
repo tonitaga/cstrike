@@ -573,32 +573,9 @@ public PollSongRequest()
 
 public pointBonus_RequestSong(playerId)
 {
-    if (!amx_incom_music_request_enable)
-    {
-        client_print_color(playerId, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "REQUEST_DISABLED");
-        return false;
-    }
-
-    if (WaveActive() || g_DeferredLegacyPath[0])
-    {
-        client_print_color(playerId, print_team_default, "^4[Музыка]^1 Сейчас играет волна или ожидается заказанная песня.");
-        return false;
-    }
-
-    if (IsSongAlreadyRequested())
-    {
-        client_print_color(playerId, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "SOUND_NOT_AVAILABLE", g_SongRequestCounter);
-        return false;
-    }
-
-    if (IsSongRequestMenuOnHud())
-    {
-        client_print_color(playerId, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "SOMEONE_SELECTING_SOUND");
-        return false;
-    }
-
-    ShowMusicRequestMenu(playerId);
-    return true;
+    ShowCatalogMenu(playerId);
+    // AES treats a true return as a completed purchase.
+    return false;
 }
 
 stock MakeInactiveMenuCanceler(playerId, Float:timeout)

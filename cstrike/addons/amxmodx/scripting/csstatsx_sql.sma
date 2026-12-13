@@ -7,6 +7,7 @@
 #include <sqlx>
 
 #define REAPI
+new bool:g_GiftDeathCounted[33]
 
 #if !defined REAPI
 	#include <hamsandwich>
@@ -797,6 +798,7 @@ public plugin_init()
 	RegisterHam(Ham_Spawn,"player","HamHook_PlayerSpawn",true)
 	#else
 	RegisterHookChain(RG_CBasePlayer_Spawn, "RGHook_PlayerSpawn", true)
+	RegisterHookChain(RG_CSGameRules_PlayerKilled, "RGHook_GiftPlayerKilled")
 	#endif
 	
 	// credits to ConnorMcLeod (https://forums.alliedmods.net/showpost.php?p=1725505&postcount=49)
@@ -1527,6 +1529,7 @@ public plugin_end()
 */
 public client_putinserver(id)
 {
+	g_GiftDeathCounted[id] = false
 	// ждем начала работы с БД
 	if(!is_ready)
 	{
@@ -1566,8 +1569,22 @@ public HamHook_PlayerSpawn(id)
 public RGHook_PlayerSpawn(id)
 #endif
 {
+	g_GiftDeathCounted[id] = false
 	reset_user_wstats(id)
 }
+
+#if defined REAPI
+public RGHook_GiftPlayerKilled(victim, killer, inflictor)
+{
+	if(inflictor <= MaxClients || !pev_valid(inflictor) || !FClassnameIs(inflictor, "incom_newyear_gift"))
+		return HC_CONTINUE
+
+	// The mine is removed before the HUD Damage message can resolve its owner.
+	g_GiftDeathCounted[victim] = true
+	Stats_SaveKill(is_user_connected(killer) ? killer : 0, victim, CSW_HEGRENADE, 0)
+	return HC_CONTINUE
+}
+#endif
 
 //
 // Shots registration
@@ -1592,6 +1609,8 @@ public EventHook_Damage(player)
 	static weapon_id,last_hit,attacker,bool:alive
 	attacker = get_user_attacker(player,weapon_id,last_hit)
 	alive = (is_user_alive(player) ? true : false)
+	if(!alive && g_GiftDeathCounted[player])
+		return PLUGIN_CONTINUE
 	
 	if(!is_user_connected(attacker)) {
 		

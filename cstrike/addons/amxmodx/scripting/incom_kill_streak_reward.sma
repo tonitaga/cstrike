@@ -2,6 +2,7 @@
 #include <amxmisc>
 #include <string>
 #include <reapi>
+#include <cstrike>
 #include <file>
 #include <sqlx>
 #include <incom_tokens>
@@ -43,6 +44,7 @@ new       amx_incom_kill_streak_reward_block_health_on_knife_maps;
 
 ///> Серия убийств игроков
 new g_Kills[33] = { 0, ... };
+new g_TeamDmEnabled;
 new g_MaxKills[33] = { 0, ... };
 
 enum _:StreakReward
@@ -108,6 +110,9 @@ public plugin_init()
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 
 	register_event("DeathMsg", "HandleDeathEvent", "a");
+	RegisterHookChain(RG_CBasePlayer_AddAccount, "OnTeamDmAddAccount");
+	RegisterHookChain(RG_CBasePlayer_Spawn, "OnTeamDmSpawn", true);
+	RegisterHookChain(RG_CBasePlayer_Killed, "OnTeamDmKilled", true);
 
 	register_clcmd(MAP_STREAK_COMMAND_SAY, "OnMapStreakCommand")
 	register_clcmd(MAP_STREAK_COMMAND_SAY_TEAM, "OnMapStreakCommand")
@@ -223,22 +228,82 @@ public NotifyAboutKillStreakCommands()
 	client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_KILLSTREAK", LANG_PLAYER, "KILLSTREAK_NOTIFY", MAP_STREAK_COMMAND, TOP_STREAK_COMMAND);
 }
 
+public OnConfigsExecuted()
+{
+    g_TeamDmEnabled = get_cvar_pointer("amx_incom_respawn_enable");
+    if (g_TeamDmEnabled)
+    {
+        hook_cvar_change(g_TeamDmEnabled, "OnTeamDmChanged");
+        SyncTeamDmMoney();
+    }
+}
+
+public OnTeamDmChanged(cvar, const oldValue[], const newValue[])
+{
+    SyncTeamDmMoney();
+}
+
+bool:IsTeamDm()
+{
+    return g_TeamDmEnabled != 0 && get_pcvar_num(g_TeamDmEnabled) != 0;
+}
+
+bool:IsHumanPlayer(id)
+{
+    return id >= 1 && id <= MaxClients && is_user_connected(id)
+        && !is_user_bot(id) && !is_user_hltv(id);
+}
+
+SyncTeamDmMoney()
+{
+    if (!IsTeamDm())
+        return;
+
+    for (new id = 1; id <= MaxClients; id++)
+        if (IsHumanPlayer(id))
+            cs_set_user_money(id, g_Kills[id], 0);
+}
+
+public OnTeamDmAddAccount(id)
+{
+    return IsTeamDm() && IsHumanPlayer(id) ? HC_SUPERCEDE : HC_CONTINUE;
+}
+
+public OnTeamDmSpawn(id)
+{
+    if (IsTeamDm() && IsHumanPlayer(id))
+        cs_set_user_money(id, g_Kills[id], 0);
+}
+
+public OnTeamDmKilled(id)
+{
+    if (!IsTeamDm() || !IsHumanPlayer(id))
+        return;
+
+    // Some engine deaths, such as the map C4 blast, do not emit DeathMsg.
+    if (g_Kills[id] && amx_incom_kill_streak_enable)
+        SavePlayerKillStreak(id);
+    ResetKillStreak(id);
+    cs_set_user_money(id, 0, 0);
+}
+
 public HandleDeathEvent()
 {
 	new victimId = read_data(2);
 	remove_task(TASK_STREAK_ITEMS + victimId);
-	if (!amx_incom_kill_streak_enable)
+	if (!amx_incom_kill_streak_enable && !IsTeamDm())
 	{
 		ResetKillStreak(victimId);
 		return;
 	}
 
 	new killerId = read_data(1);
-	SavePlayerKillStreak(victimId);
+	if (amx_incom_kill_streak_enable)
+		SavePlayerKillStreak(victimId);
 	ResetKillStreak(victimId);
 
 	if (killerId < 1 || killerId > MaxClients || killerId == victimId || !is_user_alive(killerId)
-		|| is_user_bot(killerId) || is_user_bot(victimId) || is_user_hltv(victimId))
+		|| !IsHumanPlayer(killerId) || !IsHumanPlayer(victimId))
 		return;
 
 	new TeamName:killerTeam = get_member(killerId, m_iTeam);
@@ -248,7 +313,10 @@ public HandleDeathEvent()
 		return;
 
 	IncreaseKillStreak(killerId);
-	RewardKillStreak(killerId, GetKillStreak(killerId));
+	if (IsTeamDm())
+		cs_set_user_money(killerId, GetKillStreak(killerId));
+	if (amx_incom_kill_streak_enable)
+		RewardKillStreak(killerId, GetKillStreak(killerId));
 }
 
 stock RewardKillStreak(playerId, kills)
