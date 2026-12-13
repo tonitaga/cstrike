@@ -235,10 +235,8 @@ public changePlayerModel(id)
 
 	if (amx_random_models_enable && g_CurrentRandomModelsCount < amx_random_models_max_players)
 	{
-		if (random_num(1, 100) <= amx_random_models_chance)
+		if (random_num(1, 100) <= amx_random_models_chance && setRandomModel(id))
 		{
-			setRandomModel(id);
-
 			new teamDeathmatchEnabled = get_cvar_num("amx_incom_respawn_enable");
 
 			// В режиме TeamDM не печатаем информацию о случайных моделях, чтобы не спамить в чат
@@ -261,17 +259,26 @@ public changePlayerModel(id)
 	}
 }
 
-public setRandomModel(id)
+bool:setRandomModel(id)
 {
 	if (g_PrecacheRandomModelsCount == 0)
-		return;
+		return false;
+
+	new team = get_pdata_int(id, 114);
+	if (team != 1 && team != 2)
+		return false;
 	
 	new random_index = random(g_PrecacheRandomModelsCount);
 	new modelPair[RandomModelPair];
 	ArrayGetArray(g_PrecacheRandomModels, random_index, modelPair);
+
+	new modelIndex = team == 1 ? MODEL_T : MODEL_CT;
+	if (equali(g_szPlayerModel[id][team], modelPair[modelIndex]))
+		return false;
 	
 	copy(g_szPlayerModel[id][1], charsmax(g_szPlayerModel[][]), modelPair[MODEL_T]);
 	copy(g_szPlayerModel[id][2], charsmax(g_szPlayerModel[][]), modelPair[MODEL_CT]);
+	return true;
 }
 
 public applyPlayerModel(id)
