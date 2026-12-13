@@ -151,12 +151,22 @@ public plugin_cfg()
 	hook_cvar_change(g_RespawnEnabled,       "OnRespawnEnabledChanged");
 	hook_cvar_change(g_RandomWeaponsEnabled, "OnRandomWeaponsEnabledChanged");
 
-	AutoExecConfig();
+	server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_respawn.cfg^"");
+	server_exec();
 }
 
 public OnConfigsExecuted()
 {
-    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
+    new mapName[64];
+    get_mapname(mapName, charsmax(mapName));
+    new bool:enabled = !equali(mapName, "de_", 3) && !equali(mapName, "cs_", 3);
+
+    set_pcvar_num(g_RespawnEnabled, enabled ? 1 : 0);
+    UpdateTeamDmRoundRules(enabled);
+
+    // These plugins reload their own defaults even if TeamDM stays enabled across maps.
+    if (enabled)
+        ApplyTeamDmCompanionSettings();
 }
 
 public plugin_end()
@@ -223,9 +233,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 
 	if (oldVal == 0 && newVal == 1)
 	{
-		set_cvar_num("amx_incom_weapons_delete_enable", 1);
-		set_cvar_num("amx_incom_kill_streak_reward_enable", 1);
-		set_cvar_float("amx_incom_weapons_delete_time", 5.0);
+		ApplyTeamDmCompanionSettings();
 		set_cvar_float("amx_incom_respawn_time", 1.0);
 
 		client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "TEAM_DM_ENABLE");
@@ -259,6 +267,13 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 		client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "TEAM_DM_DISABLE");
 		server_cmd("sv_restart 1");
 	}
+}
+
+ApplyTeamDmCompanionSettings()
+{
+    set_cvar_num("amx_incom_weapons_delete_enable", 1);
+    set_cvar_num("amx_incom_kill_streak_reward_enable", 1);
+    set_cvar_float("amx_incom_weapons_delete_time", 5.0);
 }
 
 public OnRandomWeaponsEnabledChanged(cvar, const old_value[], const new_value[])

@@ -298,9 +298,10 @@ public roundBonus_GiveArmor(id,cnt)
 
 public roundBonus_GiveHP(id,cnt)
 {
-	if (!IsRoundBonusDisabled())
+	if (!IsRoundBonusDisabled() && GiveHP(id,cnt))
 	{
-		GiveHP(id,cnt);
+		// The spawn bonus also raises the cap used by the engine's healing routines.
+		set_entvar(id, var_max_health, Float:get_entvar(id, var_max_health) + float(cnt));
 	}
 }
 

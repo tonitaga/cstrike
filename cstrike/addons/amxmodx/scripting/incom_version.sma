@@ -3,7 +3,7 @@
 #include <cromchat>
 
 new const PLUGIN[]  = "Incomsystem version";
-new const VERSION[] = "0.23.0";
+new const VERSION[] = "0.23.1";
 new const AUTHOR[]  = "Tonitaga"
 
 #define KEY_ENABLE     "amx_incom_version_enable"

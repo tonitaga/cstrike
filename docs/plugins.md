@@ -81,7 +81,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_random_health.amxx` | Случайное HP | `amx_incom_random_health_*` |
 | `incom_damage_control.amxx` | Контроль урона + подписка «+УРОН» | `amx_incom_damage_control_*` |
 | `incom_kill_streak_reward.amxx` | Награды за серии убийств | `configs/incom_kill_streak_reward.ini` (серии → предметы/HP) |
-| `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES | — |
+| `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | — |
 | `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
 | `better_smoke.amxx` | Улучшенный дым | `amx_smokegren_*` (цвет, время жизни) |
@@ -97,6 +97,10 @@ BarTime как при разминировании; рядом в HUD вывод
 | `in_game_ads.amxx` | Баннеры на картах | `configs/in_game_ads/` |
 | `random_models` (`amx_random_models_*`) | Случайные модели игроков | `configs/random_models.ini` |
 | `custom_models.amxx` + `configs/custom_models.ini` | Персональные модели (IP/SteamID/флаг) | — |
+
+На картах `de_*` и `cs_*` TeamDM стартует выключенным, на остальных включается
+автоматически. Во время карты режим можно переключить через
+`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`.
 
 При включении TeamDM плагин добавляет флаг `f` к `mp_round_infinite`.
 Раунд продолжается после гибели последнего игрока команды, и игрок может

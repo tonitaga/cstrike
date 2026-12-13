@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.1]
+
+### TeamDM
+
+- TeamDM автоматически включается на картах без префикса `de_` или `cs_`. На картах с этими префиксами режим можно включить вручную.
+
+### Лечение
+
+- Граната «Хилка» учитывает максимум здоровья с бонусом AES за спавн.
+
 ## [0.23.0]
 
 ### Меню сервера и версия
