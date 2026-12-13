@@ -10,10 +10,25 @@ new const AMMO_COUNT = 210;
 
 #define REARM_TASK 21100
 
+enum _:SavedWeapon
+{
+    WeaponIdType:SavedId,
+    SavedClip,
+    SavedAmmo
+};
+
+new const InventorySlotType:GLORY_SLOTS[] = { PRIMARY_WEAPON_SLOT, PISTOL_SLOT };
+
 new g_Enable, g_Interval, g_Duration, g_Chance, g_WeaponList;
 new WeaponIdType:g_Weapons[_:WEAPON_P90 + 1], g_WeaponCount;
 new WeaponIdType:g_Weapon, WeaponIdType:g_PreviousWeapon;
 new g_WeaponName[32];
+new g_MapName[64];
+new bool:g_MapBlocked;
+new bool:g_UsesMapWeapons;
+new bool:g_InMapSpawnEquip[MAX_PLAYERS + 1];
+new bool:g_SavedShield[MAX_PLAYERS + 1];
+new g_SavedWeapons[MAX_PLAYERS + 1][sizeof GLORY_SLOTS][SavedWeapon];
 new Float:g_LastRoll, Float:g_EndAt;
 
 public plugin_natives()
@@ -35,6 +50,7 @@ public NativeBlocksWeapon(plugin, params)
 public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR);
+    RegisterHookChain(RG_CBasePlayer_OnSpawnEquip, "OnSpawnEquipPre");
     RegisterHookChain(RG_CBasePlayer_OnSpawnEquip, "OnSpawnEquip", true);
     RegisterHookChain(RG_CSGameRules_CanHavePlayerItem, "OnAcquireItem");
     RegisterHookChain(RG_CBasePlayer_AddPlayerItem, "OnAcquireItem");
@@ -50,12 +66,23 @@ public plugin_cfg()
     g_Duration = register_cvar("amx_incom_weapon_glory_duration", "60");
     g_Chance = register_cvar("amx_incom_weapon_glory_chance", "5");
     g_WeaponList = register_cvar("amx_incom_weapon_glory_weapons", DEFAULT_WEAPONS);
+    get_mapname(g_MapName, charsmax(g_MapName));
+    register_srvcmd("amx_incom_weapon_glory_block_map", "BlockGloryMap");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_weapon_glory.cfg^"");
     server_exec();
     LoadWeapons();
     hook_cvar_change(g_WeaponList, "OnWeaponListChanged");
     g_LastRoll = get_gametime();
     set_task(0.25, "CheckGlory", .flags = "b");
+}
+
+public BlockGloryMap()
+{
+    new part[64];
+    read_argv(1, part, charsmax(part));
+    trim(part);
+    if (part[0] && containi(g_MapName, part) >= 0)
+        g_MapBlocked = true;
 }
 
 public OnWeaponListChanged(cvar, const oldValue[], const newValue[])
@@ -122,7 +149,7 @@ public CheckGlory()
     new interval = clamp(get_pcvar_num(g_Interval), 0, 3600);
     new players[MAX_PLAYERS], count, chance;
 
-    if (!get_pcvar_num(g_Enable) || !interval || !incom_respawn_glory_allowed())
+    if (g_MapBlocked || !get_pcvar_num(g_Enable) || !interval || !incom_respawn_glory_allowed())
     {
         StopGlory();
         g_LastRoll = now;
@@ -166,13 +193,18 @@ StartGlory(const players[], count, Float:now)
 
     g_Weapon = g_Weapons[index];
     g_PreviousWeapon = g_Weapon;
+    g_UsesMapWeapons = incom_respawn_glory_uses_map_weapons();
     g_EndAt = now + float(duration);
     get_weaponname(_:g_Weapon, g_WeaponName, charsmax(g_WeaponName));
     copy(label, charsmax(label), g_WeaponName[7]);
     strtoupper(label);
 
     for (new i; i < count; i++)
+    {
+        if (g_UsesMapWeapons)
+            SaveMapWeapons(players[i]);
         EquipGloryWeapon(players[i]);
+    }
     client_print_color(0, print_team_default, "^4[Оружие славы]^1 На ^3%d сек.^1 всем выдано оружие ^3%s^1.", duration, label);
 }
 
@@ -185,7 +217,11 @@ StopGlory()
     g_Weapon = WEAPON_NONE;
     get_players(players, count, "ah");
     for (new i; i < count; i++)
+    {
         rg_remove_item(players[i], g_WeaponName, true);
+        if (g_UsesMapWeapons)
+            RestoreMapWeapons(players[i]);
+    }
 
     incom_respawn_set_glory_override(false);
     client_print_color(0, print_team_default, "^4[Оружие славы]^1 Режим завершён.");
@@ -196,10 +232,63 @@ public plugin_pause()
     StopGlory();
 }
 
+public OnSpawnEquipPre(id)
+{
+    // Let the map supply its normal gear so it can be restored after the event.
+    g_InMapSpawnEquip[id] = g_Weapon != WEAPON_NONE && g_UsesMapWeapons;
+}
+
 public OnSpawnEquip(id)
 {
+    new bool:saveMapWeapons = g_InMapSpawnEquip[id];
+    g_InMapSpawnEquip[id] = false;
     if (g_Weapon != WEAPON_NONE && is_user_alive(id))
+    {
+        if (saveMapWeapons)
+            SaveMapWeapons(id, true);
         EquipGloryWeapon(id);
+    }
+}
+
+SaveMapWeapons(id, bool:fromSpawn = false)
+{
+    new item;
+    new WeaponIdType:weapon;
+
+    g_SavedShield[id] = get_member(id, m_bOwnsShield) != 0;
+    for (new i; i < sizeof GLORY_SLOTS; i++)
+    {
+        item = get_member(id, m_rgpPlayerItems, GLORY_SLOTS[i]);
+        weapon = item > 0 ? (WeaponIdType:get_member(item, m_iId)) : WEAPON_NONE;
+        if (fromSpawn && weapon == g_Weapon && get_member(id, m_bNotKilled))
+            continue;
+
+        g_SavedWeapons[id][i][SavedId] = weapon;
+        if (weapon == WEAPON_NONE)
+            continue;
+        g_SavedWeapons[id][i][SavedClip] = get_member(item, m_Weapon_iClip);
+        g_SavedWeapons[id][i][SavedAmmo] = rg_get_user_bpammo(id, weapon);
+    }
+}
+
+RestoreMapWeapons(id)
+{
+    new name[32], item;
+    new WeaponIdType:weapon;
+
+    if (g_SavedShield[id])
+        rg_give_shield(id, false);
+    for (new i; i < sizeof GLORY_SLOTS; i++)
+    {
+        weapon = g_SavedWeapons[id][i][SavedId];
+        if (weapon == WEAPON_NONE || !get_weaponname(_:weapon, name, charsmax(name)))
+            continue;
+        item = rg_give_item(id, name);
+        if (item <= 0)
+            continue;
+        set_member(item, m_Weapon_iClip, g_SavedWeapons[id][i][SavedClip]);
+        rg_set_user_bpammo(id, weapon, g_SavedWeapons[id][i][SavedAmmo]);
+    }
 }
 
 EquipGloryWeapon(id)
@@ -220,7 +309,7 @@ EquipGloryWeapon(id)
 
 public OnAcquireItem(id, item)
 {
-    if (g_Weapon == WEAPON_NONE || item <= 0)
+    if (g_Weapon == WEAPON_NONE || g_InMapSpawnEquip[id] || item <= 0)
         return HC_CONTINUE;
 
     new WeaponIdType:weapon = get_member(item, m_iId);
@@ -246,7 +335,7 @@ public OnBuyWeapon(id, WeaponIdType:weapon)
 
 public OnGiveShield(id)
 {
-    if (g_Weapon == WEAPON_NONE)
+    if (g_Weapon == WEAPON_NONE || g_InMapSpawnEquip[id])
         return HC_CONTINUE;
 
     ScheduleRearm(id);
@@ -292,4 +381,8 @@ public RearmPlayer(taskId)
 public client_disconnected(id)
 {
     remove_task(REARM_TASK + id);
+    g_InMapSpawnEquip[id] = false;
+    g_SavedShield[id] = false;
+    for (new i; i < sizeof GLORY_SLOTS; i++)
+        g_SavedWeapons[id][i][SavedId] = WEAPON_NONE;
 }

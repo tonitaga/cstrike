@@ -296,6 +296,7 @@ QuestCredit(id, const key[], weapon, &balance, cases[sizeof CASE_TYPES][CASE_STO
             new awarded;
             while (awarded < caseCount && QueueGiftCase(CASE_EVENT_NEW_YEAR, cases) >= 0)
                 awarded++;
+            reward = incom_boost_increase_reward(id, reward);
             reward += (caseCount - awarded) * 60;
             new total = GiftAddBalance(balance, reward);
             questState[period][QUEST_PAID] |= 1 << slot;

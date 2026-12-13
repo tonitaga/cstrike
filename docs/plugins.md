@@ -14,6 +14,7 @@
 | `incom_case_stats.amxx` | Lifetime-статистика кейсов и валют (`/stats-case`) | — |
 | `incom_currency_admin.amxx` | `amx_currency` — управление балансами | см. [currency-admin.md](./currency-admin.md) |
 | `incom_boost.amxx` | УСИЛИТЕЛЬ +25% к снежинкам/жетонам (подписка за AES очки) | cvar `amx_incom_boost_enable` (в `configs/incom_boost.cfg`) |
+| `incom_boost.amxx` | VIP-ускоритель опыта AES +50% | cvar `amx_incom_xp_boost_enable` (в `configs/incom_boost.cfg`) |
 | `incom_newyear_tree.amxx` | Ёлка желаний рядом со спавнами CT и T | `configs/incom_tree.cfg` |
 | `incom_snow.amxx` | Снег с автоматической настройкой интенсивности при входе | `configs/plugins/plugin-incom_snow.cfg`, `incom_snow_intensity` (0–3, по умолчанию 3) |
 
@@ -28,12 +29,14 @@
 неделя — 1500, пробная 3 дня — бесплатно один раз) и из `/menu` → «Магазин»
 → «Подписки» → «УСИЛИТЕЛЬ ВАЛЮТЫ». Там доступны `/boosttrial`,
 `/boostmap` (200), `/boostweek` (1500); очки списываются только при успешной
-активации. Команды: `/boost` (статус), `/boostinfo` (условия). Усиливает
-начисления за убийства, подарки, ёлку и серии убийств; продажа скинов,
-дубликаты и апгрейд не усиливаются. Название универсальное — усилитель
-действует на все валюты сервера (снежинки, жетоны и будущие). Плагины
-начислений получают готовую сумму через `incom_boost_increase_reward(id, reward)`
-(`include/incom_boost.inc`) — процент усиления скрыт внутри плагина.
+активации. Команда `/boost` показывает статус и общий бонус. Подписка
+добавляет 25 процентных пунктов к бонусу престижа на награды за убийства,
+подарки, ёлку, серии и задания. Для маленьких выплат дробная часть бонуса
+определяет шанс получить дополнительную единицу валюты. Начисления проходят
+через `incom_boost_increase_reward(id, reward)` из `include/incom_boost.inc`.
+
+VIP-ускоритель опыта доступен там же. Он действует независимо от усилителя
+валюты и даёт +50% к заработанному XP AES по тем же ценам.
 
 ### Ёлка желаний
 
@@ -83,7 +86,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
 | `better_smoke.amxx` | Улучшенный дым | `amx_smokegren_*` (цвет, время жизни) |
 | `team_grenade_trail.amxx` | Трассеры гранат по командам | `amx_grentrail_*` |
-| `advanced_vampire.amxx` | Вампиризм | `configs/advanced_vampire_access.ini` |
+| `advanced_vampire.amxx` | Вампиризм за убийство соперника-человека | `configs/advanced_vampire_access.ini` |
 | `e6a_knife.amxx`, `e6a_bhop.amxx` | Сильные удары ножом / Bhop-режим на время `amx_e6a_bhop_timer` через границы раундов. Во время музыкальной волны запуск проверяется каждые 5 секунд | `amx_e6a_*` |
 | `reapi_parachute.amxx` | Парашют | — |
 | `amx_damager.amxx` | Показ урона | `amx_damager_*` |
@@ -110,11 +113,12 @@ BarTime как при разминировании; рядом в HUD вывод
 
 | Cvar | По умолчанию | Назначение |
 |---|---|---|
-| `amx_incom_weapon_glory_enable` | 1 | Включает событие в TeamDM на картах с обычной выдачей комплектов |
+| `amx_incom_weapon_glory_enable` | 1 | Включает событие в TeamDM |
 | `amx_incom_weapon_glory_interval` | 120 | Интервал проверки в секундах. 0 отключает событие |
 | `amx_incom_weapon_glory_chance` | 5 | Шанс запуска при проверке в процентах |
 | `amx_incom_weapon_glory_duration` | 60 | Длительность события в секундах |
 | `amx_incom_weapon_glory_weapons` | P90, M249, M3, Scout, FAMAS, UMP45 | Классы огнестрельного оружия через пробел |
+| `amx_incom_weapon_glory_block_map` | `35hp`, `awp`, `usp`, `deagle` | Отдельная строка на каждую подстроку названия карты, где событие пропускается |
 
 Один случайный ствол сразу заменяет основное и дополнительное оружие у
 всех живых игроков. Возрождающиеся игроки получают то же оружие. При выдаче

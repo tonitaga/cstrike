@@ -77,12 +77,18 @@ public plugin_natives()
 {
     register_library("incom_respawn");
     register_native("incom_respawn_glory_allowed", "NativeGloryAllowed");
+    register_native("incom_respawn_glory_uses_map_weapons", "NativeGloryUsesMapWeapons");
     register_native("incom_respawn_set_glory_override", "NativeSetGloryOverride");
 }
 
 public NativeGloryAllowed(plugin, params)
 {
     return GloryAllowed();
+}
+
+public NativeGloryUsesMapWeapons(plugin, params)
+{
+    return IsWeaponsChooseBlockedByMap();
 }
 
 public NativeSetGloryOverride(plugin, params)
@@ -102,8 +108,7 @@ public NativeSetGloryOverride(plugin, params)
 
 bool:GloryAllowed()
 {
-    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0
-        && !IsWeaponsChooseBlockedByMap();
+    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0;
 }
 
 ShowGloryWeaponsMessage(id)

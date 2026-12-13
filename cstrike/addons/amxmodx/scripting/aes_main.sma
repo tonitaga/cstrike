@@ -7,6 +7,8 @@
 #include <aes_v>
 #include <sqlx>
 
+native bool:incom_xp_boost_active(id);
+
 #define PLUGIN "Advanced Experience System"
 #define VERSION "0.5.9 [REAPI]"
 #define AUTHOR "serfreeman1337/sonyx"
@@ -204,7 +206,7 @@ public plugin_cfg()
 	server_exec();
 
 	// парсим уровни
-	new levels_string[512],level_str[10];
+	new levels_string[1024],level_str[10];
 	get_pcvar_string(cvar[CVAR_LEVELS],levels_string,charsmax(levels_string));
 	levels_list = ArrayCreate(1);
 
@@ -543,9 +545,15 @@ public client_infochanged(id)
 //
 Player_SetExp(id,Float:new_exp,bool:no_forward = false,bool:force = false)
 {
+	new Float:old_exp = player_data[id][PLAYER_EXP];
+
 	// статистика на паузе
 	if(get_pcvar_num(cvar[CVAR_PAUSE]) && !force)
 		return AES_RT_NO;
+
+	if (!force && !no_forward && !is_by_stats && new_exp > old_exp
+		&& LibraryExists("incom_boost", LibType_Library) && incom_xp_boost_active(id))
+		new_exp += (new_exp - old_exp) * 0.5;
 
 	// опыт не может быть отрицательным
 	if(new_exp < 0.0)
@@ -1070,6 +1078,7 @@ if (!(0 < %1 <= MaxClients)) \
 
 public plugin_natives()
 {
+	set_native_filter("FilterOptionalXpBoost");
 	register_library("aes");
 
 	register_native("aes_set_player_exp","_aes_set_player_exp",true);
@@ -1192,6 +1201,11 @@ public _aes_find_stats_thread(plugin_id,params)
 	SQL_ThreadQuery(sql,"SQL_Handler",query,sql_data,4 + stats_size);
 
 	return true;
+}
+
+public FilterOptionalXpBoost(const name[], index, trap)
+{
+    return !trap && equal(name, "incom_xp_boost_active") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 public _aes_set_player_exp(id,Float:exp,bool:no_forward,bool:force)

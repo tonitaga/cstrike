@@ -359,7 +359,8 @@ CalculateAmxxAccess(pPlayer) {
 }
 
 public CBasePlayer_Killed_Post(pVictim, pKiller, iGibType) {
-	if(!g_eCvar[CVAR__ENABLED] || pVictim == pKiller || !is_user_alive(pKiller) || !is_user_connected(pVictim) || get_member(pVictim, m_bKilledByBomb) || IsTeamMateKill(pVictim, pKiller)) {
+	if(!g_eCvar[CVAR__ENABLED] || pVictim == pKiller || !is_user_alive(pKiller) || !is_user_connected(pVictim)
+		|| is_user_bot(pVictim) || is_user_hltv(pVictim) || get_member(pVictim, m_bKilledByBomb) || IsTeamMateKill(pVictim, pKiller)) {
 		return
 	}
 
