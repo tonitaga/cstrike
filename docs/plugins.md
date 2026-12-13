@@ -73,6 +73,7 @@ BarTime как при разминировании; рядом в HUD вывод
 |---|---|---|
 | `incom_respawn.amxx` | Возрождение после смерти (TDM) | `amx_incom_respawn_enable 1/0` |
 | `incom_side_swap.amxx` | Автоматическая смена сторон на `de_*` и `cs_*` | `amx_incom_side_swap_rounds` |
+| `incom_kill_flash.amxx` | Личная полупрозрачная вспышка после убийства соперника, включая убийства ножом | `/menu` → «Ещё» → «Вспышка за убийство» |
 | `incom_weapon_glory.amxx` | «Оружие славы» в TeamDM | `amx_incom_weapon_glory_*` |
 | `weapons_replacement.amxx` + `configs/weapons_replacement.ini` | Замена моделей оружия | — |
 | `weaponstate_remember.amxx` | Запоминает state оружия | — |

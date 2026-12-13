@@ -27,6 +27,17 @@ new g_Votes[MAX_PLAYERS + 1];
 new bool:g_Presented[MAX_PLAYERS + 1], bool:g_Darkened[MAX_PLAYERS + 1];
 new bool:g_HeadsOnly;
 
+public plugin_natives()
+{
+    register_library("incom_teamdm_shooting");
+    register_native("incom_teamdm_shooting_vote_active", "NativeShootingVoteActive");
+}
+
+public NativeShootingVoteActive(plugin, params)
+{
+    return IsShootingVoteActive();
+}
+
 public plugin_precache()
 {
     for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
