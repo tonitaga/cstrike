@@ -15,6 +15,7 @@
 | `incom_currency_admin.amxx` | `amx_currency` — управление балансами | см. [currency-admin.md](./currency-admin.md) |
 | `incom_boost.amxx` | УСИЛИТЕЛЬ +25% к снежинкам/жетонам (подписка за AES очки) | cvar `amx_incom_boost_enable` (в `configs/incom_boost.cfg`) |
 | `incom_newyear_tree.amxx` | Ёлка желаний рядом со спавнами CT и T | `configs/incom_tree.cfg` |
+| `incom_snow.amxx` | Снег с автоматической настройкой интенсивности при входе | `configs/plugins/plugin-incom_snow.cfg`, `incom_snow_intensity` (0–3, по умолчанию 3) |
 
 Точки появления подарков: `configs/incom_gift_points/<карта>.ini`
 (`amx_gift_add` / `amx_gift_remove`).
