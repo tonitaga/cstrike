@@ -2532,17 +2532,19 @@ public OpenCaseQuantity(id, menu, item)
         if (!SyncSnowflakeVault())
             return PLUGIN_HANDLED;
     }
-    new legendary, knives;
+    new legendary, knives, groups[CASE_STOCK_MAX];
     for (new i; i < count; i++)
     {
         new reward = g_RevealReward[id][i];
+        groups[i] = CaseRewardGroup(reward);
         if (GiftSkinRarity(reward) == CASE_RARITY_LEGENDARY)
             legendary++;
         if (GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY)
             knives++;
     }
-    incom_case_stats_add(id, count, tokens ? 0 : balance - originalBalance,
-                         tokens ? balance - originalBalance : 0, legendary, knives);
+    incom_case_stats_record_openings(id, count, tokens ? 0 : balance - originalBalance,
+        tokens ? balance - originalBalance : 0, legendary, knives,
+        g_RevealReward[id], groups, g_RevealCredit[id], tokens);
     g_RevealCount[id] = count;
     g_RevealFast[id] = fast;
     StartCaseReveal(id, type, balance);
@@ -3085,6 +3087,57 @@ public SelectUpgradeMultiplier(id, menu, item)
     }
     if (index < 0)
         return PLUGIN_HANDLED;
+    return TryInventoryUpgrade(id, index, false);
+}
+
+bool:NeedsProtectedSkinConfirmation(skin)
+{
+    return skin >= 0 && skin < GIFT_COLLECTION_SIZE
+        && (GiftSkinWeapon(skin) == CASE_WEAPON_BUTTERFLY || GiftSkinRarity(skin) == CASE_RARITY_LEGENDARY);
+}
+
+ShowUpgradeConfirmation(id, skin, currency, stake, index)
+{
+    new title[240], label[24], unit[12], multiplier[8], chance[12], info[20];
+    g_UpgradeStake[id] = stake;
+    SkinWeaponLabel(skin, label, charsmax(label));
+    UpgradeCurrencyUnit(currency, unit, charsmax(unit));
+    UpgradeMultiplierLabel(index, multiplier, charsmax(multiplier));
+    UpgradeChanceLabel(index, chance, charsmax(chance));
+    formatex(title, charsmax(title),
+             "\yПодтверждение апгрейда^n\w%s%s%s^nСтавка: \y%d %s^n\wМножитель: \y%s \w| Шанс: \y%s^n\rПри неудаче скин будет потерян.",
+             label, label[0] ? " · " : "", g_SkinNames[skin], stake, unit, multiplier, chance);
+    formatex(info, charsmax(info), "%d %d", skin, index);
+    new menu = CreateWinterMenu(title, "SelectUpgradeConfirmation");
+    menu_additem(menu, "\wНазад", "back");
+    if (index == 1)
+        menu_addblank2(menu);
+    menu_additem(menu, "\yЗапустить апгрейд", info);
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectUpgradeConfirmation(id, menu, item)
+{
+    new info[20], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return ShowUpgradeMultipliers(id);
+
+    new separator = contain(info, " ");
+    if (separator < 0 || str_to_num(info) != g_UpgradeSkin[id])
+        return ShowUpgradeMultipliers(id);
+    new index = str_to_num(info[separator + 1]);
+    if (index < 0 || index >= UPGRADE_MULTIPLIER_COUNT)
+        return ShowUpgradeMultipliers(id);
+    return TryInventoryUpgrade(id, index, true);
+}
+
+TryInventoryUpgrade(id, index, bool:confirmed)
+{
     if (g_Upgrading[id])
     {
         client_print_color(id, print_team_red, "^4[Апгрейд]^1 Дождись окончания ^3текущей рулетки^1.");
@@ -3103,9 +3156,13 @@ public SelectUpgradeMultiplier(id, menu, item)
     }
 
     new stake = InventorySaleValue(skin);
+    if (stake <= 0)
+        return ShowUpgradeMultipliers(id);
     new win = UpgradeWinAmount(stake, index);
     if (win > UpgradeBalanceRoom(currency, key, balance))
         return ShowUpgradeMultipliers(id);
+    if (NeedsProtectedSkinConfirmation(skin) && (!confirmed || stake != g_UpgradeStake[id]))
+        return ShowUpgradeConfirmation(id, skin, currency, stake, index);
 
     new bool:success = random_num(0, 9999) < UPGRADE_WIN_WEIGHTS[index];
     if (currency == UPGRADE_CURRENCY_TOKENS)
@@ -3545,6 +3602,8 @@ public SelectInventorySkin(id, menu, item)
         return ShowSellConfirmation(id);
     if (g_InventoryAction[id] == INVENTORY_ACTION_QUICK_SELL)
     {
+        if (NeedsProtectedSkinConfirmation(skin))
+            return ShowSellConfirmation(id, true);
         new separator = contain(info, " ");
         if (separator < 0)
             return ShowInventorySkins(id, g_InventoryWeapon[id]);
@@ -3554,7 +3613,7 @@ public SelectInventorySkin(id, menu, item)
     return ShowCollection(id);
 }
 
-public ShowSellConfirmation(id)
+ShowSellConfirmation(id, bool:finalCheck = false)
 {
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
     new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
@@ -3573,12 +3632,22 @@ public ShowSellConfirmation(id)
     new rarity = GiftSkinRarity(skin);
     new const rarityColors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
     SkinWeaponLabel(skin, label, charsmax(label));
-    formatex(title, charsmax(title), "\yПродать скин?^n\w%s[%s]\w %s%s%s^n\wНачислится: \y%d %s",
+    formatex(title, charsmax(title), "\y%s^n\w%s[%s]\w %s%s%s^n\wНачислится: \y%d %s",
+             finalCheck ? "Окончательное подтверждение продажи" : "Продать скин?",
              rarityColors[rarity], RARITY_NAMES[rarity], label, label[0] ? " · " : "",
              g_SkinNames[skin], proceeds, currency);
     new menu = CreateWinterMenu(title, "SelectSellConfirmation");
-    menu_additem(menu, proceeds > 0 ? "\yПодтвердить продажу" : "\dБаланс достиг лимита", proceeds > 0 ? "confirm" : "blocked");
-    menu_additem(menu, "\wОтмена", "cancel");
+    if (finalCheck)
+    {
+        menu_additem(menu, "\wНазад", "back");
+        if (g_InventoryAction[id] == INVENTORY_ACTION_QUICK_SELL)
+            for (new i; i < 3; i++)
+                menu_addblank2(menu);
+    }
+    menu_additem(menu, proceeds > 0 ? "\yПодтвердить продажу" : "\dБаланс достиг лимита",
+                 proceeds > 0 ? (finalCheck ? "apply" : "confirm") : "blocked");
+    if (!finalCheck)
+        menu_additem(menu, "\wОтмена", "cancel");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
 }
@@ -3590,8 +3659,12 @@ public SelectSellConfirmation(id, menu, item)
     menu_destroy(menu);
     if (!valid)
         return PLUGIN_HANDLED;
-    if (equal(info, "confirm"))
+    if (equal(info, "apply") || (equal(info, "confirm") && !NeedsProtectedSkinConfirmation(g_InventorySkin[id])))
         return SellInventorySkin(id);
+    if (equal(info, "confirm"))
+        return ShowSellConfirmation(id, true);
+    if (equal(info, "back") && g_InventoryAction[id] == INVENTORY_ACTION_SELL)
+        return ShowSellConfirmation(id);
     return ShowInventorySkins(id, g_InventoryWeapon[id]);
 }
 
@@ -3698,7 +3771,7 @@ public SelectTransferTarget(id, menu, item)
     return ShowTransferConfirmation(id);
 }
 
-ShowTransferConfirmation(id)
+ShowTransferConfirmation(id, bool:finalCheck = false)
 {
     new target = FindConnectedUserId(g_InventoryTarget[id]);
     new skin = g_InventorySkin[id], targetName[MAX_NAME_LENGTH], label[24], title[192];
@@ -3708,12 +3781,16 @@ ShowTransferConfirmation(id)
     SkinWeaponLabel(skin, label, charsmax(label));
     new rarity = GiftSkinRarity(skin);
     new const rarityColors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
-    formatex(title, charsmax(title), "\yПередать скин?^n\w%s[%s]\w %s%s%s^n\wПолучатель: \y%s",
+    formatex(title, charsmax(title), "\y%s^n\w%s[%s]\w %s%s%s^n\wПолучатель: \y%s",
+             finalCheck ? "Окончательное подтверждение передачи" : "Передать скин?",
              rarityColors[rarity], RARITY_NAMES[rarity],
              label, label[0] ? " · " : "", g_SkinNames[skin], targetName);
     new menu = CreateWinterMenu(title, "SelectTransferConfirmation");
-    menu_additem(menu, "\yПодтвердить передачу", "confirm");
-    menu_additem(menu, "\wОтмена", "cancel");
+    if (finalCheck)
+        menu_additem(menu, "\wНазад", "back");
+    menu_additem(menu, "\yПодтвердить передачу", finalCheck ? "apply" : "confirm");
+    if (!finalCheck)
+        menu_additem(menu, "\wОтмена", "cancel");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
 }
@@ -3723,9 +3800,15 @@ public SelectTransferConfirmation(id, menu, item)
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
-    if (!valid || equal(info, "cancel"))
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "cancel"))
         return ShowTransferTargets(id);
-    if (!equal(info, "confirm"))
+    if (equal(info, "back"))
+        return ShowTransferConfirmation(id);
+    if (equal(info, "confirm") && NeedsProtectedSkinConfirmation(g_InventorySkin[id]))
+        return ShowTransferConfirmation(id, true);
+    if (!equal(info, "confirm") && !equal(info, "apply"))
         return ShowTransferTargets(id);
 
     new sourceKey[40], targetKey[40], sourceInventory[GIFT_COLLECTION_SIZE], targetInventory[GIFT_COLLECTION_SIZE];

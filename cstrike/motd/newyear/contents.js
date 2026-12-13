@@ -1,7 +1,8 @@
 (function () {
     "use strict";
     var route = location.hash;
-    if (route.indexOf("#!contents;") !== 0 && route.indexOf("#!inventory;") !== 0 && route.indexOf("#!stats;") !== 0) return;
+    if (route.indexOf("#!contents;") !== 0 && route.indexOf("#!inventory;") !== 0
+        && route.indexOf("#!stats;") !== 0 && route.indexOf("#!history;") !== 0) return;
 
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var tiers = [
@@ -74,6 +75,59 @@
         page.className = "case-contents";
         heading.textContent = title;
         document.title = title;
+    }
+
+    if (route.indexOf("#!history;") === 0) {
+        showPage("История выпадений");
+        nav.style.display = "none";
+        document.getElementById("contents-count").textContent = "Последние 200 открытий";
+        var records = route.slice("#!history;".length);
+        if (!records) {
+            sections.appendChild(element("p", "contents-error", "В истории пока нет выпадений."));
+            return;
+        }
+        if (!/^(?:\d+,\d+,\d+,[01];){1,7}$/.test(records) || typeof caseCards === "undefined") {
+            sections.appendChild(element("p", "contents-error", "Снова открой историю из меню статистики."));
+            return;
+        }
+        sections.className = "stats-table-wrap history-wrap";
+        var historyTable = element("table", "stats-table history-table");
+        var historyHead = document.createElement("thead"), historyBody = document.createElement("tbody");
+        var header = document.createElement("tr"), headers = ["Кейс", "Скин", "Результат"];
+        for (var h = 0; h < headers.length; h++) {
+            var column = element("th", "", headers[h]);
+            column.scope = "col";
+            header.appendChild(column);
+        }
+        historyHead.appendChild(header);
+        historyTable.appendChild(historyHead);
+
+        var rows = records.split(";");
+        for (var ri = 0; ri < rows.length - 1; ri++) {
+            var row = rows[ri].split(",");
+            var skinId = Number(row[1]);
+            var card = caseCards[skinId] || archivedCard(skinId);
+            var rarityClass = card.knife ? "history-knife" : card.tier;
+            var trHistory = element("tr", ri % 2 ? "stats-row-alt" : "");
+            trHistory.appendChild(element("th", "history-number", "#" + row[0]));
+            var skin = element("td", "history-skin");
+            var img = element("img", "history-image " + rarityClass);
+            img.src = card.image || "skins/" + skinId + ".png";
+            img.alt = card.name;
+            img.onerror = function () { this.style.display = "none"; };
+            skin.appendChild(img);
+            skin.appendChild(element("span", "history-name", card.weapon + " · " + card.name));
+            skin.appendChild(element("span", "history-rarity " + rarityClass, card.rarity + (card.knife ? " нож" : "")));
+            trHistory.appendChild(skin);
+            var result = Number(row[2]) > 0
+                ? "Автопродажа · +" + row[2] + (row[3] === "1" ? " жет." : " снеж.")
+                : "Добавлен в инвентарь";
+            trHistory.appendChild(element("td", "history-result", result));
+            historyBody.appendChild(trHistory);
+        }
+        historyTable.appendChild(historyBody);
+        sections.appendChild(historyTable);
+        return;
     }
 
     var statsRequest = /^#!stats;(\d+);(\d+);(\d+);(\d+);(\d+)$/.exec(route);

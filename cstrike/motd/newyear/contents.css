@@ -29,6 +29,13 @@
 .stats-table tr:last-child th,.stats-table tr:last-child td{border-bottom:0}
 .stats-table .stats-row-alt{background:#202f3e}
 .stats-table .stats-value{text-align:right;color:#f6d499;font-size:17px;font-weight:bold;font-variant-numeric:tabular-nums;white-space:nowrap}
+.history-table th,.history-table td{padding:8px 10px;vertical-align:middle}
+.history-table .history-number{width:1%;white-space:nowrap;color:#f6d499;font-weight:bold}
+.history-image{display:block;width:100%;max-width:150px;height:auto;margin-bottom:3px;box-sizing:border-box;border-width:2px;border-style:solid;border-radius:4px}
+.history-name{display:block;color:#edf3fa;font-weight:bold}
+.history-rarity{display:block;font-size:12px;margin-top:2px}
+.history-knife{border-color:#f0797f;color:#ff9da3}
+.history-result{color:#d3dce8}
 .inventory-rarity{display:block;color:#cad4e1;font-size:11px}
 .inventory-placeholder{display:flex;align-items:center;justify-content:center;min-height:68px;padding:8px;color:#b9c5d3;text-align:center;font-size:11px;background:linear-gradient(135deg,#26394a,#171f2b 62%,#44304a)}
 .inventory-grid{display:grid;grid-template-columns:repeat(auto-fill,148px);gap:8px;overflow:visible;white-space:normal;padding-bottom:0}
