@@ -55,6 +55,8 @@ new const AMMO_COUNT = 210
 #define DEFAULT_RANDOM_WEAPONS_ENABLED "0"
 
 new g_RespawnEnabled;
+new g_RoundInfinite;
+new g_PreviousRoundRules[256], g_TeamDmRoundRules[256];
 new g_GodmodeTime;
 new g_RespawnTime;
 new g_WeaponsChooseEnabled;
@@ -69,6 +71,50 @@ new g_NotifyAboutWeaponSelectTaskId = 12472;
 new g_SelectedWeaponsStorage[33];
 
 new weapon_choose_blocked_by_map = false;
+new bool:g_GloryOverride;
+
+public plugin_natives()
+{
+    register_library("incom_respawn");
+    register_native("incom_respawn_glory_allowed", "NativeGloryAllowed");
+    register_native("incom_respawn_glory_uses_map_weapons", "NativeGloryUsesMapWeapons");
+    register_native("incom_respawn_set_glory_override", "NativeSetGloryOverride");
+}
+
+public NativeGloryAllowed(plugin, params)
+{
+    return GloryAllowed();
+}
+
+public NativeGloryUsesMapWeapons(plugin, params)
+{
+    return IsWeaponsChooseBlockedByMap();
+}
+
+public NativeSetGloryOverride(plugin, params)
+{
+    new bool:active = bool:get_param(1);
+
+    if (active && !GloryAllowed())
+        return false;
+    if (g_GloryOverride == active)
+        return true;
+
+    g_GloryOverride = active;
+    if (!active && GloryAllowed())
+        GiveWeaponsToAllPlayers();
+    return true;
+}
+
+bool:GloryAllowed()
+{
+    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0;
+}
+
+ShowGloryWeaponsMessage(id)
+{
+    client_print_color(id, print_team_default, "^4[Оружие славы]^1 Выбор оружия откроется после окончания режима.");
+}
 
 public plugin_init()
 {
@@ -91,6 +137,8 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	g_RoundInfinite = get_cvar_pointer("mp_round_infinite");
+
 	g_RespawnEnabled       = create_cvar(KEY_ENABLED, DEFAULT_ENABLED, _, "Статус плагина^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
 	g_GodmodeTime          = create_cvar(KEY_GODMODE_TIME, DEFAULT_GODMODE_TIME, _, "Длительность режима бога после возрождения", true, 0.0, true, 10.0);
 	g_RespawnTime          = create_cvar(KEY_RESPAWN_TIME, DEFAULT_RESPAWN_TIME, _, "Задержка респавна после смерти", true, 0.0, true, 10.0);
@@ -104,6 +152,44 @@ public plugin_cfg()
 	hook_cvar_change(g_RandomWeaponsEnabled, "OnRandomWeaponsEnabledChanged");
 
 	AutoExecConfig();
+}
+
+public OnConfigsExecuted()
+{
+    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
+}
+
+public plugin_end()
+{
+    UpdateTeamDmRoundRules(false);
+}
+
+UpdateTeamDmRoundRules(bool:enabled)
+{
+    new current[sizeof g_PreviousRoundRules];
+
+    if (!g_RoundInfinite)
+        return;
+
+    get_pcvar_string(g_RoundInfinite, current, charsmax(current));
+    if (!enabled)
+    {
+        // A later config or admin change takes precedence over our override.
+        if (g_TeamDmRoundRules[0] && equal(current, g_TeamDmRoundRules))
+            set_pcvar_string(g_RoundInfinite, g_PreviousRoundRules);
+        g_TeamDmRoundRules[0] = 0;
+        return;
+    }
+
+    if (get_pcvar_num(g_RoundInfinite) > 0 || contain(current, "f") != -1)
+        return;
+
+    copy(g_PreviousRoundRules, charsmax(g_PreviousRoundRules), current);
+    if (equal(current, "0"))
+        current[0] = 0;
+    copy(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules) - 1, current);
+    add(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules), "f");
+    set_pcvar_string(g_RoundInfinite, g_TeamDmRoundRules);
 }
 
 public plugin_precache()
@@ -130,6 +216,8 @@ public OnAgentChoose(playerId)
 
 public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 {
+	UpdateTeamDmRoundRules(str_to_num(new_value) != 0);
+
 	new oldVal = str_to_num(old_value);
 	new newVal = str_to_num(new_value);
 
@@ -200,20 +288,23 @@ public OnRandomWeaponsEnabledChanged(cvar, const old_value[], const new_value[])
 
 public NotifyAboutWeaponSelect()
 {
-	if (!get_pcvar_num(g_RespawnEnabled))
-	{
-		return;
-	}
+    if (g_GloryOverride)
+        return;
 
-	if (IsWeaponsChooseBlockedByMap())
-	{
-		return;
-	}
+    if (!get_pcvar_num(g_RespawnEnabled))
+    {
+        return;
+    }
 
-	if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
-	{
-		client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "WEAPONS_NOTIFY", WEAPONS_COMMAND);
-	}
+    if (IsWeaponsChooseBlockedByMap())
+    {
+        return;
+    }
+
+    if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
+    {
+        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "WEAPONS_NOTIFY", WEAPONS_COMMAND);
+    }
 }
 
 public OnPlayerDeath()
@@ -409,89 +500,107 @@ stock StopGodmodeEffects(playerId)
 
 public ShowWeaponsMenu(playerId)
 {
-	if (!get_pcvar_num(g_RespawnEnabled))
-	{
-		return PLUGIN_HANDLED;
-	}
+    if (g_GloryOverride)
+    {
+        ShowGloryWeaponsMessage(playerId);
+        return PLUGIN_HANDLED;
+    }
 
-	if (IsWeaponsChooseBlockedByMap())
-	{
-		return PLUGIN_HANDLED;
-	}
+    if (!get_pcvar_num(g_RespawnEnabled))
+    {
+        return PLUGIN_HANDLED;
+    }
 
-	if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
-	{
-		new menu = menu_create("\y>>>>> \rWeapon selection menu \y<<<<<^n \dby >>\rTonitaga\d<<", "WeaponCase")
+    if (IsWeaponsChooseBlockedByMap())
+    {
+        return PLUGIN_HANDLED;
+    }
 
-		menu_additem(menu, "\yAK47 & Deagle", SET_STRINGS[AK47_DEAGLE_SET], 0);
-		menu_additem(menu, "\yM4A1 & Deagle", SET_STRINGS[M4A1_DEAGLE_SET], 0);
-		menu_additem(menu, "\yAWP  & Deagle", SET_STRINGS[AWP_DEAGLE_SET], 0);
-		menu_additem(menu, "\yRandom",        SET_STRINGS[RANDOM_SET], 0);
-		
-		menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
-		menu_display(playerId, menu, 0);
-	}
+    if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
+    {
+        new menu = menu_create("\y>>>>> \rWeapon selection menu \y<<<<<^n \dby >>\rTonitaga\d<<", "WeaponCase")
 
-	return PLUGIN_HANDLED;
+        menu_additem(menu, "\yAK47 & Deagle", SET_STRINGS[AK47_DEAGLE_SET], 0);
+        menu_additem(menu, "\yM4A1 & Deagle", SET_STRINGS[M4A1_DEAGLE_SET], 0);
+        menu_additem(menu, "\yAWP  & Deagle", SET_STRINGS[AWP_DEAGLE_SET], 0);
+        menu_additem(menu, "\yRandom",        SET_STRINGS[RANDOM_SET], 0);
+
+        menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
+        menu_display(playerId, menu, 0);
+    }
+
+    return PLUGIN_HANDLED;
 }
 
 public WeaponCase(playerId, menu, item)
 {
-	if (item == MENU_EXIT)
-	{
-		return PLUGIN_HANDLED;
-	}
-	
-	new data[6], name[64], access, callback;
-	menu_item_getinfo(menu, item, access, data, charsmax(data), name, charsmax(name), callback);
-	
-	g_SelectedWeaponsStorage[playerId] = str_to_num(data)
+    if (item == MENU_EXIT)
+    {
+        menu_destroy(menu);
+        return PLUGIN_HANDLED;
+    }
 
-	if (is_user_alive(playerId))
-	{
-		GiveWeapons(playerId);
-	}
+    if (g_GloryOverride)
+    {
+        menu_destroy(menu);
+        ShowGloryWeaponsMessage(playerId);
+        return PLUGIN_HANDLED;
+    }
 
-	return PLUGIN_HANDLED;
+    new data[6], name[64], access, callback;
+    menu_item_getinfo(menu, item, access, data, charsmax(data), name, charsmax(name), callback);
+    menu_destroy(menu);
+
+    g_SelectedWeaponsStorage[playerId] = str_to_num(data)
+
+    if (is_user_alive(playerId))
+    {
+        GiveWeapons(playerId);
+    }
+
+    return PLUGIN_HANDLED;
 }
 
 stock GiveWeapons(playerId)
 {
-	if (g_SelectedWeaponsStorage[playerId] == UNDEFINED_SET)
-	{
-		SetDefaultWeapons(playerId);
-	}
+    if (g_GloryOverride)
+        return PLUGIN_HANDLED;
 
-	new selectedType = g_SelectedWeaponsStorage[playerId];
-	if (get_pcvar_num(g_RandomWeaponsEnabled) || selectedType == RANDOM_SET)
-	{
-		GiveRandomWeapons(playerId);
-		return PLUGIN_HANDLED;
-	}
+    if (g_SelectedWeaponsStorage[playerId] == UNDEFINED_SET)
+    {
+        SetDefaultWeapons(playerId);
+    }
 
-	switch (selectedType)
-	{
-		case AK47_DEAGLE_SET:
-		{
-			rg_give_item(playerId, "weapon_ak47", GT_REPLACE);
-			cs_set_user_bpammo(playerId, WEAPON_AK47, AMMO_COUNT);
-		}
-		case M4A1_DEAGLE_SET:
-		{
-			rg_give_item(playerId, "weapon_m4a1", GT_REPLACE);
-			rg_set_user_bpammo(playerId, WEAPON_M4A1, AMMO_COUNT);
-		}
-		case AWP_DEAGLE_SET:
-		{
-			rg_give_item(playerId, "weapon_awp", GT_REPLACE);
-			rg_set_user_bpammo(playerId, WEAPON_AWP, AMMO_COUNT);
-		}
-	}
+    new selectedType = g_SelectedWeaponsStorage[playerId];
+    if (get_pcvar_num(g_RandomWeaponsEnabled) || selectedType == RANDOM_SET)
+    {
+        GiveRandomWeapons(playerId);
+        return PLUGIN_HANDLED;
+    }
 
-	rg_give_item(playerId, "weapon_deagle", GT_REPLACE);
-	rg_set_user_bpammo(playerId, WEAPON_DEAGLE, AMMO_COUNT);
+    switch (selectedType)
+    {
+        case AK47_DEAGLE_SET:
+        {
+            rg_give_item(playerId, "weapon_ak47", GT_REPLACE);
+            rg_set_user_bpammo(playerId, WEAPON_AK47, AMMO_COUNT);
+        }
+        case M4A1_DEAGLE_SET:
+        {
+            rg_give_item(playerId, "weapon_m4a1", GT_REPLACE);
+            rg_set_user_bpammo(playerId, WEAPON_M4A1, AMMO_COUNT);
+        }
+        case AWP_DEAGLE_SET:
+        {
+            rg_give_item(playerId, "weapon_awp", GT_REPLACE);
+            rg_set_user_bpammo(playerId, WEAPON_AWP, AMMO_COUNT);
+        }
+    }
 
-	return PLUGIN_HANDLED;
+    rg_give_item(playerId, "weapon_deagle", GT_REPLACE);
+    rg_set_user_bpammo(playerId, WEAPON_DEAGLE, AMMO_COUNT);
+
+    return PLUGIN_HANDLED;
 }
 
 stock GiveWeaponsToAllPlayers()

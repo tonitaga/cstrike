@@ -196,50 +196,61 @@ SpawnTrees()
 		entity_set_string(tree, EV_SZ_classname, TREE_CLASS);
 		entity_set_model(tree, TREE_MODEL);
 		entity_set_int(tree, EV_INT_movetype, MOVETYPE_NONE);
-		entity_set_int(tree, EV_INT_solid, SOLID_TRIGGER);
-		entity_set_size(tree, Float:{-24.0, -24.0, 0.0}, Float:{24.0, 24.0, 64.0});
+		entity_set_int(tree, EV_INT_solid, SOLID_NOT);
 		entity_set_origin(tree, origin);
 		g_TreeEntities[side] = tree;
 		g_TreeSpawned[side] = true;
 	}
 }
 
-// Ищет место под ёлку точно по центру спавна выбранной стороны.
 bool:FindTreeSpot(side, Float:origin[3])
 {
-	new spawnEntity = -1;
-	new bool:found = false;
-	new Float:firstOrigin[3];
-	new bool:hasFirst = false;
+    new const Float:offsets[][] = {
+        {72.0, 0.0}, {-72.0, 0.0}, {0.0, 72.0}, {0.0, -72.0},
+        {96.0, 96.0}, {-96.0, 96.0}, {96.0, -96.0}, {-96.0, -96.0}
+    };
+    new spawnEntity = -1, trace = create_tr2();
+    new Float:spawnOrigin[3], Float:fraction;
 
-	while ((spawnEntity = find_ent_by_class(spawnEntity, TREE_SPAWN_CLASSES[side])) > 0)
-	{
-		new Float:spawnOrigin[3];
-		entity_get_vector(spawnEntity, EV_VEC_origin, spawnOrigin);
+    while ((spawnEntity = find_ent_by_class(spawnEntity, TREE_SPAWN_CLASSES[side])) > 0)
+    {
+        entity_get_vector(spawnEntity, EV_VEC_origin, spawnOrigin);
+        for (new i; i < sizeof offsets; i++)
+        {
+            origin = spawnOrigin;
+            origin[0] += offsets[i][0];
+            origin[1] += offsets[i][1];
+            engfunc(EngFunc_TraceLine, spawnOrigin, origin, IGNORE_MONSTERS, 0, trace);
+            get_tr2(trace, TR_flFraction, fraction);
+            if (fraction == 1.0 && !get_tr2(trace, TR_StartSolid)
+                && IsGroundSpot(origin) && HasTreeSpawnClearance(origin))
+            {
+                free_tr2(trace);
+                return true;
+            }
+        }
+    }
 
-		if (!hasFirst)
-		{
-			firstOrigin = spawnOrigin;
-			hasFirst = true;
-		}
+    free_tr2(trace);
+    return false;
+}
 
-		// Ставим ровно в центр спавна; трассировка только прижимает к полу.
-		origin = spawnOrigin;
-		if (IsGroundSpot(origin))
-		{
-			found = true;
-			break;
-		}
-	}
+bool:HasTreeSpawnClearance(const Float:origin[3])
+{
+    new spawnEntity;
+    new Float:spawnOrigin[3];
 
-	// Если трассировка не сошлась нигде — всё равно ставим в центр первого спавна.
-	if (!found && hasFirst)
-	{
-		origin = firstOrigin;
-		found = true;
-	}
-
-	return found;
+    for (new side; side < TREE_COUNT; side++)
+    {
+        spawnEntity = -1;
+        while ((spawnEntity = find_ent_by_class(spawnEntity, TREE_SPAWN_CLASSES[side])) > 0)
+        {
+            entity_get_vector(spawnEntity, EV_VEC_origin, spawnOrigin);
+            if (get_distance_f(origin, spawnOrigin) < 64.0)
+                return false;
+        }
+    }
+    return true;
 }
 
 bool:IsGroundSpot(Float:origin[3])
@@ -258,13 +269,8 @@ bool:IsGroundSpot(Float:origin[3])
 	new bool:valid = fraction < 1.0 && !get_tr2(trace, TR_StartSolid) && normal[2] >= 0.65;
 	free_tr2(trace);
 
-	if (!valid || engfunc(EngFunc_PointContents, origin) != CONTENTS_EMPTY)
-	{
-		return false;
-	}
-
 	origin[2] += 1.0;
-	return true;
+	return valid && engfunc(EngFunc_PointContents, origin) == CONTENTS_EMPTY;
 }
 
 // Периодический проход: слежу за cvar-ами, HUD по центру у любой ёлки + удержание E.

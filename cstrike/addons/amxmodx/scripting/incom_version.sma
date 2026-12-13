@@ -3,7 +3,7 @@
 #include <cromchat>
 
 new const PLUGIN[]  = "Incomsystem version";
-new const VERSION[] = "1.1";
+new const VERSION[] = "0.23.0";
 new const AUTHOR[]  = "Tonitaga"
 
 #define KEY_ENABLE     "amx_incom_version_enable"
@@ -32,6 +32,6 @@ public ShowVersion(playerId)
 {
     if (get_pcvar_num(g_Enable))
     {
-        client_print_color(playerId, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_VERSION", LANG_PLAYER, "VERSION_MESSAGE");
+        client_print_color(playerId, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_VERSION", LANG_PLAYER, "VERSION_MESSAGE", VERSION);
     }
 }

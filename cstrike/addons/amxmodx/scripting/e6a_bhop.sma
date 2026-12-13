@@ -1,10 +1,12 @@
 #include <amxmodx>
 #include <reapi>
+#include <incom_music>
 
 #define PLUGIN  "e6a_bhop"
 #define VERSION "1.0"
 #define AUTHOR  "e6aluga"
 #define BHOP_MUSIC "e6a_bhop/bhop_round.mp3"
+#define TASK_BHOP 1
 
 new amx_e6a_bhop_enable;
 new amx_e6a_bhop_chance;
@@ -18,12 +20,22 @@ public plugin_precache()
     precache_sound(BHOP_MUSIC);
 }
 
+public plugin_natives()
+{
+    set_native_filter("FilterMusicNative");
+}
+
+public FilterMusicNative(const name[], index, trap)
+{
+    return !trap && equal(name, "incom_music_wave_active") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
+
 public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR);
     RegisterHookChain(RG_CBasePlayer_Jump, "OnPlayerJump", false);
     RegisterHookChain(RG_CSGameRules_RestartRound, "OnRestartRound", true);
-	register_dictionary("e6a_bhop.txt");
+    register_dictionary("e6a_bhop.txt");
 }
 
 public plugin_cfg()
@@ -83,17 +95,21 @@ public plugin_cfg()
 
 public OnRestartRound()
 {
-    g_bBhopActive = false;
-    remove_task();
-    
-    if (!amx_e6a_bhop_enable)
-        return;
-    
-    ActivateBhopMode();
+    if (!g_bBhopActive && !task_exists(TASK_BHOP))
+        ActivateBhopMode();
 }
 
 public ActivateBhopMode()
 {
+    if (!amx_e6a_bhop_enable || amx_e6a_bhop_timer <= 0)
+        return;
+
+    if (LibraryExists("incom_music", LibType_Library) && incom_music_wave_active())
+    {
+        set_task(5.0, "ActivateBhopMode", TASK_BHOP);
+        return;
+    }
+
     new iChance = amx_e6a_bhop_chance;
     new iRandom = random_num(1, 100);
     
@@ -106,14 +122,11 @@ public ActivateBhopMode()
         }
         client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "E6A_BHOP", LANG_PLAYER, "E6A_BHOP_START");
         
-        if (iChance < 100)
-        {
-            set_task(float(amx_e6a_bhop_timer), "DisableBhopTimer");
-        }
+        set_task(float(amx_e6a_bhop_timer), "DisableBhopTimer", TASK_BHOP);
     }
     else
     {
-        set_task(float(amx_e6a_bhop_timer), "ActivateBhopMode");
+        set_task(float(amx_e6a_bhop_timer), "ActivateBhopMode", TASK_BHOP);
     }
 }
 
@@ -121,10 +134,8 @@ public DisableBhopTimer()
 {
     g_bBhopActive = false;
     
-    if (amx_e6a_bhop_chance < 100)
-    {
-        set_task(float(amx_e6a_bhop_timer), "ActivateBhopMode");
-    }
+    if (amx_e6a_bhop_enable && amx_e6a_bhop_timer > 0)
+        set_task(float(amx_e6a_bhop_timer), "ActivateBhopMode", TASK_BHOP);
 }
 
 public OnPlayerJump(id)

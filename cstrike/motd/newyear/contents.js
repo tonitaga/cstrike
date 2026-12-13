@@ -99,7 +99,7 @@
         return;
     }
 
-    var inventoryRequest = /^#!inventory;([0-9a-zA-V]*)$/.exec(route);
+    var inventoryRequest = /^#!inventory;([0-9a-zA-V]*)(?:;([0-9a-zA-V,]*))?$/.exec(route);
     if (route.indexOf("#!inventory;") === 0) {
         showPage("Инвентарь скинов");
         if (typeof caseCards === "undefined" || !inventoryRequest || inventoryRequest[1].length % 2) {
@@ -108,15 +108,23 @@
         }
         nav.style.display = "none";
         var inventoryGroups = {common: [], rare: [], epic: [], legendary: [], knives: []};
-        var codes = inventoryRequest[1], ownedIds = {};
+        var codes = inventoryRequest[1], ownedIds = {}, quantities = {}, inventoryCount = 0;
+        var entries = (inventoryRequest[2] || "").split(",");
+        for (var entry = 0; entry < entries.length; entry++) {
+            var fields = /^([0-9a-zA-V])([0-9a-zA-V])(\d+)$/.exec(entries[entry]);
+            if (fields) {
+                quantities[alphabet.indexOf(fields[1]) * alphabet.length + alphabet.indexOf(fields[2])] = Number(fields[3]);
+            }
+        }
         for (var ii = 0; ii < codes.length; ii += 2) {
             var itemId = alphabet.indexOf(codes.charAt(ii)) * alphabet.length + alphabet.indexOf(codes.charAt(ii + 1));
             var ownedItem = caseCards[itemId] || archivedCard(itemId);
             if (itemId < 0 || ownedIds[itemId]) continue;
             ownedIds[itemId] = true;
-            inventoryGroups[ownedItem.knife ? "knives" : ownedItem.tier].push(ownedItem);
+            var copies = quantities[itemId] || 1;
+            inventoryCount += copies;
+            inventoryGroups[ownedItem.knife ? "knives" : ownedItem.tier].push({item: ownedItem, copies: copies});
         }
-        var inventoryCount = Object.keys(ownedIds).length;
         var ending = inventoryCount % 100 >= 11 && inventoryCount % 100 <= 14 ? "предметов"
             : inventoryCount % 10 === 1 ? "предмет"
             : inventoryCount % 10 >= 2 && inventoryCount % 10 <= 4 ? "предмета" : "предметов";
@@ -132,7 +140,8 @@
             invRow.setAttribute("role", "region");
             invRow.setAttribute("aria-label", invMeta[1]);
             for (var ic = 0; ic < invItems.length; ic++) {
-                var invItem = invItems[ic], invCard = element("article", "loot-card");
+                var invItem = invItems[ic].item, invCopies = invItems[ic].copies;
+                var invCard = element("article", "loot-card");
                 var invImg;
                 if (invItem.image) {
                     invImg = element("img", "loot-image");
@@ -147,7 +156,7 @@
                 var invDetail = element("div", "loot-detail " + invItem.tier);
                 invDetail.appendChild(element("span", "loot-weapon", invItem.weapon));
                 invDetail.appendChild(element("strong", "loot-name", invItem.name));
-                invDetail.appendChild(element("span", "inventory-rarity", invItem.rarity));
+                invDetail.appendChild(element("span", "inventory-rarity", invItem.rarity + (invCopies > 1 ? " · ×" + invCopies : "")));
                 invCard.appendChild(invDetail);
                 invRow.appendChild(invCard);
             }

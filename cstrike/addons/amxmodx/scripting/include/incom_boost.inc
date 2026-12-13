@@ -8,6 +8,5 @@
 // True while the player owns an active currency boost.
 native bool:incom_boost_active(id);
 
-// Returns the reward with the boost already applied (unchanged when the boost
-// is inactive). The boost percentage stays private to incom_boost.
+// Applies the AES prestige bonus and any active currency subscription to earned rewards.
 native incom_boost_increase_reward(id, reward);

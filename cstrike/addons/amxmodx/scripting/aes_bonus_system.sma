@@ -82,7 +82,10 @@ enum _:menuFieldsStruct {
 	MENU_TITLE[64],
 	MENU_SAYCMD[30],
 	MENU_CONCMD[30],
-	Array: MENU_LIST
+	Array: MENU_LIST,
+	MENU_PARENT_CMD[30],
+	MENU_PER_PAGE,
+	bool:MENU_NO_ITEMS
 }
 
 // Мастер массивов 80 лвл
@@ -192,7 +195,9 @@ public plugin_cfg()
 
 		KEY_FLAGS,
 		KEY_DAYS,
-		KEY_FLAG
+		KEY_FLAG,
+		KEY_MENU_PARENT,
+		KEY_MENU_PER_PAGE
 	}
 
 	new Trie:keyMap = TrieCreate();
@@ -211,6 +216,8 @@ public plugin_cfg()
 	TrieSetCell(keyMap,"say",KEY_MENU_SAY);
 	TrieSetCell(keyMap,"console",KEY_MENU_CONSOLE);
 	TrieSetCell(keyMap,"list",KEY_MENU_ITEMS);
+	TrieSetCell(keyMap,"parent",KEY_MENU_PARENT);
+	TrieSetCell(keyMap,"perpage",KEY_MENU_PER_PAGE);
 
 	TrieSetCell(keyMap,"exp",KEY_EXP);
 	TrieSetCell(keyMap,"level",KEY_LEVEL);
@@ -386,7 +393,14 @@ public plugin_cfg()
 			// команда в консоли для вызова этого меню
 			case KEY_MENU_CONSOLE: copy(menuData[MENU_CONCMD],charsmax(menuData[MENU_CONCMD]),value);
 			// список предметов в меню
-			case KEY_MENU_ITEMS: menuData[MENU_LIST] = _:parse_levels(value);
+			case KEY_MENU_ITEMS:
+			{
+				menuData[MENU_NO_ITEMS] = equali(value, "none") != 0;
+				if (!menuData[MENU_NO_ITEMS])
+					menuData[MENU_LIST] = _:parse_levels(value);
+			}
+			case KEY_MENU_PARENT: copy(menuData[MENU_PARENT_CMD], charsmax(menuData[MENU_PARENT_CMD]), value);
+			case KEY_MENU_PER_PAGE: menuData[MENU_PER_PAGE] = clamp(str_to_num(value), 1, 7);
 
 			case KEY_EXP: itemData[IB_EXP] = _:str_to_float(value);
 			case KEY_LEVEL: itemData[IB_LEVEL] = str_to_num(value);
@@ -591,7 +605,7 @@ public Format_BonusMenu(id,cmdId)
 	if(ret == PLUGIN_HANDLED) // блок вызова в другом плагине
 		return PLUGIN_HANDLED;
 
-	new m,itemData[itemFieldsStruct];
+	new m,itemData[itemFieldsStruct], perPage = 4;
 
 	if(cmdId == -1)
 	{ // строим дефолтное меню anew со списком всех предметов
@@ -620,11 +634,14 @@ public Format_BonusMenu(id,cmdId)
 		replace_all(itemName,charsmax(itemName),"<p>",player_bonus_str);
 
 		m = menu_create(itemName,"aNew_MenuHandler");
+		if (menuData[MENU_PER_PAGE])
+			perPage = menuData[MENU_PER_PAGE];
+		AddBonusMenuChildren(id, m, cmdId);
 
 		// Пустой список (list = all в bonus.ini) — показываем все предметы подряд,
 		// количество элементов в конфиге больше ни на что не влияет.
 		new listSize = menuData[MENU_LIST] ? ArraySize(menuData[MENU_LIST]) : 0;
-		new total = listSize ? listSize : g_PointsBonusCount;
+		new total = menuData[MENU_NO_ITEMS] ? 0 : (listSize ? listSize : g_PointsBonusCount);
 
 		for(new i ; i < total ; i++)
 		{
@@ -643,20 +660,50 @@ public Format_BonusMenu(id,cmdId)
 
 			ArrayGetArray(g_PointsBonusItems,itemIndex,itemData);
 			num_to_str(itemIndex,itemInfo,charsmax(itemInfo));
-			aes_get_item_name(itemData[IB_NAME],itemName,charsmax(itemName),id);
-			formatex(itemName,charsmax(itemName),"%s \r[\y%d\r]", itemName, itemData[IB_POINTS]);
+			len = aes_get_item_name(itemData[IB_NAME],itemName,charsmax(itemName),id);
+			formatex(itemName[len],charsmax(itemName) - len," \r[\y%d\r]", itemData[IB_POINTS]);
 			menu_additem(m,itemName,itemInfo,.callback = items_CB);
+		}
+
+		new parent;
+		if (menuData[MENU_PARENT_CMD][0] && TrieGetCell(callCmds, menuData[MENU_PARENT_CMD], parent))
+		{
+			formatex(itemName, charsmax(itemName), "%L", id, "BACK");
+			AddBonusMenuLink(m, itemName, parent);
 		}
 	}
 
 
 	if(m != -1)
 	{
+		// Leave room for navigation in the client's limited text-menu buffer.
+		menu_setprop(m, MPROP_PERPAGE, perPage);
 		F_Format_NavButtons(id,m);
 		menu_display(id,m);
 	}
 
 	return PLUGIN_CONTINUE;
+}
+
+AddBonusMenuChildren(id, menu, parent)
+{
+	new child[menuFieldsStruct], target;
+	for (new i, count = ArraySize(g_BonusMenus); i < count; i++)
+	{
+		ArrayGetArray(g_BonusMenus, i, child);
+		if (!child[MENU_PARENT_CMD][0] || !TrieGetCell(callCmds, child[MENU_PARENT_CMD], target) || target != parent)
+			continue;
+
+		aes_get_item_name(child[MENU_TITLE], itemName, charsmax(itemName), id);
+		AddBonusMenuLink(menu, itemName, i);
+	}
+}
+
+AddBonusMenuLink(menu, const title[], target)
+{
+	// Navigation uses a prefix so it cannot be mistaken for a purchase index.
+	formatex(itemInfo, charsmax(itemInfo), "m%d", target);
+	menu_additem(menu, title, itemInfo);
 }
 
 //
@@ -745,9 +792,23 @@ public F_Format_NavButtons(id,menu)
 //
 public aNew_MenuHandler(id,m,item)
 {
-	if(item == MENU_EXIT)
+	if(item < 0)
 	{
 		menu_destroy(m);
+		return PLUGIN_HANDLED;
+	}
+
+	new access, info[10];
+	if (!menu_item_getinfo(m, item, access, info, charsmax(info)))
+	{
+		menu_destroy(m);
+		return PLUGIN_HANDLED;
+	}
+	if (info[0] == 'm')
+	{
+		new target = str_to_num(info[1]);
+		menu_destroy(m);
+		Format_BonusMenu(id, target);
 		return PLUGIN_HANDLED;
 	}
 
@@ -757,8 +818,7 @@ public aNew_MenuHandler(id,m,item)
 		return PLUGIN_HANDLED;
 	}
 
-	menu_item_getinfo(m,item,itemName[0],itemInfo,charsmax(itemInfo),itemName,1,itemName[0]);
-	new itemKey = str_to_num(itemInfo);
+	new itemKey = str_to_num(info);
 
 	menu_destroy(m);
 
