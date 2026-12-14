@@ -5,6 +5,7 @@
 #include <fakemeta>
 #include <engine>
 #include <fun>
+#include <nvault>
 #include <parse_color>
 #include <reapi>
 #include <string>
@@ -69,7 +70,10 @@ new g_RandomWeaponsEnabled;
 new g_GodmodeTaskOffset = 1000; // Базовый оффсет для задач неуязвимости
 new g_NotifyAboutWeaponSelectTaskId = 12472;
 
-new g_SelectedWeaponsStorage[33];
+new g_SelectedWeaponsStorage[MAX_PLAYERS + 1];
+new bool:g_WeaponsSelectedByPlayer[MAX_PLAYERS + 1];
+new g_WeaponsAuthId[MAX_PLAYERS + 1][40];
+new g_WeaponsVault = INVALID_HANDLE;
 
 new weapon_choose_blocked_by_map = false;
 new bool:g_GloryOverride;
@@ -141,6 +145,10 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayer_Killed, "CBasePlayer_Killed_Post", true);
 
 	register_dictionary("incom_respawn.txt");
+
+	g_WeaponsVault = nvault_open("incom_respawn_loadouts");
+	if (g_WeaponsVault == INVALID_HANDLE)
+		log_amx("Unable to open the TeamDM loadout preferences vault");
 }
 
 public plugin_cfg()
@@ -180,6 +188,8 @@ public OnConfigsExecuted()
 public plugin_end()
 {
     UpdateTeamDmRoundRules(false);
+    if (g_WeaponsVault != INVALID_HANDLE)
+        nvault_close(g_WeaponsVault);
 }
 
 UpdateTeamDmRoundRules(bool:enabled)
@@ -217,7 +227,42 @@ public plugin_precache()
 
 public client_connect(playerId)
 {
-	g_SelectedWeaponsStorage[playerId] = UNDEFINED_SET;
+    g_SelectedWeaponsStorage[playerId] = UNDEFINED_SET;
+    g_WeaponsSelectedByPlayer[playerId] = false;
+    g_WeaponsAuthId[playerId][0] = 0;
+}
+
+public client_authorized(playerId, const authId[])
+{
+    if (g_WeaponsVault == INVALID_HANDLE || is_user_bot(playerId) || is_user_hltv(playerId)
+        || !(equali(authId, "STEAM_", 6) || equali(authId, "VALVE_", 6)) || contain(authId, ":") < 0)
+        return;
+
+    copy(g_WeaponsAuthId[playerId], charsmax(g_WeaponsAuthId[]), authId);
+    if (g_WeaponsSelectedByPlayer[playerId])
+    {
+        SaveWeaponsSelection(playerId);
+        return;
+    }
+
+    new record[8];
+    if (!nvault_get(g_WeaponsVault, authId, record, charsmax(record)))
+        return;
+
+    for (new selection = AK47_DEAGLE_SET; selection < sizeof SET_STRINGS; selection++)
+    {
+        if (equal(record, SET_STRINGS[selection]))
+        {
+            g_SelectedWeaponsStorage[playerId] = selection;
+            return;
+        }
+    }
+}
+
+SaveWeaponsSelection(playerId)
+{
+    if (g_WeaponsVault != INVALID_HANDLE && g_WeaponsAuthId[playerId][0])
+        nvault_set(g_WeaponsVault, g_WeaponsAuthId[playerId], SET_STRINGS[g_SelectedWeaponsStorage[playerId]]);
 }
 
 public client_disconnected(playerId)
@@ -607,11 +652,23 @@ public WeaponCase(playerId, menu, item)
         return PLUGIN_HANDLED;
     }
 
-    new data[6], name[64], access, callback;
-    menu_item_getinfo(menu, item, access, data, charsmax(data), name, charsmax(name), callback);
-    menu_destroy(menu);
+    if (!get_pcvar_num(g_RespawnEnabled) || IsWeaponsChooseBlockedByMap()
+        || !get_pcvar_num(g_WeaponsChooseEnabled) || get_pcvar_num(g_RandomWeaponsEnabled))
+    {
+        menu_destroy(menu);
+        return PLUGIN_HANDLED;
+    }
 
-    g_SelectedWeaponsStorage[playerId] = str_to_num(data)
+    new data[6], access;
+    new found = menu_item_getinfo(menu, item, access, data, charsmax(data));
+    menu_destroy(menu);
+    new selection = str_to_num(data);
+    if (!found || selection < AK47_DEAGLE_SET || selection >= sizeof SET_STRINGS)
+        return PLUGIN_HANDLED;
+
+    g_SelectedWeaponsStorage[playerId] = selection;
+    g_WeaponsSelectedByPlayer[playerId] = true;
+    SaveWeaponsSelection(playerId);
 
     if (is_user_alive(playerId))
     {
@@ -626,12 +683,15 @@ stock GiveWeapons(playerId)
     if (g_GloryOverride)
         return PLUGIN_HANDLED;
 
-    if (g_SelectedWeaponsStorage[playerId] == UNDEFINED_SET)
+    new selectedType = g_SelectedWeaponsStorage[playerId];
+    if (!get_pcvar_num(g_WeaponsChooseEnabled))
+        selectedType = DefaultWeaponSet(playerId);
+    else if (selectedType == UNDEFINED_SET)
     {
-        SetDefaultWeapons(playerId);
+        selectedType = DefaultWeaponSet(playerId);
+        g_SelectedWeaponsStorage[playerId] = selectedType;
     }
 
-    new selectedType = g_SelectedWeaponsStorage[playerId];
     if (get_pcvar_num(g_RandomWeaponsEnabled) || selectedType == RANDOM_SET)
     {
         GiveRandomWeapons(playerId);
@@ -684,19 +744,14 @@ stock GiveWeaponsToAllPlayers()
 	}
 }
 
-stock SetDefaultWeapons(playerId)
+DefaultWeaponSet(playerId)
 {
-	switch (get_user_team(playerId))
-	{
-		case CS_TEAM_T:
-		{
-			g_SelectedWeaponsStorage[playerId] = AK47_DEAGLE_SET
-		}
-		case CS_TEAM_CT:
-		{
-			g_SelectedWeaponsStorage[playerId] = M4A1_DEAGLE_SET
-		}
-	}
+    switch (get_user_team(playerId))
+    {
+        case CS_TEAM_T: return AK47_DEAGLE_SET;
+        case CS_TEAM_CT: return M4A1_DEAGLE_SET;
+    }
+    return UNDEFINED_SET;
 }
 
 new const WeaponIdType:g_SecondaryWeaponEnum[] =
