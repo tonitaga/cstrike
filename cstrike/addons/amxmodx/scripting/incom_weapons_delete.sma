@@ -1,55 +1,39 @@
 #include <amxmodx>
-#include <fakemeta>
-
-new PLUGIN[] = "Incomsystem Weapons Delete"
-new VERSION[] = "1.0"
-new AUTHOR[] = "Tonitaga"
-
-#define KEY_ENABLED     "amx_incom_weapons_delete_enable"
-#define KEY_DELETE_TIME "amx_incom_weapons_delete_time"
-
-#define DEFAULT_ENABLED     "1"
-#define DEFAULT_DELETE_TIME "30.0"
+#include <reapi>
 
 new g_Enabled;
-new g_DeleteTime;
+new g_WeaponTime;
+new g_GrenadeTime;
 
 public plugin_init()
 {
-	register_plugin(PLUGIN, VERSION, AUTHOR)
-	register_forward(FM_SetModel, "Fw_SetModel")
+    register_plugin("Incomsystem Weapons Delete", "1.0", "Tonitaga");
+    g_Enabled = create_cvar("amx_incom_weapons_delete_enable", "1", _, "Убирать упавшее оружие", true, 0.0, true, 1.0);
+    g_WeaponTime = create_cvar("amx_incom_weapons_delete_time", "30.0", _, "Время жизни упавшего оружия", true, 1.0, true, 120.0);
+    g_GrenadeTime = create_cvar("amx_incom_weapons_delete_grenade_time", "15.0", _, "Время жизни выпавших гранат", true, 1.0, true, 120.0);
+    RegisterHookChain(RG_CreateWeaponBox, "OnCreateWeaponBox");
 }
 
 public plugin_cfg()
 {
-	g_Enabled    = create_cvar(KEY_ENABLED, DEFAULT_ENABLED, _, "Статус плагина^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
-	g_DeleteTime = create_cvar(KEY_DELETE_TIME, DEFAULT_DELETE_TIME, _, "Задержка перед тем как оружие на полу упавшее от игрока будет удалено (в секундах)", true, 1.0, true, 120.0);
-	
-	AutoExecConfig();
+    server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_weapons_delete.cfg^"");
+    server_exec();
 }
 
-public Fw_SetModel(entity, const model[])
+public OnCreateWeaponBox(weapon)
 {
-	if (get_pcvar_num(g_Enabled))
-	{
-		static Float:deleteAfter
-		deleteAfter = get_pcvar_float(g_DeleteTime)
-
-		set_task(deleteAfter, "RemoveItems", entity)
-	}
-}
-
-public RemoveItems(entity)
-{
-	if (pev_valid(entity))
-	{
-		static Class[10]
-		pev(entity, pev_classname, Class, sizeof Class - 1)
-			
-		if (equal(Class, "weaponbox"))
-		{
-			set_pev(entity, pev_nextthink, get_gametime())
-			return;
-		}
-	}
+    new WeaponIdType:weaponId = get_member(weapon, m_iId);
+    switch (weaponId)
+    {
+        case WEAPON_HEGRENADE, WEAPON_FLASHBANG, WEAPON_SMOKEGRENADE:
+            SetHookChainArg(7, ATYPE_FLOAT, get_pcvar_float(g_GrenadeTime));
+        case WEAPON_C4:
+            return HC_CONTINUE;
+        default:
+        {
+            if (get_pcvar_num(g_Enabled))
+                SetHookChainArg(7, ATYPE_FLOAT, get_pcvar_float(g_WeaponTime));
+        }
+    }
+    return HC_CONTINUE;
 }

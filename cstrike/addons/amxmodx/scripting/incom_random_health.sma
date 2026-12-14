@@ -20,6 +20,8 @@ new pcvar_amx_incom_random_health_enable;
 new pcvar_amx_incom_random_health_max_duration;
 
 new const HEALTH_TASKID = 14600;
+new g_MapName[64];
+new bool:g_MapBlocked;
 
 public plugin_init()
 {
@@ -81,13 +83,29 @@ public plugin_cfg()
 
 	bind_pcvar_float(pcvar_amx_incom_random_health_max_duration, amx_incom_random_health_max_duration);
 
+	get_mapname(g_MapName, charsmax(g_MapName));
+	register_srvcmd("amx_incom_random_health_block_map", "BlockRandomHealthMap");
+	server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_random_health.cfg^"");
+	server_exec();
+
 	hook_cvar_change(pcvar_amx_incom_random_health_enable, "OnRandomHealthVariableChange");
 	hook_cvar_change(pcvar_amx_incom_random_health_max_duration, "OnRandomHealthVariableChange");
 
-	AutoExecConfig();
-	
 	// Запускаем задачу на выполнение события
 	StartProcessRandomHealthTaskOnce();
+}
+
+public BlockRandomHealthMap()
+{
+	new part[64];
+	read_argv(1, part, charsmax(part));
+	trim(part);
+	if (!part[0] || containi(g_MapName, part) < 0)
+		return;
+
+	g_MapBlocked = true;
+	remove_task(HEALTH_TASKID);
+	DisableRandomHealth();
 }
 
 public OnRandomHealthVariableChange(cvar, const old_value[], const new_value[])
@@ -111,7 +129,7 @@ public OnRandomHealthVariableChange(cvar, const old_value[], const new_value[])
 
 public ProcessRandomHealth()
 {
-	if (!amx_incom_random_health_enable)
+	if (g_MapBlocked || !amx_incom_random_health_enable)
 	{
 		return;
 	}
@@ -203,5 +221,7 @@ stock StartProcessRandomHealthTaskOnce()
 
 stock StartProcessRandomHealthTask()
 {
+	if (g_MapBlocked)
+		return;
 	set_task(amx_incom_random_health_max_duration, "ProcessRandomHealth", HEALTH_TASKID, .flags = "b");
 }

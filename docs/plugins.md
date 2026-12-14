@@ -83,8 +83,8 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_random_health.amxx` | Случайное HP | `amx_incom_random_health_*` |
 | `incom_damage_control.amxx` | Контроль урона + подписка «+УРОН» | `amx_incom_damage_control_*` |
 | `incom_kill_streak_reward.amxx` | Награды за серии убийств | `configs/incom_kill_streak_reward.ini` (серии → предметы/HP) |
-| `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | — |
-| `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
+| `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | `HealthNade_NadeDrop 0` в [HealthNade.cfg](../cstrike/addons/amxmodx/configs/plugins/HealthNade.cfg) отключает выпадение после смерти |
+| `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES. После смерти игрока «Молотов» нельзя подобрать | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
 | `better_smoke.amxx` | Улучшенный дым | `amx_smokegren_*` (цвет, время жизни) |
 | `team_grenade_trail.amxx` | Трассеры гранат по командам | `amx_grentrail_*` |
@@ -100,9 +100,13 @@ BarTime как при разминировании; рядом в HUD вывод
 | `random_models` (`amx_random_models_*`) | Случайные модели игроков | `configs/random_models.ini` |
 | `custom_models.amxx` + `configs/custom_models.ini` | Персональные модели (IP/SteamID/флаг) | — |
 
+В [game.cfg](../cstrike/game.cfg) параметр `mp_nadedrops 2` включает выпадение всех обычных гранат после смерти игрока.
+
+Гранаты лежат на земле 15 секунд. Срок задаёт `amx_incom_weapons_delete_grenade_time` в [plugin-incom_weapons_delete.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_weapons_delete.cfg).
+
 На картах `de_*` и `cs_*` TeamDM стартует выключенным, на остальных включается
 автоматически. Во время карты режим можно переключить через
-`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`.
+`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`. Защита после возрождения снимается при выстреле, взмахе ножом или броске гранаты.
 
 При включении TeamDM плагин добавляет флаг `f` к `mp_round_infinite`.
 Раунд продолжается после гибели последнего игрока команды, и игрок может
@@ -151,6 +155,17 @@ BarTime как при разминировании; рядом в HUD вывод
 | `amx_incom_teamdm_vote_time` | 10 | Длительность опроса в секундах |
 | `amx_incom_teamdm_vote_min_players` | 2 | Минимум игроков в T и CT без ботов и HLTV |
 | `amx_incom_teamdm_vote_interval` | 10 | Интервал в минутах после завершения предыдущего опроса |
+| `amx_incom_teamdm_vote_block_map` | `35hp`, `awp` | Исключение по части названия карты, одна команда на каждую строку |
+
+На исключённых картах опрос отсутствует, а стрельба в TeamDM идёт по обычным
+правилам. Подстроки сравниваются без учёта регистра, как в «Оружии славы».
+
+### Случайное здоровье
+
+В [plugin-incom_random_health.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_random_health.cfg)
+команда `amx_incom_random_health_block_map "35hp"` исключает карты, в названии
+которых есть `35hp`. Каждое дополнительное исключение задаётся отдельной
+командой. Регистр букв не важен.
 
 ### Оружие славы
 

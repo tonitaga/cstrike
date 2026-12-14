@@ -27,6 +27,7 @@ public plugin_natives()
     register_native("incom_tokens_case_commit", "NativeCaseCommit");
     register_native("incom_tokens_case_load_counts", "NativeCaseLoadCounts");
     register_native("incom_tokens_case_commit_counts", "NativeCaseCommitCounts");
+    register_native("incom_tokens_case_transfer_skin", "NativeCaseTransferSkin");
 }
 
 LoadWallet(const key[], &balance, &lastReward, queues[TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[TOKEN_CASE_COUNT], counts[TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS])
@@ -216,6 +217,33 @@ public NativeCaseCommit(plugin, params)
 public NativeCaseCommitCounts(plugin, params)
 {
     return UpdateTokenCase(get_param(2), 1, true);
+}
+
+public NativeCaseTransferSkin(plugin, params)
+{
+    new type = get_param(3), slot = get_param(4);
+    if (g_Vault == INVALID_HANDLE || type < 0 || type >= TOKEN_CASE_COUNT || slot < 0 || slot >= TOKEN_CASE_SLOTS)
+        return false;
+
+    new keys[2][40], balances[2], stamps[2];
+    new queues[2][TOKEN_CASE_COUNT][TOKEN_QUEUE_SIZE], owned[2][TOKEN_CASE_COUNT], counts[2][TOKEN_CASE_COUNT][TOKEN_CASE_SLOTS];
+    get_string(1, keys[0], charsmax(keys[]));
+    get_string(2, keys[1], charsmax(keys[]));
+    if (!keys[0][0] || !keys[1][0] || equal(keys[0], keys[1]))
+        return false;
+
+    for (new account; account < sizeof keys; account++)
+        LoadWallet(keys[account], balances[account], stamps[account], queues[account], owned[account], counts[account]);
+    if (!counts[0][type][slot] || counts[1][type][slot] >= TOKEN_CASE_SKIN_LIMIT)
+        return false;
+
+    if (--counts[0][type][slot] == 0)
+        owned[0][type] &= ~(1 << slot);
+    counts[1][type][slot]++;
+    owned[1][type] |= 1 << slot;
+    for (new account; account < sizeof keys; account++)
+        SaveWallet(keys[account], balances[account], stamps[account], queues[account], owned[account], counts[account]);
+    return SyncTokenVault();
 }
 
 bool:UpdateTokenCase(type, offset, bool:withCounts = false)

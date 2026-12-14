@@ -26,6 +26,8 @@ new Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextVote;
 new g_Votes[MAX_PLAYERS + 1];
 new bool:g_Presented[MAX_PLAYERS + 1], bool:g_Darkened[MAX_PLAYERS + 1];
 new bool:g_HeadsOnly;
+new g_MapName[64];
+new bool:g_MapBlocked;
 
 public plugin_natives()
 {
@@ -58,12 +60,29 @@ public plugin_init()
 
 public plugin_cfg()
 {
+    get_mapname(g_MapName, charsmax(g_MapName));
+    register_srvcmd("amx_incom_teamdm_vote_block_map", "BlockShootingVoteMap");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
 }
 
+public BlockShootingVoteMap()
+{
+    new part[64];
+    read_argv(1, part, charsmax(part));
+    trim(part);
+    if (!part[0] || containi(g_MapName, part) < 0)
+        return;
+
+    g_MapBlocked = true;
+    remove_task(TASK_SHOOTING_VOTE);
+    CloseShootingVote();
+}
+
 public OnConfigsExecuted()
 {
+    if (g_MapBlocked)
+        return;
     g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
     if (!g_TeamDm)
         return;
@@ -74,6 +93,8 @@ public OnConfigsExecuted()
 
 public OnTeamDmChanged(cvar, const oldValue[], const newValue[])
 {
+    if (g_MapBlocked)
+        return;
     if (str_to_num(newValue))
     {
         if (!task_exists(TASK_SHOOTING_VOTE))
@@ -375,7 +396,7 @@ SetVoteFade(id, bool:darken)
 
 public OnPlayerTraceAttack(victim, attacker, Float:damage, Float:direction[3], trace, damageType)
 {
-    if (!g_HeadsOnly || !g_TeamDm || !get_pcvar_num(g_TeamDm) || !(damageType & DMG_BULLET)
+    if (g_MapBlocked || !g_HeadsOnly || !g_TeamDm || !get_pcvar_num(g_TeamDm) || !(damageType & DMG_BULLET)
         || attacker < 1 || attacker > MaxClients || !is_user_connected(attacker)
         || get_tr2(trace, TR_iHitgroup) == HIT_HEAD)
         return HC_CONTINUE;

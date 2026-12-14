@@ -56,15 +56,24 @@ public plugin_end()
         nvault_close(g_Vault);
 }
 
-// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault,
-// чтобы резкое закрытие консоли (крестик / Ctrl+C) не теряло свежую статистику.
 public VaultSync()
 {
-    if (g_Vault != INVALID_HANDLE)
+    SyncStatsVault();
+}
+
+bool:SyncStatsVault()
+{
+    if (g_Vault == INVALID_HANDLE)
+        return false;
+
+    nvault_close(g_Vault);
+    g_Vault = nvault_open("incom_case_stats");
+    if (g_Vault == INVALID_HANDLE)
     {
-        nvault_close(g_Vault);
-        g_Vault = nvault_open("incom_case_stats");
+        set_fail_state("Unable to reopen the lifetime case statistics vault");
+        return false;
     }
+    return true;
 }
 
 bool:GetPlayerKey(id, key[], length)
@@ -112,7 +121,7 @@ public NativeAddStats(plugin, params)
     LoadStats(key, stats);
     AddStatDeltas(stats, deltas);
     SaveStats(key, stats);
-    return 1;
+    return params < 7 || !get_param(7) || SyncStatsVault();
 }
 
 bool:ReadStatDeltas(deltas[CaseStat])
@@ -167,7 +176,7 @@ public NativeRecordOpenings(plugin, params)
     }
     AddStatDeltas(stats, deltas);
     SaveStats(key, stats);
-    return 1;
+    return SyncStatsVault();
 }
 
 HistorySlotKey(const key[], number, slot[], length)
@@ -253,7 +262,8 @@ public SelectHistorySetting(id, menu, item)
     formatex(setting, charsmax(setting), "history_filter:%s", key);
     num_to_str(LoadHistoryMask(key) ^ (1 << item), value, charsmax(value));
     nvault_set(g_Vault, setting, value);
-    ShowHistorySettings(id);
+    if (SyncStatsVault())
+        ShowHistorySettings(id);
     return PLUGIN_HANDLED;
 }
 

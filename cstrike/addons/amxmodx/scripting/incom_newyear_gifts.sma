@@ -2542,9 +2542,10 @@ public OpenCaseQuantity(id, menu, item)
         if (GiftSkinWeapon(reward) == CASE_WEAPON_BUTTERFLY)
             knives++;
     }
-    incom_case_stats_record_openings(id, count, tokens ? 0 : balance - originalBalance,
+    if (!incom_case_stats_record_openings(id, count, tokens ? 0 : balance - originalBalance,
         tokens ? balance - originalBalance : 0, legendary, knives,
-        g_RevealReward[id], groups, g_RevealCredit[id], tokens);
+        g_RevealReward[id], groups, g_RevealCredit[id], tokens))
+        log_amx("Could not save case history after saving the inventory (player slot %d, %d cases)", id, count);
     g_RevealCount[id] = count;
     g_RevealFast[id] = fast;
     StartCaseReveal(id, type, balance);
@@ -3177,8 +3178,6 @@ TryInventoryUpgrade(id, index, bool:confirmed)
         }
         if (success)
             balance = incom_tokens_balance(key);
-        else if (!inventory[skin])
-            ClearRemovedSkinSelection(id, key, skin);
     }
     else
     {
@@ -3187,12 +3186,13 @@ TryInventoryUpgrade(id, index, bool:confirmed)
         else
             inventory[skin]--;
         SaveProfile(key, balance, inventory, cases);
-        if (!success && !inventory[skin])
-            ClearRemovedSkinSelection(id, key, skin);
     }
+    if (!SyncInventoryChange(id, key, skin, inventory[skin], currency == UPGRADE_CURRENCY_SNOWFLAKES))
+        return PLUGIN_HANDLED;
 
-    incom_case_stats_add(id, 0, success && currency == UPGRADE_CURRENCY_SNOWFLAKES ? win : 0,
-                         success && currency == UPGRADE_CURRENCY_TOKENS ? win : 0, 0, 0);
+    if (success && !incom_case_stats_add(id, 0, currency == UPGRADE_CURRENCY_SNOWFLAKES ? win : 0,
+                                         currency == UPGRADE_CURRENCY_TOKENS ? win : 0, 0, 0, true))
+        log_amx("Could not save upgrade statistics after saving the inventory (player slot %d)", id);
 
     g_UpgradeMultiplier[id] = index;
     g_UpgradeStake[id] = stake;
@@ -3713,14 +3713,12 @@ SellInventorySkin(id)
         }
     }
     else
-    {
         SaveProfile(key, balance + proceeds, inventory, cases);
-        if (!SyncSnowflakeVault())
-            return PLUGIN_HANDLED;
-    }
-    incom_case_stats_add(id, 0, tokens ? 0 : proceeds, tokens ? proceeds : 0, 0, 0);
-    if (!inventory[skin])
-        ClearRemovedSkinSelection(id, key, skin);
+
+    if (!SyncInventoryChange(id, key, skin, inventory[skin], !tokens))
+        return PLUGIN_HANDLED;
+    if (!incom_case_stats_add(id, 0, tokens ? 0 : proceeds, tokens ? proceeds : 0, 0, 0, true))
+        log_amx("Could not save sale statistics after saving the inventory (player slot %d)", id);
 
     new currency[16];
     FormatCurrencyLabel(skin, currency, charsmax(currency));
@@ -3847,21 +3845,14 @@ public SelectTransferConfirmation(id, menu, item)
     else
     {
         new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        if (!CommitTokenCaseInventory(targetKey, type, 0, targetCases[type], targetInventory))
+        if (!incom_tokens_case_transfer_skin(sourceKey, targetKey, type - CASE_TYPE_PALETTE, TokenCaseSlot(type, skin)))
         {
-            client_print_color(id, print_team_red, "^4[Скины]^1 Не удалось сохранить скин получателя.");
-            return ShowTransferTargets(id);
-        }
-        if (!CommitTokenCaseInventory(sourceKey, type, 0, sourceCases[type], sourceInventory))
-        {
-            targetInventory[skin]--;
-            CommitTokenCaseInventory(targetKey, type, 0, targetCases[type], targetInventory);
             client_print_color(id, print_team_red, "^4[Скины]^1 Передача не завершена, попробуй ещё раз.");
             return ShowTransferTargets(id);
         }
     }
-    if (!sourceInventory[skin])
-        ClearRemovedSkinSelection(id, sourceKey, skin);
+    if (!SyncInventoryChange(id, sourceKey, skin, sourceInventory[skin], skin < GIFT_WINTER_SKINS))
+        return PLUGIN_HANDLED;
     new senderName[MAX_NAME_LENGTH], targetName[MAX_NAME_LENGTH], label[24];
     get_user_name(id, senderName, charsmax(senderName));
     get_user_name(target, targetName, charsmax(targetName));
@@ -3907,13 +3898,21 @@ FormatCurrencyLabel(skin, label[], length)
     copy(label, length, skin < GIFT_WINTER_SKINS ? "снежинок" : "жетонов");
 }
 
-ClearRemovedSkinSelection(id, const key[], skin)
+bool:SyncInventoryChange(id, const key[], skin, copies, bool:snowflakeProfile)
+{
+    new bool:selectionCleared;
+    if (!copies)
+        selectionCleared = ClearRemovedSkinSelection(id, key, skin);
+    return !(snowflakeProfile || selectionCleared) || SyncSnowflakeVault();
+}
+
+bool:ClearRemovedSkinSelection(id, const key[], skin)
 {
     if (!LoadSelections(id))
-        return;
+        return false;
     new weapon = GiftSkinWeapon(skin), selected = g_Selected[id][weapon] - 1;
     if (selected < 0 || CollectionVariantIndex(weapon, selected) != skin)
-        return;
+        return false;
     g_Selected[id][weapon] = 0;
     new vaultKey[56], record[CASE_WEAPON_BUTTERFLY + 2];
     formatex(vaultKey, charsmax(vaultKey), "equip:%s", key);
@@ -3923,6 +3922,7 @@ ClearRemovedSkinSelection(id, const key[], skin)
     nvault_set(g_Vault, vaultKey, record);
     if (is_user_alive(id) && get_user_weapon(id) == SKIN_WEAPONS[weapon])
         ApplySkin(id, SKIN_WEAPONS[weapon]);
+    return true;
 }
 
 CaseCodeDigit(code)

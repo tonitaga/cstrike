@@ -63,6 +63,7 @@ new g_WeaponsChooseEnabled;
 new g_GlowColor;
 new g_HUDColor;
 new g_HUDEnabled;
+new g_ProtectionHud;
 new g_RandomWeaponsEnabled;
 
 new g_GodmodeTaskOffset = 1000; // Базовый оффсет для задач неуязвимости
@@ -129,6 +130,13 @@ public plugin_init()
 	set_task(120.0, "NotifyAboutWeaponSelect", g_NotifyAboutWeaponSelectTaskId, .flags = "b");
 
 	RegisterHam(Ham_TakeDamage, "player", "OnPlayerTakeDamage");
+	g_ProtectionHud = CreateHudSyncObj();
+	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeAttack");
+	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeSecondaryAttack");
+	RegisterHookChain(RG_CBaseEntity_FireBullets, "OnFireWeapon");
+	RegisterHookChain(RG_CBaseEntity_FireBullets3, "OnFireWeapon");
+	RegisterHookChain(RG_CBaseEntity_FireBuckshots, "OnFireWeapon");
+	RegisterHookChain(RG_CBasePlayer_ThrowGrenade, "OnThrowGrenade");
 	RegisterHookChain(RG_CBasePlayer_OnSpawnEquip, "CBasePlayer_OnSpawnEquip_Post", true);
 	RegisterHookChain(RG_CBasePlayer_Killed, "CBasePlayer_Killed_Post", true);
 
@@ -212,6 +220,12 @@ public client_connect(playerId)
 	g_SelectedWeaponsStorage[playerId] = UNDEFINED_SET;
 }
 
+public client_disconnected(playerId)
+{
+    remove_task(playerId);
+    remove_task(g_GodmodeTaskOffset + playerId);
+}
+
 public OnAgentChoose(playerId)
 {
 	if (get_pcvar_num(g_RespawnEnabled))
@@ -251,6 +265,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 		for (new i = 0; i < count; i++)
 		{
 			new playerId = players[i];
+			remove_task(playerId);
 
 			if (task_exists(g_GodmodeTaskOffset + playerId))
 			{
@@ -259,8 +274,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 
 			if (is_user_connected(playerId))
 			{
-				StopGodmodeEffects(playerId);
-				SetGodmode(playerId, false);
+				RemoveProtection(playerId);
 			}
 		}
 
@@ -351,20 +365,24 @@ public RespawnPlayerTask(playerData[])
 {
 	new playerId = playerData[0];
 
-	if (!is_user_connected(playerId))
+	if (!get_pcvar_num(g_RespawnEnabled) || !is_user_connected(playerId))
 		return;
-	
-	if (is_user_alive(playerId) || cs_get_user_team(playerId) == CS_TEAM_SPECTATOR)
+
+	new CsTeams:team = cs_get_user_team(playerId);
+	if (is_user_alive(playerId) || (team != CS_TEAM_T && team != CS_TEAM_CT))
 		return;
 	
 	ExecuteHamB(Ham_CS_RoundRespawn, playerId);
 
 	if (is_user_alive(playerId))
 	{
+		new Float:godmodeDuration = get_pcvar_float(g_GodmodeTime);
+		if (godmodeDuration <= 0.0)
+			return;
+
+		remove_task(g_GodmodeTaskOffset + playerId);
 		SetGodmode(playerId, true);
 
-		new Float:godmodeDuration = get_pcvar_float(g_GodmodeTime);
-		
 		new godmodeData[1];
 		godmodeData[0] = playerId;
 		set_task(godmodeDuration, "RemoveGodmodeTask", g_GodmodeTaskOffset + playerId, godmodeData, sizeof(godmodeData));
@@ -409,10 +427,50 @@ public RemoveGodmodeTask(godmodeData[])
 	new playerId = godmodeData[0];
 	
 	if (is_user_connected(playerId) && is_user_alive(playerId))
-	{
-		SetGodmode(playerId, false);
-		StopGodmodeEffects(playerId);
-	}
+        RemoveProtection(playerId);
+}
+
+public OnFireWeapon(playerId)
+{
+    CancelProtectionOnAttack(playerId);
+    return HC_CONTINUE;
+}
+
+public OnKnifeAttack(weapon)
+{
+    CancelProtectionOnAttack(get_member(weapon, m_pPlayer));
+    return HAM_IGNORED;
+}
+
+public OnKnifeSecondaryAttack(weapon)
+{
+    new playerId = get_member(weapon, m_pPlayer);
+    if (playerId > 0 && !get_member(playerId, m_bOwnsShield))
+        CancelProtectionOnAttack(playerId);
+    return HAM_IGNORED;
+}
+
+public OnThrowGrenade(playerId)
+{
+    CancelProtectionOnAttack(playerId);
+    return HC_CONTINUE;
+}
+
+CancelProtectionOnAttack(playerId)
+{
+    if (playerId < 1 || playerId > MaxClients || !is_user_alive(playerId)
+        || !task_exists(g_GodmodeTaskOffset + playerId))
+        return;
+
+    remove_task(g_GodmodeTaskOffset + playerId);
+    RemoveProtection(playerId);
+}
+
+RemoveProtection(playerId)
+{
+    SetGodmode(playerId, false);
+    StopGodmodeEffects(playerId);
+    ClearSyncHud(playerId, g_ProtectionHud);
 }
 
 public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
@@ -446,20 +504,7 @@ stock ShowHudMessage(id, const message[], Float:durationOnScreen)
 		-1.0, 0.3, 0, 6.0, durationOnScreen
 	);
 
-	show_hudmessage(id, message);
-}
-
-stock ClearHudMessages(id)
-{
-	if (!is_user_connected(id))
-		return;
-	
-	// Показываем пустое сообщение на всех каналах
-	for (new i = 1; i <= 4; i++)
-	{
-		set_hudmessage(0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0, 0.0, i);
-		show_hudmessage(id, "");
-	}
+	ShowSyncHudMsg(id, g_ProtectionHud, message);
 }
 
 stock SetGodmode(playerId, bool:godmodeEnabled)
