@@ -199,7 +199,7 @@ TeamDM сразу выдаёт живым игрокам выбранные им
 |---|---|---|
 | `chatmanager.amxx` + `chatmanager_addon.amxx` | Чат, префиксы (`configs/chatmanager_prefixes.ini`, blacklist, whitelist), `/rus`, `/eng` | — |
 | `incom_music.amxx` | Музыка в конце раунда, каталоги и музыкальная волна | `configs/incom_music.ini` и `configs/plugins/plugin-incom_music.cfg` |
-| `incom_tts.amxx` | Озвучка чата | cvars `amx_incom_tts_enable/cooldown` |
+| `incom_tts.amxx` | Озвучка чата через VoiceTranscoder | [Настройки incom_tts](./incom-tts.md) |
 | `incom_version.amxx` | `/version` | — |
 | `f_ultimate_sounds.amxx` (выключен) | Звуки серий | `lastman_mode`, `streak_mode` и т.д. |
 

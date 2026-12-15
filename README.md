@@ -26,7 +26,7 @@ git clone https://github.com/tonitaga/incomsystem_cstrike.git
 
 Если к серверу подключаются из интернета, укажи доступный игрокам адрес в `cstrike/hfs/hfs.cfg`, например `sv_downloadurl "https://fastdl.example.com/cstrike/"`. Явно заданный адрес имеет приоритет перед автоопределением.
 
-Команда `run_server.bat --check` проверяет HFS и ресурсы кейсов без запуска TTS или игрового сервера.
+Команда `run_server.bat --check` проверяет HFS, ресурсы кейсов и зависимости TTS. Подробности об озвучке чата есть в [документации incom_tts](docs/incom-tts.md).
 
 3) Сервер готов к игре!
 

@@ -6,12 +6,14 @@
 #define AUTHOR  "Tonitaga"
 
 #define REQUEST_FILE "addons/amxmodx/data/incom_tts/request.txt"
+#define REQUEST_TEMP "addons/amxmodx/data/incom_tts/request.tmp"
 #define STATUS_FILE  "addons/amxmodx/data/incom_tts/status.txt"
 #define SOUND_FILE   "addons/amxmodx/data/incom_tts/voice.wav"
 
 #define TASK_POLL     31000
 #define POLL_INTERVAL 0.2
 #define POLL_MAX      50
+#define PLAYBACK_GUARD 7.0
 
 new amx_incom_tts_enable;
 new amx_incom_tts_cooldown;
@@ -20,6 +22,8 @@ new g_Busy;
 new g_PollCount;
 new g_LastUse;
 new g_RequestPlayer;
+new g_RequestId[32];
+new Float:g_PlaybackUntil;
 
 public plugin_init()
 {
@@ -57,15 +61,13 @@ public plugin_cfg()
         amx_incom_tts_cooldown
     );
 
-    AutoExecConfig();
+    server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_tts.cfg^"");
+    server_exec();
 }
 
 public plugin_end()
 {
-    if (task_exists(TASK_POLL))
-    {
-        remove_task(TASK_POLL);
-    }
+    FinishRequest();
 }
 
 public client_disconnected(playerId)
@@ -105,7 +107,7 @@ public OnSay(playerId)
         return PLUGIN_HANDLED;
     }
 
-    if (g_Busy)
+    if (g_Busy || get_gametime() < g_PlaybackUntil)
     {
         client_print_color(playerId, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_TTS", LANG_PLAYER, "TTS_BUSY");
         return PLUGIN_HANDLED;
@@ -165,11 +167,15 @@ public PollTtsStatus()
         }
 
         delete_file(STATUS_FILE);
-        FinishRequest();
-        trim(line);
+        new requestId[32], result[8];
+        if (parse(line, requestId, charsmax(requestId), result, charsmax(result)) != 2
+            || !equal(requestId, g_RequestId))
+            return;
 
-        if (equal(line, "OK", 2))
+        FinishRequest();
+        if (equal(result, "OK") && file_exists(SOUND_FILE))
         {
+            g_PlaybackUntil = get_gametime() + PLAYBACK_GUARD;
             PlayTtsToAll();
             g_LastUse = get_systime();
 
@@ -207,6 +213,8 @@ public PollTtsStatus()
 stock FinishRequest()
 {
     g_Busy = false;
+    if (file_exists(REQUEST_FILE))
+        delete_file(REQUEST_FILE);
 
     if (task_exists(TASK_POLL))
     {
@@ -226,7 +234,9 @@ stock PlayTtsToAll()
 
     for (new i = 0; i < num; i++)
     {
-        VTC_PlaySound(players[i], SOUND_FILE);
+        new id = players[i];
+        if (get_member(id, m_iJoiningState) == JOINED)
+            VTC_PlaySound(id, SOUND_FILE);
     }
 }
 
@@ -242,13 +252,12 @@ stock bool:WriteRequest(const text[])
         delete_file(REQUEST_FILE);
     }
 
-    new file = fopen(REQUEST_FILE, "wt");
+    formatex(g_RequestId, charsmax(g_RequestId), "%d-%d", get_systime(), random_num(1, 2000000000));
+    new file = fopen(REQUEST_TEMP, "wt");
     if (!file)
-    {
         return false;
-    }
 
-    fputs(file, text);
+    fprintf(file, "%s^n%s", g_RequestId, text);
     fclose(file);
-    return true;
+    return rename_file(REQUEST_TEMP, REQUEST_FILE, 1) != 0;
 }

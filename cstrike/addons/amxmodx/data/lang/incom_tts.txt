@@ -6,7 +6,7 @@ TTS_BUSY = TTS is ^4busy^1, try later
 TTS_COOLDOWN = Wait ^4%d^1 seconds
 TTS_FAIL = Failed to generate speech
 TTS_HELPER = TTS helper is ^4not responding^1
-TTS_PLAYING = ^4%s^1 is speaking
+TTS_PLAYING = ^4%s^1 sent a TTS message
 
 [ru]
 INCOM_TTS = ^3IncomTTS^1
@@ -16,4 +16,4 @@ TTS_BUSY = TTS ^4занят^1, попробуйте позже
 TTS_COOLDOWN = Подождите ^4%d^1 секунд
 TTS_FAIL = Не удалось сгенерировать речь
 TTS_HELPER = TTS-хелпер ^4не отвечает^1
-TTS_PLAYING = ^4%s^1 говорит
+TTS_PLAYING = ^4%s^1 отправил сообщение на озвучку
