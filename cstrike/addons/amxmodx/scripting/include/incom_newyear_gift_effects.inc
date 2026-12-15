@@ -19,16 +19,12 @@ enum
     GIFT_EFFECT_COUNT
 };
 
-new const GIFT_EFFECT_NAMES[][] =
-{
-    "", "Высота прыжка", "Скорость движения", "Регенерация здоровья",
-    "Дополнительная броня до +50", "Прыжки подряд", "Снежное облако при попадании",
-    "Полный магазин за убийство"
-};
-
 new g_GiftEffectChance, g_GiftEffectDuration;
 new g_GiftSnowVeilDuration, g_GiftSnowVeilSize;
 new g_GiftSnowSprite, g_GiftSmokePieces;
+new g_GiftEffectsHud;
+new bool:g_GiftEffectsHudVisible[MAX_PLAYERS + 1];
+new Float:g_GiftEffectsHudNext[MAX_PLAYERS + 1];
 new g_GiftEffectStrength[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
 new Float:g_GiftEffectEnd[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
 new Float:g_CocoaNextHeal[MAX_PLAYERS + 1];
@@ -50,6 +46,8 @@ InitGiftEffects()
     g_GiftEffectDuration = register_cvar("incom_newyear_gifts_effect_duration", "20");
     g_GiftSnowVeilDuration = register_cvar("incom_newyear_gifts_snow_veil_duration", "5");
     g_GiftSnowVeilSize = register_cvar("incom_newyear_gifts_snow_veil_size", "0.5");
+    g_GiftEffectsHud = CreateHudSyncObj();
+    set_task(0.25, "TickGiftEffectsHud", .flags = "b");
     g_GiftSmokePieces = get_cvar_pointer("amx_smokegren_pieces");
     register_think(GIFT_SMOKE_CLASS, "GiftNewYearSmokeThink");
     RegisterHookChain(RG_CBasePlayer_ResetMaxSpeed, "GiftEffectSpeedPost", true);
@@ -65,6 +63,92 @@ bool:GiftEffectActive(id, effect)
 {
     return id >= 1 && id <= MaxClients && is_user_alive(id) && get_pcvar_num(g_Enable)
         && get_pcvar_num(g_GiftEffectDuration) > 0 && get_gametime() < g_GiftEffectEnd[id][effect];
+}
+
+ClearGiftEffectsHud(id)
+{
+    if (g_GiftEffectsHudVisible[id] && is_user_connected(id))
+        ClearSyncHud(id, g_GiftEffectsHud);
+    g_GiftEffectsHudVisible[id] = false;
+    g_GiftEffectsHudNext[id] = 0.0;
+}
+
+bool:GiftHudPaused()
+{
+    return (LibraryExists("map_manager_core", LibType_Library) && is_vote_started())
+        || (LibraryExists("incom_teamdm_shooting", LibType_Library) && incom_teamdm_shooting_vote_active());
+}
+
+public TickGiftEffectsHud()
+{
+    new players[MAX_PLAYERS], count;
+    get_players(players, count, "ach");
+    new Float:now = get_gametime();
+    new bool:paused = GiftHudPaused();
+    for (new i; i < count; i++)
+    {
+        new id = players[i];
+        if (paused)
+            ClearGiftEffectsHud(id);
+        else if (now >= g_GiftEffectsHudNext[id])
+            UpdateGiftEffectsHud(id, now);
+    }
+}
+
+UpdateGiftEffectsHud(id, Float:now)
+{
+    new key[40];
+    if (!is_user_alive(id) || !GetPlayerKey(id, key, charsmax(key)) || GiftHudPaused())
+    {
+        ClearGiftEffectsHud(id);
+        return;
+    }
+
+    new text[512], label[64], balancePrefix[16];
+    // Profile records start with the balance, so the HUD can skip inventory parsing.
+    nvault_get(g_Vault, key, balancePrefix, charsmax(balancePrefix));
+    new snowflakes = clamp(str_to_num(balancePrefix), 0, GIFT_MAX_BALANCE);
+    new tokens = incom_tokens_balance(key);
+    new length = formatex(text, charsmax(text), "Снежинки: %d^nЖетоны: %d", snowflakes, tokens);
+    new bool:showEffects = get_pcvar_num(g_Enable) && get_pcvar_num(g_GiftEffectDuration) > 0;
+    new bool:showedHeading;
+    for (new effect = GIFT_EFFECT_JUMP; showEffects && effect < GIFT_EFFECT_COUNT; effect++)
+    {
+        if (g_GiftEffectEnd[id][effect] <= now)
+            continue;
+
+        new strength = g_GiftEffectStrength[id][effect];
+        switch (effect)
+        {
+            case GIFT_EFFECT_JUMP: formatex(label, charsmax(label), "Высота +%d%%", strength);
+            case GIFT_EFFECT_SPEED: formatex(label, charsmax(label), "Скорость +%d%%", strength);
+            case GIFT_EFFECT_COCOA: formatex(label, charsmax(label), "+%d HP/с", strength);
+            case GIFT_EFFECT_ICE_VEST: copy(label, charsmax(label), "До +50 брони");
+            case GIFT_EFFECT_DOUBLE_JUMP: formatex(label, charsmax(label), "Прыжки: %d", strength);
+            case GIFT_EFFECT_SNOW_VEIL:
+            {
+                new cloudDuration = clamp(get_pcvar_num(g_GiftSnowVeilDuration), 0, 30);
+                if (!cloudDuration)
+                    continue;
+                formatex(label, charsmax(label), "Облако на %d с", cloudDuration);
+            }
+            case GIFT_EFFECT_MAGAZINE_KILL: copy(label, charsmax(label), "Магазин за килл");
+        }
+
+        if (!showedHeading)
+        {
+            length += copy(text[length], charsmax(text) - length, "^n^nУсиления");
+            showedHeading = true;
+        }
+        new remaining = floatround(g_GiftEffectEnd[id][effect] - now, floatround_ceil);
+        length += formatex(text[length], charsmax(text) - length, "^n%s   %d:%02d",
+            label, remaining / 60, remaining % 60);
+    }
+
+    set_hudmessage(145, 215, 255, 0.70, 0.17, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0);
+    ShowSyncHudMsg(id, g_GiftEffectsHud, "%s", text);
+    g_GiftEffectsHudVisible[id] = true;
+    g_GiftEffectsHudNext[id] = now + 0.9;
 }
 
 ClearGiftEffect(id, bool:restoreSpeed)
@@ -84,10 +168,10 @@ ClearGiftEffect(id, bool:restoreSpeed)
 TryGiftEffect(id)
 {
     new duration = clamp(get_pcvar_num(g_GiftEffectDuration), 0, 300);
-    if (!duration || !GiftChance(g_GiftEffectChance))
-        return;
-
-    ApplyRandomGiftEffect(id, duration);
+    if (duration && GiftChance(g_GiftEffectChance))
+        ApplyRandomGiftEffect(id, duration);
+    else
+        UpdateGiftEffectsHud(id, get_gametime());
 }
 
 ApplyAllGiftEffects(id)
@@ -102,11 +186,13 @@ ApplyAllGiftEffects(id)
             continue;
         ApplyGiftEffect(id, effect, duration);
     }
+    UpdateGiftEffectsHud(id, get_gametime());
 }
 
 ApplyRandomGiftEffect(id, duration)
 {
     ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, GIFT_EFFECT_COUNT - 1), duration);
+    UpdateGiftEffectsHud(id, get_gametime());
 }
 
 RollGiftEffectStrength(effect)
@@ -125,7 +211,6 @@ ApplyGiftEffect(id, effect, duration)
     new Float:now = get_gametime();
     new bool:wasActive = g_GiftEffectEnd[id][effect] > now;
     new strength = RollGiftEffectStrength(effect);
-    new description[96];
     if (wasActive && strength < g_GiftEffectStrength[id][effect])
         g_GiftEffectEnd[id][effect] += float(duration);
     else
@@ -133,44 +218,21 @@ ApplyGiftEffect(id, effect, duration)
         g_GiftEffectStrength[id][effect] = strength;
         g_GiftEffectEnd[id][effect] = floatmax(g_GiftEffectEnd[id][effect], now + float(duration));
     }
-    new remaining = floatround(g_GiftEffectEnd[id][effect] - now, floatround_ceil);
     if (!task_exists(TASK_GIFT_EFFECT + id))
         set_task(0.2, "GiftEffectTick", TASK_GIFT_EFFECT + id, .flags = "b");
 
     switch (effect)
     {
-        case GIFT_EFFECT_JUMP, GIFT_EFFECT_SPEED:
-        {
-            if (effect == GIFT_EFFECT_SPEED)
-                rg_reset_maxspeed(id);
-            formatex(description, charsmax(description), "%s +%d%%",
-                GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
-        }
+        case GIFT_EFFECT_SPEED:
+            rg_reset_maxspeed(id);
         case GIFT_EFFECT_COCOA:
         {
             if (!wasActive)
                 g_CocoaNextHeal[id] = now + 1.0;
-            formatex(description, charsmax(description), "%s +%d HP/сек.",
-                GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
-        }
-        case GIFT_EFFECT_DOUBLE_JUMP:
-        {
-            formatex(description, charsmax(description), "%s: %d",
-                GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
         }
         case GIFT_EFFECT_ICE_VEST:
-        {
-            new added = GiveGiftIceVestArmor(id);
-            client_print_color(id, print_team_blue, "^4[Новый год]^1 %s: ^3+%d^1 брони. На ^4%d сек.^1.",
-                GIFT_EFFECT_NAMES[effect], added, remaining);
-            return;
-        }
-        default:
-            copy(description, charsmax(description), GIFT_EFFECT_NAMES[effect]);
+            GiveGiftIceVestArmor(id);
     }
-
-    client_print_color(id, print_team_blue, "^4[Новый год]^1 Эффект: ^3%s^1. На ^4%d сек.^1.",
-        description, remaining);
 }
 
 GiveGiftIceVestArmor(id)
@@ -180,7 +242,6 @@ GiveGiftIceVestArmor(id)
     new added = min(50, max(0, 100 - current));
     if (added)
         rg_set_user_armor(id, current + added, armorType == ARMOR_NONE ? ARMOR_KEVLAR : armorType);
-    return added;
 }
 
 public GiftEffectTick(task)
@@ -189,10 +250,11 @@ public GiftEffectTick(task)
     if (!is_user_connected(id) || !get_pcvar_num(g_Enable) || get_pcvar_num(g_GiftEffectDuration) <= 0)
     {
         ClearGiftEffect(id, true);
+        UpdateGiftEffectsHud(id, get_gametime());
         return;
     }
 
-    new Float:now = get_gametime(), bool:any;
+    new Float:now = get_gametime(), bool:any, bool:expired;
     for (new effect = GIFT_EFFECT_JUMP; effect < GIFT_EFFECT_COUNT; effect++)
     {
         if (!g_GiftEffectEnd[id][effect])
@@ -203,9 +265,12 @@ public GiftEffectTick(task)
             continue;
         }
         g_GiftEffectEnd[id][effect] = 0.0;
+        expired = true;
         if (effect == GIFT_EFFECT_SPEED && is_user_alive(id))
             rg_reset_maxspeed(id);
     }
+    if (expired)
+        UpdateGiftEffectsHud(id, now);
     if (!any)
     {
         remove_task(task);
@@ -439,6 +504,7 @@ public GiftNewYearSmokeThink(entity)
 public GiftEffectKilledPost(id, attacker, gibtype)
 {
     #pragma unused gibtype
+    ClearGiftEffectsHud(id);
     // Reset per-life movement state while keeping all effect deadlines.
     g_GiftJumpGrounded[id] = false;
     g_GiftAirJumpsUsed[id] = 0;
@@ -469,5 +535,6 @@ public GiftEffectSpawnPost(id)
         rg_reset_maxspeed(id);
     if (GiftEffectActive(id, GIFT_EFFECT_ICE_VEST))
         GiveGiftIceVestArmor(id);
+    UpdateGiftEffectsHud(id, get_gametime());
     return HC_CONTINUE;
 }
