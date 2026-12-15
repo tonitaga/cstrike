@@ -380,15 +380,11 @@ public HandleStopSound(playerId)
 
         SetSongRequested(false);
 
-        new name[128];
-        get_user_name(playerId, name, charsmax(name));
-
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "ADMIN_STOP_SOUND", name);
+        client_print_color(playerId, print_team_default, "^4[Музыка]^1 Воспроизведение остановлено.");
     }
     else
     {
         StopSound(playerId);
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "PLAYER_STOP_SOUND");
     }
 }
 
@@ -433,7 +429,6 @@ public PollSongRequest()
     --g_SongRequestCounter;
     if (g_SongRequestCounter <= 0)
     {
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "SOUND_AVAILABLE");
         SetSongRequested(false);
         return;
     }
@@ -615,14 +610,13 @@ public ConfirmCatalogSong(id, menu, item)
         }
     }
 
-    new songId = str_to_num(data), path[MAX_STR_LENGTH], song[MAX_STR_LENGTH], name[32];
+    new songId = str_to_num(data), path[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
     ArrayGetString(g_CatalogPaths, songId, path, charsmax(path));
     ArrayGetString(g_CatalogSongs, songId, song, charsmax(song));
-    get_user_name(id, name, charsmax(name));
     SetSongRequested(true);
     StopSound(0);
     PlayMusicFile(0, path);
-    client_print_color(0, print_team_default, "^4[Музыка]^1 ^3%s^1 заказал «%s».", name, song);
+    client_print_color(id, print_team_default, "^4[Музыка]^1 Вы заказали «%s».", song);
     return PLUGIN_HANDLED;
 }
 
@@ -759,7 +753,7 @@ public CheckMusicWave()
         SelectWaveOrder();
         SetSongRequested(false);
         StopSound(0);
-        client_print_color(0, print_team_default, "^4[Музыка]^1 Начинается «%s»!", g_WaveName);
+        client_print(0, print_center, "Начинается «%s»", g_WaveName);
         new announcements = ArraySize(g_WaveAnnouncements);
         if (announcements)
         {
@@ -798,13 +792,11 @@ PlayWaveTrack()
     {
         if (ArrayGetCell(g_CatalogOwners, i) != g_WaveCatalog || wanted-- != 0)
             continue;
-        new path[MAX_STR_LENGTH], clip[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
+        new path[MAX_STR_LENGTH], clip[MAX_STR_LENGTH];
         ArrayGetString(g_CatalogPaths, i, path, charsmax(path));
-        ArrayGetString(g_CatalogSongs, i, song, charsmax(song));
         if (!TrieGetString(g_WaveClips, path, clip, charsmax(clip)))
             copy(clip, charsmax(clip), path);
 
-        client_print_color(0, print_team_default, "^4[Музыка]^1 %s · %d/%d · %s", g_WaveName, g_WaveStep + 1, g_WaveLength, song);
         g_WaveStep = g_WaveStep + 1 == g_WaveLength ? -1 : g_WaveStep + 1;
         g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
         SaveWave();

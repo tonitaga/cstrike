@@ -131,7 +131,7 @@ stock ChangeGravityToCustom()
 	gravity_changed = true;
 	ChangeGravity(amx_incom_gravity_change_value);
 
-	client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_GRAVITY", LANG_PLAYER, "GRAVITY_CHANGED", amx_incom_gravity_change_value, amx_incom_gravity_max_duration);
+	client_print(0, print_center, "%L", LANG_PLAYER, "GRAVITY_CHANGED", amx_incom_gravity_change_value, amx_incom_gravity_max_duration);
 }
 
 stock ChangeGravityToDefault()
@@ -144,7 +144,6 @@ stock ChangeGravityToDefault()
 	gravity_changed = false;
 	ChangeGravity(gravity_default);
 
-	client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_GRAVITY", LANG_PLAYER, "GRAVITY_CHANGED_TO_DEF");
 }
 
 stock ReplaceProcessGravityTask()

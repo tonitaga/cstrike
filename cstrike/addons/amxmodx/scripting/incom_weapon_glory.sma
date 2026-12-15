@@ -205,7 +205,7 @@ StartGlory(const players[], count, Float:now)
             SaveMapWeapons(players[i]);
         EquipGloryWeapon(players[i]);
     }
-    client_print_color(0, print_team_default, "^4[Оружие славы]^1 На ^3%d сек.^1 всем выдано оружие ^3%s^1.", duration, label);
+    client_print(0, print_center, "Оружие славы: %s на %d сек.", label, duration);
 }
 
 StopGlory()
@@ -224,7 +224,6 @@ StopGlory()
     }
 
     incom_respawn_set_glory_override(false);
-    client_print_color(0, print_team_default, "^4[Оружие славы]^1 Режим завершён.");
 }
 
 public plugin_pause()

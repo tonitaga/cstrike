@@ -50,5 +50,5 @@ public OnRestartRound()
 
     g_CompletedRounds = 0;
     rg_swap_all_players();
-    client_print_color(0, print_team_default, "^4[Смена сторон]^1 T и CT поменялись местами. Счёт перенесён вместе с командами.");
+    client_print(0, print_center, "T и CT поменялись сторонами");
 }

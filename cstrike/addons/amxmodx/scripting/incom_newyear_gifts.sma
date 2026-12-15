@@ -1151,11 +1151,12 @@ public GiftTouch(gift, player)
     SaveProfile(key, total, inventory, cases);
     incom_case_stats_add(player, 0, total - balance, 0, 0, 0);
     RemoveGift(slot);
-    client_print_color(player, print_team_blue, "^4[Новый год]^1 %s ^4+%d^1 снежинок.",
-                       GIFT_NAMES[kind], total - balance);
     if (caseType >= 0)
-        client_print_color(player, print_team_blue, "^4[Новый год]^1 Бонус: ^3[%s] %s^1. Открыть: ^4/case^1.",
-                           CASE_EVENTS[CASE_TYPES[caseType][CaseEvent]], CASE_TYPES[caseType][CaseName]);
+        client_print_color(player, print_team_blue, "^4[Новый год]^1 %s ^4+%d^1 снежинок. Кейс: ^3%s^1 (/case).",
+                           GIFT_NAMES[kind], total - balance, CASE_TYPES[caseType][CaseName]);
+    else
+        client_print_color(player, print_team_blue, "^4[Новый год]^1 %s ^4+%d^1 снежинок.",
+                           GIFT_NAMES[kind], total - balance);
     if (kind == GIFT_LEGENDARY)
         ApplyAllGiftEffects(player);
     else
@@ -2841,12 +2842,35 @@ FinishCaseReveal(id)
     g_Revealing[id] = false;
     for (new i = g_RevealShown[id]; i < g_RevealCount[id]; i++)
         PrintCaseResult(id, i);
+    if (g_RevealCount[id] > 1)
+    {
+        new credits, sold;
+        for (new i; i < g_RevealCount[id]; i++)
+        {
+            credits += g_RevealCredit[id][i];
+            if (g_RevealCredit[id][i] > 0)
+                sold++;
+        }
+        if (sold)
+        {
+            new currency[16];
+            FormatCurrencyLabel(g_RevealReward[id][0], currency, charsmax(currency));
+            client_print_color(id, print_team_blue,
+                "^4[Кейсы]^1 Открыто ^3%d^1, в инвентарь ^3%d^1. Автопродажа ^4+%d^1 %s.",
+                g_RevealCount[id], g_RevealCount[id] - sold, credits, currency);
+        }
+        else
+            client_print_color(id, print_team_blue, "^4[Кейсы]^1 Добавлено скинов в инвентарь ^3%d^1.", g_RevealCount[id]);
+    }
     g_RevealCount[id] = 0;
 }
 
 PrintCaseResult(id, i)
 {
-        new reward = g_RevealReward[id][i];
+    new reward = g_RevealReward[id][i];
+    AnnounceCaseDrop(id, reward);
+    if (g_RevealCount[id] == 1)
+    {
         new rarity = GiftSkinRarity(reward), weaponName[24];
         SkinWeaponLabel(reward, weaponName, charsmax(weaponName));
         new sale[64];
@@ -2856,13 +2880,13 @@ PrintCaseResult(id, i)
             copy(sale, charsmax(sale), " · Добавлено в инвентарь.");
         client_print_color(id, WinterRarityColor(rarity), "^4[Кейсы]^1 #%d ^3[%s]^1 %s · ^4%s^1%s",
                            i + 1, RARITY_NAMES[rarity], weaponName, g_SkinNames[reward], sale);
-        AnnounceCaseDrop(id, reward);
+    }
 }
 
 AnnounceCaseDrop(id, reward)
 {
     new rarity = GiftSkinRarity(reward);
-    if (!CaseRevealIsPublic(rarity))
+    if (!CaseRevealIsPublic(rarity, GiftSkinWeapon(reward)))
         return;
 
     new weaponName[24];

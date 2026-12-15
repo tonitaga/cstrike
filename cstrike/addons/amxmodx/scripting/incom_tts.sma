@@ -189,7 +189,7 @@ public PollTtsStatus()
                 copy(name, charsmax(name), "-");
             }
 
-            client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_TTS", LANG_PLAYER, "TTS_PLAYING", name);
+            client_print(0, print_center, "%L", LANG_PLAYER, "TTS_PLAYING", name);
         }
         else if (g_RequestPlayer && is_user_connected(g_RequestPlayer))
         {

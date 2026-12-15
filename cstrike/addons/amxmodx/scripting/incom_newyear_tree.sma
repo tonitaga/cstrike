@@ -481,10 +481,9 @@ GiveTreeReward(playerId)
 			"^4[Ёлка]^1 Ты забрал подарок: ^4+%d снежинок^1.", amount);
 	}
 
-	// Легендарка — событие на весь сервер: объявление, фанфары, луч, салют.
 	if (legendary)
 	{
-		CelebrateLegendary(playerId, amount);
+		CelebrateLegendary(playerId);
 	}
 
 	if (g_TreeVault != INVALID_HANDLE)
@@ -508,19 +507,9 @@ GiveTreeReward(playerId)
 	}
 }
 
-// Яркий момент легендарной выдачи: объявление всем, фанфары, вспышка экрана,
-// столб света и салют. Только временные эффекты движка — сущности не создаются,
-// чистить нечего, падать не на чем.
-CelebrateLegendary(playerId, amount)
+// Temporary engine effects avoid persistent entities during the celebration.
+CelebrateLegendary(playerId)
 {
-	new playerName[MAX_NAME_LENGTH];
-	get_user_name(playerId, playerName, charsmax(playerName));
-
-	// Объявление всем игрокам.
-	client_print_color(0, print_team_default,
-		"^4[Ёлка]^3 %s^1 сорвал ^4ЛЕГЕНДАРНЫЙ^1 подарок с ёлки: ^4+%d снежинок^1!",
-		playerName, amount);
-
 	// Фанфары всем: знакомые колокольчики подарков, но выше тоном.
 	new players[MAX_PLAYERS], count;
 	get_players(players, count, "ch");

@@ -193,7 +193,7 @@ public cmd_place_ad(id)
 			if(g_is_user_placing_ad)
 			{
 				log_amx("%L", LANG_SERVER, "ERROR_USER_ALREADY_PLACING")
-				client_print(0, print_chat, "%L", LANG_SERVER, "ERROR_USER_ALREADY_PLACING")
+				console_print(id, "%L", LANG_SERVER, "ERROR_USER_ALREADY_PLACING")
 				return PLUGIN_HANDLED
 			}
 			

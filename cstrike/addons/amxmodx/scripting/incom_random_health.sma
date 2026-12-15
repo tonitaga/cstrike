@@ -164,7 +164,7 @@ stock EnableRandomHealth()
 
 	health_value = random_num(min_value, max_value);
 
-	client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RANDOM_HEALTH", LANG_PLAYER, "RANDOM_HEALTH_ENABLED", health_value, amx_incom_random_health_max_duration);
+	client_print(0, print_center, "%L", LANG_PLAYER, "RANDOM_HEALTH_ENABLED", health_value, amx_incom_random_health_max_duration);
 }
 
 stock UpdatePlayerHealth()

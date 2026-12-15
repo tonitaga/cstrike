@@ -77,11 +77,9 @@ new g_CurrentMapName[128];
 new is_knife_map = false;
 
 ///> Команды, которые сервер обрабатывает от клиента
-new const MAP_STREAK_COMMAND[]          = "/mapstreak";
 new const MAP_STREAK_COMMAND_SAY[]      = "say /mapstreak";
 new const MAP_STREAK_COMMAND_SAY_TEAM[] = "say_team /mapstreak";
 
-new const TOP_STREAK_COMMAND[]          = "/topstreak";
 new const TOP_STREAK_COMMAND_SAY[]      = "say /topstreak";
 new const TOP_STREAK_COMMAND_SAY_TEAM[] = "say_team /topstreak";
 
@@ -90,7 +88,6 @@ new const TOP_STREAK = 1;
 new const MAP_STREAK = 2;
 
 ///> ID таски для уведомления клиентов
-new g_NotifyTaskId = 15382;
 
 public plugin_natives()
 {
@@ -121,7 +118,6 @@ public plugin_init()
 	register_clcmd(TOP_STREAK_COMMAND_SAY_TEAM, "OnTopStreakCommand")
 
 	///> Будет вызываться раз в 8 минут. Думаю не так часто... Пусть пока так
-	set_task(480.0, "NotifyAboutKillStreakCommands", g_NotifyTaskId, .flags = "b");
 
 	register_dictionary("incom_kill_streak_reward.txt")
 }
@@ -216,16 +212,6 @@ public client_disconnected(playerId)
 	SavePlayerKillStreak(playerId);
 	ResetKillStreak(playerId);
 	ResetMaxKillStreak(playerId);
-}
-
-public NotifyAboutKillStreakCommands()
-{
-	if (!amx_incom_kill_streak_enable)
-	{
-		return;
-	}
-
-	client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_KILLSTREAK", LANG_PLAYER, "KILLSTREAK_NOTIFY", MAP_STREAK_COMMAND, TOP_STREAK_COMMAND);
 }
 
 public OnConfigsExecuted()
@@ -345,6 +331,12 @@ stock RewardKillStreak(playerId, kills)
 		}
 	}
 
+	if (tokenAward && snowflakeAward)
+	{
+		client_print_color(playerId, print_team_default, "[%L] %L", playerId, "INCOM_KILLSTREAK",
+			playerId, "KILLSTREAK_CURRENCIES", kills, tokenAward, snowflakeAward);
+		return;
+	}
 	if (tokenAward)
 		client_print_color(playerId, print_team_default, "[%L] %L", playerId, "INCOM_KILLSTREAK",
 			playerId, "KILLSTREAK_TOKENS", kills, tokenAward);

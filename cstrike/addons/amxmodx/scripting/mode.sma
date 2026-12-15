@@ -667,7 +667,6 @@ public cmdMode(id)
 				g_pServerVar[m_iBlocked] = blocked_s:block_vote;
 
 				set_task(MODE_TIME_START,"taskidMenu",TASK_MODE_START);
-				client_print_color(0,DontChange,"%L %L",LANG_PLAYER,"MODE_PREFIX",LANG_PLAYER,"MODE_MESSAGE_VOTE_START",10);
 			}
 		}
 	}
@@ -701,9 +700,6 @@ public modemenu(id,key)
 	{
 		return client_cmd(id,"slot%d",key + 1);
 	}
-	new name[32];
-	get_user_name(id,name,31);
-	client_print_color(0,DontChange + id,"%L",id,"MODE_VOTE_FORMAT",name,id,key ? "MODE_VOTE_NO" : "MODE_VOTE_YES");
 	g_pServerVar[m_iVoting][key]++;
 	return 0;
 }

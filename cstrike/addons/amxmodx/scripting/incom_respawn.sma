@@ -68,7 +68,6 @@ new g_ProtectionHud;
 new g_RandomWeaponsEnabled;
 
 new g_GodmodeTaskOffset = 1000; // Базовый оффсет для задач неуязвимости
-new g_NotifyAboutWeaponSelectTaskId = 12472;
 
 new g_SelectedWeaponsStorage[MAX_PLAYERS + 1];
 new bool:g_WeaponsSelectedByPlayer[MAX_PLAYERS + 1];
@@ -131,7 +130,6 @@ public plugin_init()
 	register_clcmd(WEAPONS_COMMAND_SAY,      "ShowWeaponsMenu");
 	register_clcmd(WEAPONS_COMMAND_SAY_TEAM, "ShowWeaponsMenu");
 
-	set_task(120.0, "NotifyAboutWeaponSelect", g_NotifyAboutWeaponSelectTaskId, .flags = "b");
 
 	RegisterHam(Ham_TakeDamage, "player", "OnPlayerTakeDamage");
 	g_ProtectionHud = CreateHudSyncObj();
@@ -295,7 +293,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 		ApplyTeamDmCompanionSettings();
 		set_cvar_float("amx_incom_respawn_time", 1.0);
 
-		client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "TEAM_DM_ENABLE");
+		client_print(0, print_center, "%L", LANG_PLAYER, "TEAM_DM_ENABLE");
 		server_cmd("sv_restart 1");
 	}
 	else if (oldVal == 1 && newVal == 0)
@@ -323,7 +321,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 			}
 		}
 
-		client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "TEAM_DM_DISABLE");
+		client_print(0, print_center, "%L", LANG_PLAYER, "TEAM_DM_DISABLE");
 		server_cmd("sv_restart 1");
 	}
 }
@@ -349,36 +347,15 @@ public OnRandomWeaponsEnabledChanged(cvar, const old_value[], const new_value[])
 
 		if (oldVal == 0 && newVal == 1)
 		{
-			client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "RANDOM_WEAPONS_ENABLE");
+			client_print(0, print_center, "%L", LANG_PLAYER, "RANDOM_WEAPONS_ENABLE");
 		}
 		else if (oldVal == 1 && newVal == 0)
 		{
-			client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "RANDOM_WEAPONS_DISABLE");
+			client_print(0, print_center, "%L", LANG_PLAYER, "RANDOM_WEAPONS_DISABLE");
 		}
 
 		GiveWeaponsToAllPlayers();
 	}
-}
-
-public NotifyAboutWeaponSelect()
-{
-    if (g_GloryOverride)
-        return;
-
-    if (!get_pcvar_num(g_RespawnEnabled))
-    {
-        return;
-    }
-
-    if (IsWeaponsChooseBlockedByMap())
-    {
-        return;
-    }
-
-    if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
-    {
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_RESPAWN", LANG_PLAYER, "WEAPONS_NOTIFY", WEAPONS_COMMAND);
-    }
 }
 
 public OnPlayerDeath()
