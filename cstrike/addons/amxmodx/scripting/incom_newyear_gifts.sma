@@ -125,6 +125,7 @@ new const PALETTE_WEIGHTS[] = {7000, 2430, 500, 50, 20};
 
 new const GIFT_CLASS[] = "incom_newyear_gift";
 enum { GIFT_NORMAL, GIFT_RARE, GIFT_LEGENDARY };
+new const GIFT_NAMES[][] = {"Подарок", "Редкий подарок", "Легендарный подарок"};
 new const GIFT_MODELS[][] = {"models/incom/newyear/gift_a4.mdl", "models/incom/newyear/gift_rare_a4.mdl", "models/incom/newyear/gift_legendary_a4.mdl"};
 new const GIFT_SPARKS[][] = {"sprites/incom/newyear/gift_spark.spr", "sprites/incom/newyear/gift_spark_rare.spr", "sprites/incom/newyear/gift_spark_legendary.spr"};
 new const GIFT_CHIME[] = "incom/newyear/gift_wave.wav";
@@ -190,7 +191,7 @@ new g_MineState[MAX_PLAYERS + 1], g_MineKind[MAX_PLAYERS + 1], g_MinePoint[MAX_P
 new g_MineStartHealth[MAX_PLAYERS + 1], g_MineStartArmor[MAX_PLAYERS + 1], g_MineStartTeam[MAX_PLAYERS + 1];
 new Float:g_MineOrigin[MAX_PLAYERS + 1][3], Float:g_MineOfferExpires[MAX_PLAYERS + 1];
 new Float:g_MinePlantStart[MAX_PLAYERS + 1];
-new g_LegendaryChance, g_LegendaryCaseMin, g_LegendaryCaseMax;
+new g_LegendaryChance, g_LegendaryMultiplier;
 new Float:g_GiftExpires[MAX_GIFTS];
 new g_PointFile[160];
 new const SKIN_FOLDERS[][] = {"m4a1", "ak47", "glock18", "deagle", "awp", "usp", "butterfly"};
@@ -449,8 +450,7 @@ public plugin_init()
     g_RareMultiplier = register_cvar("incom_newyear_gifts_rare_multiplier", "2.0");
     g_GiftCaseChance = register_cvar("incom_newyear_gifts_case_chance", "5");
     g_LegendaryChance = register_cvar("incom_newyear_gifts_legendary_chance", "1");
-    g_LegendaryCaseMin = register_cvar("incom_newyear_gifts_legendary_case_min", "2");
-    g_LegendaryCaseMax = register_cvar("incom_newyear_gifts_legendary_case_max", "4");
+    g_LegendaryMultiplier = register_cvar("incom_newyear_gifts_legendary_multiplier", "10.0");
     g_KillReward = register_cvar("incom_newyear_gifts_kill_reward", "2");
     g_KillCooldown = register_cvar("incom_newyear_gifts_kill_cooldown", "20");
     g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "10.0");
@@ -1109,41 +1109,23 @@ public GiftTouch(gift, player)
     new point = g_GiftPoint[slot];
     new Float:origin[3];
     pev(gift, pev_origin, origin);
-    if (kind == GIFT_LEGENDARY)
-    {
-        new upper = clamp(get_pcvar_num(g_LegendaryCaseMax), 1, CASE_STOCK_MAX * sizeof CASE_TYPES);
-        new lower = clamp(get_pcvar_num(g_LegendaryCaseMin), 1, upper);
-        new wanted = random_num(lower, upper), awarded;
-        while (awarded < wanted && QueueGiftCase(CASE_EVENT_NEW_YEAR, cases) >= 0)
-            awarded++;
-        if (!awarded)
-            return;
-
-        SaveProfile(key, balance, inventory, cases);
-        RemoveGift(slot);
-        client_print_color(player, print_team_red, "^4[Новый год]^1 Легендарный подарок! Кейсов в хранилище: ^3+%d^1. Открыть: ^4/case^1.", awarded);
-        if (awarded < wanted)
-            client_print_color(player, print_team_red, "^4[Новый год]^1 В хранилище больше нет места для новогодних кейсов.");
-        TryGiftEffect(player);
-        OfferGiftMine(player, key, origin, point, kind);
-        return;
-    }
-
-    new bool:rare = kind == GIFT_RARE;
-    new award = incom_boost_increase_reward(player, GiftSnowflakeReward(rare));
+    new award = incom_boost_increase_reward(player, GiftSnowflakeReward(kind));
     new total = GiftAddBalance(balance, award);
     new caseType = -1;
-    if (GiftChance(g_GiftCaseChance))
+    if (kind != GIFT_LEGENDARY && GiftChance(g_GiftCaseChance))
         caseType = QueueGiftCase(CASE_EVENT_NEW_YEAR, cases);
     SaveProfile(key, total, inventory, cases);
     incom_case_stats_add(player, 0, total - balance, 0, 0, 0);
     RemoveGift(slot);
     client_print_color(player, print_team_blue, "^4[Новый год]^1 %s ^4+%d^1 снежинок. Баланс: ^3%d^1.",
-                       rare ? "Редкий подарок" : "Подарок", total-balance, total);
+                       GIFT_NAMES[kind], total - balance, total);
     if (caseType >= 0)
         client_print_color(player, print_team_blue, "^4[Новый год]^1 Бонус: ^3[%s] %s^1. Открыть: ^4/case^1.",
                            CASE_EVENTS[CASE_TYPES[caseType][CaseEvent]], CASE_TYPES[caseType][CaseName]);
-    TryGiftEffect(player);
+    if (kind == GIFT_LEGENDARY)
+        ApplyAllGiftEffects(player);
+    else
+        TryGiftEffect(player);
     OfferGiftMine(player, key, origin, point, kind);
 }
 
@@ -1338,15 +1320,16 @@ RemoveOwnerMines(id)
             RemoveGift(slot);
 }
 
-GiftSnowflakeReward(bool:rare)
+GiftSnowflakeReward(kind)
 {
     new upper = clamp(get_pcvar_num(g_RewardMax), 0, GIFT_MAX_BALANCE);
     new lower = clamp(get_pcvar_num(g_RewardMin), 0, upper);
     new award = random_num(lower, upper);
-    if (!rare)
+    if (kind == GIFT_NORMAL)
         return award;
 
-    new Float:multiplier = floatmax(1.0, get_pcvar_float(g_RareMultiplier));
+    new cvar = kind == GIFT_LEGENDARY ? g_LegendaryMultiplier : g_RareMultiplier;
+    new Float:multiplier = floatmax(1.0, get_pcvar_float(cvar));
     return floatround(floatmin(float(GIFT_MAX_BALANCE), float(award) * multiplier));
 }
 

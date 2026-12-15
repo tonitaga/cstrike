@@ -90,6 +90,20 @@ TryGiftEffect(id)
     ApplyRandomGiftEffect(id, duration);
 }
 
+ApplyAllGiftEffects(id)
+{
+    new duration = clamp(get_pcvar_num(g_GiftEffectDuration), 0, 300);
+    if (!duration)
+        return;
+
+    for (new effect = GIFT_EFFECT_JUMP; effect < GIFT_EFFECT_COUNT; effect++)
+    {
+        if (effect == GIFT_EFFECT_SNOW_VEIL && get_pcvar_num(g_GiftSnowVeilDuration) <= 0)
+            continue;
+        ApplyGiftEffect(id, effect, duration);
+    }
+}
+
 ApplyRandomGiftEffect(id, duration)
 {
     ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, GIFT_EFFECT_COUNT - 1), duration);
