@@ -1468,9 +1468,7 @@ public NativeNewYearGiftEffectRandom(pluginId, params)
     if (duration <= 0 || !is_user_alive(id) || !get_pcvar_num(g_Enable))
         return 0;
 
-    // GIFT_EFFECT_JUMP..GIFT_EFFECT_COUNT-1; the enum lives in
-    // incom_newyear_gift_effects.inc which is included after this code.
-    ApplyGiftEffect(id, random_num(1, 7), clamp(duration, 1, 300));
+    ApplyRandomGiftEffect(id, clamp(duration, 1, 300));
     return 1;
 }
 

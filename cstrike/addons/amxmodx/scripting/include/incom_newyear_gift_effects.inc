@@ -21,19 +21,20 @@ enum
 
 new const GIFT_EFFECT_NAMES[][] =
 {
-    "", "Прыжок выше на 40%", "Скорость движения +40%", "Регенерация здоровья",
-    "Дополнительная броня до +50", "Двойной прыжок", "Снежное облако при попадании",
+    "", "Высота прыжка", "Скорость движения", "Регенерация здоровья",
+    "Дополнительная броня до +50", "Прыжки подряд", "Снежное облако при попадании",
     "Полный магазин за убийство"
 };
 
 new g_GiftEffectChance, g_GiftEffectDuration;
 new g_GiftSnowVeilDuration, g_GiftSnowVeilSize;
 new g_GiftSnowSprite, g_GiftSmokePieces;
+new g_GiftEffectStrength[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
 new Float:g_GiftEffectEnd[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
 new Float:g_CocoaNextHeal[MAX_PLAYERS + 1];
 new Float:g_GiftSnowVeilNext[MAX_PLAYERS + 1];
 new bool:g_GiftJumpGrounded[MAX_PLAYERS + 1];
-new bool:g_GiftDoubleJumpUsed[MAX_PLAYERS + 1];
+new g_GiftAirJumpsUsed[MAX_PLAYERS + 1];
 new bool:g_GiftDoubleJumpPending[MAX_PLAYERS + 1];
 new Float:g_GiftHealthBefore[MAX_PLAYERS + 1], Float:g_GiftArmorBefore[MAX_PLAYERS + 1];
 
@@ -70,8 +71,9 @@ ClearGiftEffect(id, bool:restoreSpeed)
 {
     new bool:hadSpeed = g_GiftEffectEnd[id][GIFT_EFFECT_SPEED] > 0.0;
     arrayset(g_GiftEffectEnd[id], 0, GIFT_EFFECT_COUNT);
+    arrayset(g_GiftEffectStrength[id], 0, GIFT_EFFECT_COUNT);
     g_GiftJumpGrounded[id] = false;
-    g_GiftDoubleJumpUsed[id] = false;
+    g_GiftAirJumpsUsed[id] = 0;
     g_GiftDoubleJumpPending[id] = false;
     g_GiftSnowVeilNext[id] = 0.0;
     remove_task(TASK_GIFT_EFFECT + id);
@@ -85,30 +87,60 @@ TryGiftEffect(id)
     if (!duration || !GiftChance(g_GiftEffectChance))
         return;
 
+    ApplyRandomGiftEffect(id, duration);
+}
+
+ApplyRandomGiftEffect(id, duration)
+{
     ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, GIFT_EFFECT_COUNT - 1), duration);
 }
 
 ApplyGiftEffect(id, effect, duration)
 {
     new Float:now = get_gametime();
-    new bool:first = g_GiftEffectEnd[id][effect] == 0.0;
+    new bool:wasActive = g_GiftEffectEnd[id][effect] > now;
+    new description[96];
     g_GiftEffectEnd[id][effect] = now + float(duration);
-    if (effect == GIFT_EFFECT_COCOA && first)
-        g_CocoaNextHeal[id] = now + 1.0;
-    if (effect == GIFT_EFFECT_SPEED && first)
-        GiftEffectSpeedPost(id);
-
     if (!task_exists(TASK_GIFT_EFFECT + id))
         set_task(0.2, "GiftEffectTick", TASK_GIFT_EFFECT + id, .flags = "b");
-    if (effect == GIFT_EFFECT_ICE_VEST)
+
+    switch (effect)
     {
-        new added = GiveGiftIceVestArmor(id);
-        client_print_color(id, print_team_blue, "^4[Новый год]^1 %s: ^3+%d^1 брони. На ^4%d сек.^1.",
-            GIFT_EFFECT_NAMES[effect], added, duration);
-        return;
+        case GIFT_EFFECT_JUMP, GIFT_EFFECT_SPEED:
+        {
+            g_GiftEffectStrength[id][effect] = random_num(4, 15) * 5;
+            if (effect == GIFT_EFFECT_SPEED)
+                rg_reset_maxspeed(id);
+            formatex(description, charsmax(description), "%s +%d%%",
+                GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
+        }
+        case GIFT_EFFECT_COCOA:
+        {
+            g_GiftEffectStrength[id][effect] = random_num(5, 10);
+            if (!wasActive)
+                g_CocoaNextHeal[id] = now + 1.0;
+            formatex(description, charsmax(description), "%s +%d HP/сек.",
+                GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
+        }
+        case GIFT_EFFECT_DOUBLE_JUMP:
+        {
+            g_GiftEffectStrength[id][effect] = random_num(2, 5);
+            formatex(description, charsmax(description), "%s: %d",
+                GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
+        }
+        case GIFT_EFFECT_ICE_VEST:
+        {
+            new added = GiveGiftIceVestArmor(id);
+            client_print_color(id, print_team_blue, "^4[Новый год]^1 %s: ^3+%d^1 брони. На ^4%d сек.^1.",
+                GIFT_EFFECT_NAMES[effect], added, duration);
+            return;
+        }
+        default:
+            copy(description, charsmax(description), GIFT_EFFECT_NAMES[effect]);
     }
+
     client_print_color(id, print_team_blue, "^4[Новый год]^1 Эффект: ^3%s^1. На ^4%d сек.^1.",
-        GIFT_EFFECT_NAMES[effect], duration);
+        description, duration);
 }
 
 GiveGiftIceVestArmor(id)
@@ -155,7 +187,7 @@ public GiftEffectTick(task)
     g_CocoaNextHeal[id] = now + 1.0;
     new Float:health = get_entvar(id, var_health);
     if (health < 100.0)
-        set_entvar(id, var_health, floatmin(100.0, health + 5.0));
+        set_entvar(id, var_health, floatmin(100.0, health + float(g_GiftEffectStrength[id][GIFT_EFFECT_COCOA])));
 }
 
 public GiftEffectSpeedPost(id)
@@ -166,7 +198,7 @@ public GiftEffectSpeedPost(id)
     new Float:speed = get_entvar(id, var_maxspeed);
     // Keep the game's freeze and immobilisation speed.
     if (speed > 10.0)
-        set_entvar(id, var_maxspeed, speed * 1.40);
+        set_entvar(id, var_maxspeed, speed * (1.0 + g_GiftEffectStrength[id][GIFT_EFFECT_SPEED] / 100.0));
     return HC_CONTINUE;
 }
 
@@ -179,13 +211,13 @@ public GiftEffectJumpPre(id)
 
     if (onGround)
     {
-        g_GiftDoubleJumpUsed[id] = false;
+        g_GiftAirJumpsUsed[id] = 0;
         g_GiftDoubleJumpPending[id] = false;
     }
     else if (GiftEffectActive(id, GIFT_EFFECT_DOUBLE_JUMP)
-        && !g_GiftDoubleJumpUsed[id]
+        && g_GiftAirJumpsUsed[id] < g_GiftEffectStrength[id][GIFT_EFFECT_DOUBLE_JUMP] - 1
         && (get_entvar(id, var_button) & IN_JUMP)
-        && !(get_entvar(id, var_oldbuttons) & IN_JUMP))
+        && !(get_pmove(pm_oldbuttons) & IN_JUMP))
     {
         g_GiftDoubleJumpPending[id] = true;
     }
@@ -198,13 +230,13 @@ public GiftEffectJumpPost(id)
     {
         g_GiftDoubleJumpPending[id] = false;
         if (GiftEffectActive(id, GIFT_EFFECT_DOUBLE_JUMP) && get_pmove(pm_onground) < 0
-            && get_pmove(pm_waterlevel) < 2)
+            && get_pmove(pm_waterlevel) < 2 && get_pmove(pm_movetype) == MOVETYPE_WALK)
         {
             new Float:velocity[3];
             get_pmove(pm_velocity, velocity);
             velocity[2] = DOUBLE_JUMP_VELOCITY;
             set_pmove(pm_velocity, velocity);
-            g_GiftDoubleJumpUsed[id] = true;
+            g_GiftAirJumpsUsed[id]++;
         }
     }
 
@@ -218,7 +250,8 @@ public GiftEffectJumpPost(id)
         get_pmove(pm_velocity, velocity);
         if (velocity[2] > 0.0)
         {
-            velocity[2] *= 1.40;
+            // Jump height is proportional to the square of the launch speed.
+            velocity[2] *= floatsqroot(1.0 + g_GiftEffectStrength[id][GIFT_EFFECT_JUMP] / 100.0);
             set_pmove(pm_velocity, velocity);
         }
     }
@@ -378,7 +411,7 @@ public GiftEffectKilledPost(id, attacker, gibtype)
     #pragma unused gibtype
     // Reset per-life movement state while keeping all effect deadlines.
     g_GiftJumpGrounded[id] = false;
-    g_GiftDoubleJumpUsed[id] = false;
+    g_GiftAirJumpsUsed[id] = 0;
     g_GiftDoubleJumpPending[id] = false;
     new Float:now = get_gametime();
     if (g_GiftEffectEnd[id][GIFT_EFFECT_COCOA] > now)
@@ -400,7 +433,7 @@ public GiftEffectKilledPost(id, attacker, gibtype)
 
 public GiftEffectSpawnPost(id)
 {
-    g_GiftDoubleJumpUsed[id] = false;
+    g_GiftAirJumpsUsed[id] = 0;
     g_GiftDoubleJumpPending[id] = false;
     if (GiftEffectActive(id, GIFT_EFFECT_SPEED))
         rg_reset_maxspeed(id);
