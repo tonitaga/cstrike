@@ -12,7 +12,7 @@
 
 #define TASK_POLL     31000
 #define POLL_INTERVAL 0.2
-#define POLL_MAX      50
+#define POLL_MAX      90
 #define PLAYBACK_GUARD 7.0
 
 new amx_incom_tts_enable;
