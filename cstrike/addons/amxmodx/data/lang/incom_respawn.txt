@@ -1,15 +1,15 @@
 [en]
 INCOM_RESPAWN = ^3IncomRespawn^1
-TEAM_DM_ENABLE = ^4Enabled^1 Team^3DM^1
-TEAM_DM_DISABLE = ^4Disabled^1 Team^3DM^1
-RANDOM_WEAPONS_ENABLE = ^4Enabled^1 Random ^3Weapons^1
-RANDOM_WEAPONS_DISABLE = ^4Disabled^1 Random ^3Weapons^1
+TEAM_DM_ENABLE = Enabled TeamDM
+TEAM_DM_DISABLE = Disabled TeamDM
+RANDOM_WEAPONS_ENABLE = Enabled Random Weapons
+RANDOM_WEAPONS_DISABLE = Disabled Random Weapons
 WEAPONS_NOTIFY = Say ^4%s^1 to choose weapon
 
 [ru]
 INCOM_RESPAWN = ^3IncomRespawn^1
-TEAM_DM_ENABLE =Team^3DM^1 ^4Включен^1
-TEAM_DM_DISABLE = Team^3DM^1 ^4Отключен^1
-RANDOM_WEAPONS_ENABLE = Случайное ^3Оружие ^4Включено^1
-RANDOM_WEAPONS_DISABLE = Случайное ^3Оружие ^4Отключено^1
+TEAM_DM_ENABLE =TeamDM Включен
+TEAM_DM_DISABLE = TeamDM Отключен
+RANDOM_WEAPONS_ENABLE = Случайное Оружие Включено
+RANDOM_WEAPONS_DISABLE = Случайное Оружие Отключено
 WEAPONS_NOTIFY = Напишите в чат ^4%s^1 для выбора оружия

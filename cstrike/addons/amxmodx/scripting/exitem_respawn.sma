@@ -493,7 +493,7 @@ RespawnPlayer(pPlayer) {
 		set_task(0.2, "task_FlashPlayer", pPlayer);
 	}
 
-	client_print_color(0, print_team_default, "%l", "EXITEMS__RESPAWN_INFO_ALL", pPlayer);
+	client_print_color(pPlayer, print_team_default, "%l", "EXITEMS__RESPAWN_INFO");
 }
 
 public CBasePlayer_Spawn_Pre(pPlayer) {

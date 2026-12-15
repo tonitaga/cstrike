@@ -5,6 +5,7 @@
 1. Клонировать репозиторий (или скачать архив с GitHub: `tonitaga/incomsystem_cstrike`).
 2. Запустить `run_server.bat` из корня — он:
    - поднимает FastDL (HFS) и настраивает `sv_downloadurl` в `cstrike/hfs/runtime-fastdl.cfg`;
+   - запускает помощник озвучки чата Node.js;
    - запускает HLDS: `hlds.exe -autoupdate -console -game cstrike -secure -master -noipx +maxplayers 32 +ip 192.168.1.146 +port 27015`;
    - при падении HLDS перезапускает его автоматически.
 3. Проверка без запуска: `run_server.bat --check` — проверяет FastDL и настройки TTS.
@@ -76,9 +77,7 @@
 
 ## TTS (озвучка чата)
 
-`incom_tts.amxx` озвучивает сообщения чата. Требует доступного HTTP-сервера TTS:
-адрес берётся из `sv_downloadurl` (root должен отдавать endpoint синтеза).
-Проверка: `run_server.bat --check`.
+Запуск, команда `/voice` и диагностика описаны в [документации incom_tts](./incom-tts.md).
 
 ## Частые операции
 

@@ -366,12 +366,6 @@ public Callback_LoadIncomDamageControlStatusHandle(failstate, Handle:query, erro
 		g_PlayerUsedTrialAccess[playerId]  = SQL_ReadResult(query, 1);
 		g_PlayerHasDamageControl[playerId] = (expiresIn > currentTime);
 		g_PlayerSubscriptionExpiresTime[playerId] = expiresIn;
-
-		new data[2];
-		data[0] = playerId;
-		data[1] = expiresIn - currentTime;
-
-		set_task(13.0, "NotifyAboutSubscription", playerId, data, sizeof(data))
 	}
 	else
 	{

@@ -6,7 +6,7 @@ EXITEMS__ALREADY_WEAPON = ^3У Вас уже есть это оружие!
 EXITEMS__BUY_COOLDOWN = ^3Подождите ещё ^4%i ^3сек.
 
 EXITEMS__ONLY_DEAD = ^3Только для мёртвых игроков!
-EXITEMS__RESPAWN_INFO_ALL = ^3%n ^1использует ^4Возрождение!
+EXITEMS__RESPAWN_INFO = Ты использовал ^4Возрождение^1.
 EXITEMS__MAX_PER_ROUND = ^3Достигнут лимит, ждите новый раунд!
 EXITEMS__TEAM_CHANGED = ^3Вы сменили команду, функция недоступна!
 EXITEMS__DELAY_SECS = ^3Подождите ещё ^4%i ^3сек.

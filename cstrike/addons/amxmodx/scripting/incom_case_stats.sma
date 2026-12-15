@@ -34,6 +34,7 @@ public plugin_natives()
     register_library("incom_case_stats");
     register_native("incom_case_stats_add", "NativeAddStats");
     register_native("incom_case_stats_record_openings", "NativeRecordOpenings");
+    register_native("incom_case_stats_recent_skins", "NativeRecentSkins");
 }
 
 public plugin_init()
@@ -56,15 +57,24 @@ public plugin_end()
         nvault_close(g_Vault);
 }
 
-// Компакция nvault: close сбрасывает буферизованный журнал на диск в .vault,
-// чтобы резкое закрытие консоли (крестик / Ctrl+C) не теряло свежую статистику.
 public VaultSync()
 {
-    if (g_Vault != INVALID_HANDLE)
+    SyncStatsVault();
+}
+
+bool:SyncStatsVault()
+{
+    if (g_Vault == INVALID_HANDLE)
+        return false;
+
+    nvault_close(g_Vault);
+    g_Vault = nvault_open("incom_case_stats");
+    if (g_Vault == INVALID_HANDLE)
     {
-        nvault_close(g_Vault);
-        g_Vault = nvault_open("incom_case_stats");
+        set_fail_state("Unable to reopen the lifetime case statistics vault");
+        return false;
     }
+    return true;
 }
 
 bool:GetPlayerKey(id, key[], length)
@@ -112,7 +122,7 @@ public NativeAddStats(plugin, params)
     LoadStats(key, stats);
     AddStatDeltas(stats, deltas);
     SaveStats(key, stats);
-    return 1;
+    return params < 7 || !get_param(7) || SyncStatsVault();
 }
 
 bool:ReadStatDeltas(deltas[CaseStat])
@@ -167,7 +177,35 @@ public NativeRecordOpenings(plugin, params)
     }
     AddStatDeltas(stats, deltas);
     SaveStats(key, stats);
-    return 1;
+    return SyncStatsVault();
+}
+
+public NativeRecentSkins(plugin, params)
+{
+    new id = get_param(1), limit = clamp(get_param(3), 0, CASE_HISTORY_LIMIT);
+    new key[40], stats[CaseStat], entry[HistoryEntry], skins[CASE_HISTORY_LIMIT], count;
+    if (!limit || !GetPlayerKey(id, key, charsmax(key)))
+        return 0;
+
+    LoadStats(key, stats);
+    new latest = stats[StatCases], stop = max(0, latest - CASE_HISTORY_LIMIT);
+    for (new number = latest; number > stop && count < limit; number--)
+    {
+        if (!LoadHistoryEntry(key, number, entry) || entry[HistoryCredit])
+            continue;
+        new bool:seen;
+        for (new i; i < count; i++)
+            if (skins[i] == entry[HistorySkin])
+            {
+                seen = true;
+                break;
+            }
+        if (!seen)
+            skins[count++] = entry[HistorySkin];
+    }
+    if (count)
+        set_array(2, skins, count);
+    return count;
 }
 
 HistorySlotKey(const key[], number, slot[], length)
@@ -253,7 +291,8 @@ public SelectHistorySetting(id, menu, item)
     formatex(setting, charsmax(setting), "history_filter:%s", key);
     num_to_str(LoadHistoryMask(key) ^ (1 << item), value, charsmax(value));
     nvault_set(g_Vault, setting, value);
-    ShowHistorySettings(id);
+    if (SyncStatsVault())
+        ShowHistorySettings(id);
     return PLUGIN_HANDLED;
 }
 

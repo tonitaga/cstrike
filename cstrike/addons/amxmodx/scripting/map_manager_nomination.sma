@@ -271,7 +271,7 @@ nominate_map(id, map[])
         g_iNomMaps[id]--;
         ArrayDeleteItem(g_aNomList, nom_index);
         
-        client_print_color(0, id, "%s^3 %L", g_sPrefix, LANG_PLAYER, "MAPM_NOM_REMOVE_NOM", name, map);
+        client_print_color(id, print_team_default, "%s^3 %L", g_sPrefix, id, "MAPM_NOM_REMOVE_NOM", name, map);
         return NOMINATION_REMOVED;
     }
     
@@ -293,7 +293,7 @@ nominate_map(id, map[])
     
     g_iNomMaps[id]++;
     
-    client_print_color(0, id, "%s^3 %L", g_sPrefix, LANG_PLAYER, "MAPM_NOM_MAP", name, map);
+    client_print_color(id, print_team_default, "%s^3 %L", g_sPrefix, id, "MAPM_NOM_MAP", name, map);
     
     return NOMINATION_SUCCESS;
 }

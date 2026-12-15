@@ -700,7 +700,6 @@ add_item_votes(item, value)
 
     if(get_num(EARLY_FINISH_VOTE) && g_iTotalVotes == g_iPlayersNum) {
         g_iTimer = 0;
-        client_print_color(0, print_team_default, "%s^1 %L", g_sPrefix, LANG_PLAYER, "MAPM_EARLY_FINISH_VOTE");
     }
 }
 finish_vote()

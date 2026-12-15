@@ -8,6 +8,9 @@ if /i "%~1"=="--check" goto check
 call :fastdl
 if errorlevel 1 exit /b 1
 
+call "%~dp0cstrike\tts\run_tts.bat" --background
+if errorlevel 1 echo [TTS] Helper unavailable. HLDS will start without chat speech.
+
 :hlds
 echo (%time%) HLDS Starting...
 reg add "HKCU\Software\Valve\Steam\ActiveProcess" /v SteamClientDll /t REG_SZ /d "" /f
@@ -16,6 +19,8 @@ echo (%time%) HLDS Crashed, restarting...
 goto hlds
 :check
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0tools\start_fastdl.ps1" -CheckOnly
+if errorlevel 1 exit /b 1
+call "%~dp0cstrike\tts\run_tts.bat" --check
 exit /b %errorlevel%
 
 :fastdl

@@ -3,13 +3,13 @@
 #include <reapi>
 #include <nvault>
 #include <aes_v>
+#include <incom_music>
 
 #define PLUGIN  "Incomsystem music"
 #define VERSION "5.0"
 #define AUTHOR  "Tonitaga"
 
 new amx_incom_music_enable;
-new amx_incom_music_type;
 new amx_incom_music_request_timeout;
 new amx_incom_music_request_enable;
 
@@ -22,19 +22,14 @@ new amx_incom_music_request_enable;
 
 new g_SongRequested = false;
 new g_SongRequestCounter = 0;
-new g_SongRequestMenuOnHud = false;
-
-new g_CurrentMusicPackId = -1;
 
 new const g_SondRequestTaskId = 20000;
-new const g_MenuDestroyTaskId = 20500;
 
 // Идентификаторы секций
 enum Sections {
     MUSIC_NONE_SECTION,
-    MUSIC_PACK_SECTION,
+    MUSIC_GREETING_SECTION,
     MUSIC_ROUNDEND_SECTION,
-    MUSIC_SONG_REQUEST_SECTION,
     MUSIC_CATALOG_SECTION,
     MUSIC_WAVE_SECTION,
     MUSIC_WAVE_CLIPS_SECTION
@@ -44,13 +39,10 @@ enum Sections {
 
 // Текущая обрабатываемая секция
 new Sections:g_CurrentIniSection = MUSIC_NONE_SECTION;
-new g_CurrentSectionName[MAX_STR_LENGTH]
 
 // Динамические массивы для звуков и их названий
-new Array:g_SongRequestSounds;
-new Array:g_SongRequestSoundNames;
 new Array:g_RoundendSounds;
-new Array:g_RoundendSoundNames;
+new g_GreetingPath[MAX_STR_LENGTH];
 
 #define MUSIC_WAVE_DEFAULT_TRACKS 10
 #define MUSIC_WAVE_MAX_TRACKS 32
@@ -67,19 +59,32 @@ new g_AnnouncementSeconds = 8, g_WaveClipSeconds = 18;
 new g_WaveLast, g_WaveStep = -1, g_WaveReadyAt, g_LastAnnouncement = -1;
 new g_WaveOrder[MUSIC_WAVE_MAX_TRACKS];
 new g_WaveTrackCount, g_WaveSongs = MUSIC_WAVE_DEFAULT_TRACKS, g_WaveLength;
-new g_DeferredLegacyPath[MAX_STR_LENGTH];
 new g_MusicVault = INVALID_HANDLE, g_WaveInterval, g_MusicPrice;
-new bool:g_MusicMuted[33];
+new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвучка /voice", "Звуки серий"};
+const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
+new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 
 public plugin_natives()
 {
     register_library("incom_music");
     register_native("incom_music_wave_active", "NativeMusicWaveActive");
+    register_native("incom_sound_enabled", "NativeSoundEnabled");
 }
 
 public NativeMusicWaveActive(plugin, params)
 {
     return WaveActive();
+}
+
+public NativeSoundEnabled(plugin, params)
+{
+    new id = get_param(1), option = get_param(2);
+    return id >= 1 && id <= MaxClients && option >= 0 && option < INCOM_SOUND_COUNT && SoundEnabled(id, option);
+}
+
+bool:SoundEnabled(id, option)
+{
+    return !(g_SoundMuted[id] & (1 << option));
 }
 
 public plugin_init() 
@@ -93,6 +98,8 @@ public plugin_init()
     register_clcmd(MUSIC_STOP_COMMAND_SAY, "HandleStopSound")
     register_clcmd(MUSIC_STOP_COMMAND_SAY_TEAM, "HandleStopSound")
 
+    register_clcmd("say /sound-settings", "OpenSoundSettings");
+    register_clcmd("say_team /sound-settings", "OpenSoundSettings");
     register_dictionary("incom_music.txt")
 }
 
@@ -108,18 +115,6 @@ public plugin_cfg()
                             1 - Включен"
         ),
         amx_incom_music_enable
-    );
-
-    bind_pcvar_num(
-        create_cvar(
-            "amx_incom_music_type", "1",
-            .has_min = true, .min_val = 1.0,
-            .has_max = true, .max_val = 2.0,
-            .description = "Тип музыки^n\
-                            1 - Incomsystem [Default]^n\
-                            2 - Incomsystem [XMas]"
-        ),
-        amx_incom_music_type
     );
 
     bind_pcvar_num(
@@ -153,17 +148,13 @@ public plugin_cfg()
     if (g_MusicVault == INVALID_HANDLE)
         log_amx("Unable to open music vault");
     else
-    {
         LoadWave();
-        if (g_MusicVault != INVALID_HANDLE)
-            nvault_get(g_MusicVault, "deferred_song", g_DeferredLegacyPath, charsmax(g_DeferredLegacyPath));
-    }
     set_task(1.0, "CheckMusicWave", .flags = "b");
 }
 
 public plugin_precache()
 {
-    CreateArrays();
+    g_RoundendSounds = ArrayCreate(MAX_STR_LENGTH);
     g_CatalogNames = ArrayCreate(MAX_STR_LENGTH);
     g_CatalogSongs = ArrayCreate(MAX_STR_LENGTH);
     g_CatalogPaths = ArrayCreate(MAX_STR_LENGTH);
@@ -183,30 +174,7 @@ public plugin_end()
     ArrayDestroy(g_CatalogOwners);
     TrieDestroy(g_WaveClips);
     ArrayDestroy(g_WaveAnnouncements);
-    DestroyArrays();
-}
-
-stock CreateArrays()
-{
-    g_SongRequestSounds = ArrayCreate(MAX_STR_LENGTH);
-    g_SongRequestSoundNames = ArrayCreate(MAX_STR_LENGTH);
-    g_RoundendSounds = ArrayCreate(MAX_STR_LENGTH);
-    g_RoundendSoundNames = ArrayCreate(MAX_STR_LENGTH);
-}
-
-stock DestroyArrays()
-{
-	if (g_SongRequestSounds != Invalid_Array)
-		ArrayDestroy(g_SongRequestSounds);
-
-	if (g_SongRequestSoundNames != Invalid_Array)
-		ArrayDestroy(g_SongRequestSoundNames);
-
-	if (g_RoundendSounds != Invalid_Array)
-		ArrayDestroy(g_RoundendSounds);
-
-	if (g_RoundendSoundNames != Invalid_Array)
-		ArrayDestroy(g_RoundendSoundNames);
+    ArrayDestroy(g_RoundendSounds);
 }
 
 stock LoadMusicConfig()
@@ -245,25 +213,13 @@ public OnIniNewSection(INIParser:handle, const section[], bool:invalid_tokens, b
         g_CurrentIniSection = MUSIC_WAVE_SECTION;
     else if (equali(section, "wave_clips"))
         g_CurrentIniSection = MUSIC_WAVE_CLIPS_SECTION;
-    else if(equal(section, "music_pack"))
-    {
-        g_CurrentIniSection = MUSIC_PACK_SECTION;
-        g_CurrentMusicPackId = -1;
-    }
-    else if(strfind(section, "request_songs_") != -1) 
-    {
-        g_CurrentIniSection = MUSIC_SONG_REQUEST_SECTION;
-    }
-    else if(strfind(section, "roundend_") != -1) 
-    {
+    else if (equali(section, "greeting"))
+        g_CurrentIniSection = MUSIC_GREETING_SECTION;
+    else if (equali(section, "roundend"))
         g_CurrentIniSection = MUSIC_ROUNDEND_SECTION;
-    }
-    else 
-    {
+    else
         g_CurrentIniSection = MUSIC_NONE_SECTION;
-    }
 
-    copy(g_CurrentSectionName, charsmax(g_CurrentSectionName), section);
     return true;
 }
 
@@ -315,48 +271,24 @@ public OnIniKeyValue(INIParser:handle, const key[], const value[], bool:invalid_
                 PrecacheMusicFile(quotelessValue);
             }
         }
-        case MUSIC_PACK_SECTION:
+        case MUSIC_GREETING_SECTION:
         {
-            if(equal(quotelessKey, "music_pack"))
+            if (equali(quotelessKey, "track") && ValidMusicFile(quotelessValue))
             {
-                g_CurrentMusicPackId = str_to_num(quotelessValue);
+                copy(g_GreetingPath, charsmax(g_GreetingPath), quotelessValue);
+                PrecacheMusicFile(quotelessValue);
             }
         }
-        case MUSIC_SONG_REQUEST_SECTION:
-        {
-            new musicId = -1;
-            if(strfind(g_CurrentSectionName, "request_songs_") != -1)
-            {
-                new idStr[8];
-                copy(idStr, charsmax(idStr), g_CurrentSectionName[strlen("request_songs_")]);
-                musicId = str_to_num(idStr);
-            }
-            
-            if(musicId == g_CurrentMusicPackId)
-            {
-                ArrayPushString(g_SongRequestSounds, quotelessValue);
-                ArrayPushString(g_SongRequestSoundNames, quotelessKey);
-            }
-        }
-        
         case MUSIC_ROUNDEND_SECTION:
         {
-            new musicId = -1;
-            if(strfind(g_CurrentSectionName, "roundend_") != -1)
-            {
-                new idStr[8];
-                copy(idStr, charsmax(idStr), g_CurrentSectionName[strlen("roundend_")]);
-                musicId = str_to_num(idStr);
-            }
-            
-            if(musicId == g_CurrentMusicPackId)
+            if (ValidMusicFile(quotelessValue))
             {
                 ArrayPushString(g_RoundendSounds, quotelessValue);
-                ArrayPushString(g_RoundendSoundNames, quotelessKey);
+                PrecacheMusicFile(quotelessValue);
             }
         }
     }
-    
+
     return true;
 }
 
@@ -374,53 +306,30 @@ public OnIniParseEnd(INIParser:handle, bool:halted, any:data)
         if (g_WaveCatalog >= 0 && ArrayGetCell(g_CatalogOwners, i) == g_WaveCatalog)
             g_WaveTrackCount++;
 
-    if(g_CurrentMusicPackId != -1)
-    {
-        new sound[MAX_STR_LENGTH];
-
-        new songRequestCount = ArraySize(g_SongRequestSounds);
-        for (new i = 0; i < songRequestCount; i++)
-        {
-            ArrayGetString(g_SongRequestSounds, i, sound, charsmax(sound));
-            PrecacheMusicFile(sound);
-        }
-
-        new roundEndCount = ArraySize(g_RoundendSounds);
-        for (new i = 0; i < roundEndCount; i++)
-        {
-            ArrayGetString(g_RoundendSounds, i, sound, charsmax(sound));
-            PrecacheMusicFile(sound);
-        }
-        
-        server_print("[IncomMusic] MusicPack: <%d>, SongRequests: <%d>, RoundEnds: <%d>"
-            , g_CurrentMusicPackId
-            , songRequestCount
-            , roundEndCount
-        );
-    }
 }
 
 public client_connect(playerId)
 {
-    g_MusicMuted[playerId] = false;
+    g_SoundMuted[playerId] = SOUND_DEFAULT_MUTED;
+    g_SoundFromCatalog[playerId] = false;
 }
 
 public client_authorized(playerId, const authId[])
 {
     if (g_MusicVault != INVALID_HANDLE && IsMusicAuth(authId))
-        g_MusicMuted[playerId] = nvault_get(g_MusicVault, authId) != 0;
+    {
+        new record[12];
+        nvault_get(g_MusicVault, authId, record, charsmax(record));
+        if (equal(record, "v1 ", 3))
+            g_SoundMuted[playerId] = str_to_num(record[3]) & ((1 << INCOM_SOUND_COUNT) - 1);
+        else if (str_to_num(record))
+            g_SoundMuted[playerId] |= 1 << INCOM_SOUND_MUSIC;
+    }
 
-    if (amx_incom_music_enable && !g_MusicMuted[playerId] && !WaveActive())
+    if (amx_incom_music_enable && SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !WaveActive() && g_GreetingPath[0])
     {
         StopSound(playerId);
-
-        new size = ArraySize(g_SongRequestSounds);
-        if (size <= 0)
-        {
-            return;
-        }
-
-        PlaySound(playerId, g_SongRequestSounds, 0)
+        PlayMusicFile(playerId, g_GreetingPath);
     }
 }
 
@@ -461,16 +370,10 @@ public PlayRoundEndSound()
     new size = ArraySize(g_RoundendSounds);
     if (size > 0)
     {
-        PlaySound(0, g_RoundendSounds, random_num(0, size - 1))
+        new sound[MAX_STR_LENGTH];
+        ArrayGetString(g_RoundendSounds, random_num(0, size - 1), sound, charsmax(sound));
+        PlayMusicFile(0, sound);
     }
-}
-
-public PlaySound(playerId, Array:arr, soundId)
-{
-    new sound[MAX_STR_LENGTH];
-    ArrayGetString(arr, soundId, sound, charsmax(sound));
-
-    PlayMusicFile(playerId, sound);
 }
 
 PlayMusicFile(playerId, const sound[])
@@ -480,12 +383,12 @@ PlayMusicFile(playerId, const sound[])
 
     if (playerId)
     {
-        if (!g_MusicMuted[playerId] && !is_user_bot(playerId) && !is_user_hltv(playerId))
+        if (SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !is_user_bot(playerId) && !is_user_hltv(playerId))
             client_cmd(playerId, command);
         return;
     }
     for (new target = 1; target <= MaxClients; target++)
-        if (is_user_connected(target) && !g_MusicMuted[target] && !is_user_bot(target) && !is_user_hltv(target))
+        if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC) && !is_user_bot(target) && !is_user_hltv(target))
             client_cmd(target, command);
 }
 
@@ -502,31 +405,17 @@ public HandleStopSound(playerId)
 
         SetSongRequested(false);
 
-        new name[128];
-        get_user_name(playerId, name, charsmax(name));
-
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "ADMIN_STOP_SOUND", name);
+        client_print_color(playerId, print_team_default, "^4[Музыка]^1 Воспроизведение остановлено.");
     }
     else
     {
         StopSound(playerId);
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "PLAYER_STOP_SOUND");
     }
 }
 
 stock StopSound(playerId)
 {
     client_cmd(playerId, "mp3 stop");
-}
-
-stock IsSongRequestMenuOnHud()
-{
-    return g_SongRequestMenuOnHud;
-}
-
-stock SongRequestMenuOnHud(value)
-{
-    g_SongRequestMenuOnHud = value;
 }
 
 stock IsSongAlreadyRequested()
@@ -565,7 +454,6 @@ public PollSongRequest()
     --g_SongRequestCounter;
     if (g_SongRequestCounter <= 0)
     {
-        client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "SOUND_AVAILABLE");
         SetSongRequested(false);
         return;
     }
@@ -578,111 +466,6 @@ public pointBonus_RequestSong(playerId)
     return false;
 }
 
-stock MakeInactiveMenuCanceler(playerId, Float:timeout)
-{
-    set_task(timeout, "InactiveMenuCanceler", g_MenuDestroyTaskId + playerId)
-}
-
-stock RemoveInvactiveMenuCanceler(playerId)
-{
-    remove_task(g_MenuDestroyTaskId + playerId);
-}
-
-public InactiveMenuCanceler(taskId)
-{
-    new playerId = taskId - g_MenuDestroyTaskId;
-
-    menu_cancel(playerId);
-    show_menu(playerId, 0, "^n", 1);
-
-    SongRequestMenuOnHud(false);
-
-    client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "SOUND_AVAILABLE");
-}
-
-public ShowMenu(playerId, const callback[])
-{
-    SongRequestMenuOnHud(true);
-
-    new menu = menu_create("\y>>>>> \rIncomsystem Music Menu \y<<<<<^n \dby >>\rTonitaga\d<<", callback)
-
-    new data[8];
-    new menuItem[MAX_STR_LENGTH], soundName[MAX_STR_LENGTH];
-
-    new soundsCount = ArraySize(g_SongRequestSounds);
-    for (new i = 0; i < soundsCount; i++)
-    {
-        num_to_str(i, data, charsmax(data));
-
-        ArrayGetString(g_SongRequestSoundNames, i, soundName, charsmax(soundName))
-        if (equal(soundName, ""))
-        {
-            continue;
-        }
-
-        formatex(menuItem, charsmax(menuItem), "\y%s", soundName);
-        menu_additem(menu, menuItem, data, 0)
-    }
-    
-    menu_setprop(menu, MPROP_EXIT, MEXIT_ALL)
-    menu_display(playerId, menu, 0)
-
-    MakeInactiveMenuCanceler(playerId, 15.0);
-}
-
-public ShowMusicRequestMenu(playerId)
-{
-    ShowMenu(playerId, "MenuCase");
-}
-
-public MenuCase(playerId, menu, item)
-{
-    SongRequestMenuOnHud(false);
-    RemoveInvactiveMenuCanceler(playerId);
-
-    if(item == MENU_EXIT)
-    {
-        menu_destroy(menu);
-        return PLUGIN_HANDLED;
-    }
-
-    return CommonMenuCase(playerId, menu, item);
-}
-
-public CommonMenuCase(playerId, menu, item)
-{
-    new data[6], name[128];
-    new access, callback;
-
-    menu_item_getinfo(menu, item, access, data, charsmax(data), name, charsmax(name), callback)
-    new soundId = str_to_num(data)
-
-    if (WaveActive())
-    {
-        ArrayGetString(g_SongRequestSounds, soundId, g_DeferredLegacyPath, charsmax(g_DeferredLegacyPath));
-        if (g_MusicVault != INVALID_HANDLE)
-        {
-            nvault_set(g_MusicVault, "deferred_song", g_DeferredLegacyPath);
-            SyncMusicVault();
-        }
-        client_print_color(playerId, print_team_default, "^4[Музыка]^1 Песня прозвучит после волны.");
-        menu_destroy(menu);
-        return PLUGIN_HANDLED;
-    }
-
-    SetSongRequested(true);
-    StopSound(0);
-    PlaySound(0, g_SongRequestSounds, soundId);
-
-    get_user_name(playerId, name, charsmax(name));
-
-    new soundName[MAX_STR_LENGTH];
-    ArrayGetString(g_SongRequestSoundNames, soundId, soundName, charsmax(soundName))
-
-    client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "INCOM_MUSIC", LANG_PLAYER, "SOUND_REQUESTED", name, soundName);
-    menu_destroy(menu)
-    return PLUGIN_HANDLED
-}
 PrecacheMusicFile(const path[])
 {
     new file[MAX_STR_LENGTH + 8];
@@ -742,8 +525,7 @@ public ShowCatalogMenu(id)
     else
         formatex(title, charsmax(title), "\yМузыка^n\wЗаказ: %d ANEW · Баланс: %d", price, max(0, aes_get_player_bonus(id)));
     new menu = menu_create(title, "SelectCatalog");
-    formatex(item, charsmax(item), "Музыка для меня: %s", g_MusicMuted[id] ? "ВЫКЛ" : "ВКЛ");
-    menu_additem(menu, item, "toggle");
+    menu_additem(menu, "Настройки звука", "sound");
     for (new i; i < ArraySize(g_CatalogNames); i++)
     {
         ArrayGetString(g_CatalogNames, i, item, charsmax(item));
@@ -755,6 +537,61 @@ public ShowCatalogMenu(id)
     return PLUGIN_HANDLED;
 }
 
+public OpenSoundSettings(id)
+{
+    g_SoundFromCatalog[id] = false;
+    return ShowSoundSettings(id);
+}
+
+ShowSoundSettings(id)
+{
+    if (is_user_bot(id) || is_user_hltv(id))
+        return PLUGIN_HANDLED;
+
+    new menu = menu_create("\yНастройки звука", "SelectSoundSetting");
+    new label[80], info[4];
+    for (new option; option < INCOM_SOUND_COUNT; option++)
+    {
+        formatex(label, charsmax(label), "%s: \y%s", SOUND_OPTION_NAMES[option], SoundEnabled(id, option) ? "ВКЛ" : "ВЫКЛ");
+        num_to_str(option, info, charsmax(info));
+        menu_additem(menu, label, info);
+    }
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectSoundSetting(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+    {
+        if (g_SoundFromCatalog[id])
+            return ShowCatalogMenu(id);
+        client_cmd(id, "say /menu-music");
+        return PLUGIN_HANDLED;
+    }
+
+    new auth[40], record[12], option = str_to_num(info);
+    get_user_authid(id, auth, charsmax(auth));
+    if (g_MusicVault == INVALID_HANDLE || !IsMusicAuth(auth))
+    {
+        client_print_color(id, print_team_default, "^4[Звук]^1 Настройка доступна после авторизации.");
+        return ShowSoundSettings(id);
+    }
+    g_SoundMuted[id] ^= 1 << option;
+    formatex(record, charsmax(record), "v1 %d", g_SoundMuted[id]);
+    nvault_set(g_MusicVault, auth, record);
+    if (option == INCOM_SOUND_MUSIC && !SoundEnabled(id, option))
+        StopSound(id);
+    return ShowSoundSettings(id);
+}
+
 public SelectCatalog(id, menu, item)
 {
     new data[12], access;
@@ -763,21 +600,10 @@ public SelectCatalog(id, menu, item)
     menu_destroy(menu);
     if (item < 0)
         return PLUGIN_HANDLED;
-    if (equal(data, "toggle"))
+    if (equal(data, "sound"))
     {
-        new auth[40];
-        get_user_authid(id, auth, charsmax(auth));
-        if (g_MusicVault == INVALID_HANDLE || !IsMusicAuth(auth))
-        {
-            client_print_color(id, print_team_default, "^4[Музыка]^1 Настройка доступна после авторизации.");
-            return ShowCatalogMenu(id);
-        }
-        g_MusicMuted[id] = !g_MusicMuted[id];
-        nvault_set(g_MusicVault, auth, g_MusicMuted[id] ? "1" : "0");
-        SyncMusicVault();
-        if (g_MusicMuted[id])
-            StopSound(id);
-        return ShowCatalogMenu(id);
+        g_SoundFromCatalog[id] = true;
+        return ShowSoundSettings(id);
     }
 
     new catalog = str_to_num(data), title[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
@@ -836,7 +662,7 @@ public ConfirmCatalogSong(id, menu, item)
         return ShowCatalogMenu(id);
 
     if (!amx_incom_music_enable || !amx_incom_music_request_enable || WaveActive()
-        || g_DeferredLegacyPath[0] || IsSongAlreadyRequested() || IsSongRequestMenuOnHud())
+        || IsSongAlreadyRequested())
     {
         client_print_color(id, print_team_default, "^4[Музыка]^1 Сейчас заказать песню нельзя.");
         return ShowCatalogMenu(id);
@@ -852,14 +678,13 @@ public ConfirmCatalogSong(id, menu, item)
         }
     }
 
-    new songId = str_to_num(data), path[MAX_STR_LENGTH], song[MAX_STR_LENGTH], name[32];
+    new songId = str_to_num(data), path[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
     ArrayGetString(g_CatalogPaths, songId, path, charsmax(path));
     ArrayGetString(g_CatalogSongs, songId, song, charsmax(song));
-    get_user_name(id, name, charsmax(name));
     SetSongRequested(true);
     StopSound(0);
     PlayMusicFile(0, path);
-    client_print_color(0, print_team_default, "^4[Музыка]^1 ^3%s^1 заказал «%s».", name, song);
+    client_print_color(id, print_team_default, "^4[Музыка]^1 Вы заказали «%s».", song);
     return PLUGIN_HANDLED;
 }
 
@@ -985,7 +810,6 @@ public CheckMusicWave()
             g_WaveReadyAt = 0;
             SaveWave();
         }
-        PlayDeferredSong();
         return;
     }
     new now = get_systime();
@@ -997,7 +821,7 @@ public CheckMusicWave()
         SelectWaveOrder();
         SetSongRequested(false);
         StopSound(0);
-        client_print_color(0, print_team_default, "^4[Музыка]^1 Начинается «%s»!", g_WaveName);
+        client_print(0, print_center, "Начинается «%s»", g_WaveName);
         new announcements = ArraySize(g_WaveAnnouncements);
         if (announcements)
         {
@@ -1024,23 +848,6 @@ public CheckMusicWave()
     // The local audio task advances uninterrupted. The deadline resumes an active wave on a new map.
     if (g_WaveStep >= 0 && !task_exists(MUSIC_WAVE_AUDIO_TASK) && now >= g_WaveReadyAt)
         PlayWaveTrack();
-    PlayDeferredSong();
-}
-
-PlayDeferredSong()
-{
-    if (!amx_incom_music_enable || !g_DeferredLegacyPath[0] || WaveActive() || IsSongAlreadyRequested())
-        return;
-
-    SetSongRequested(true);
-    StopSound(0);
-    PlayMusicFile(0, g_DeferredLegacyPath);
-    g_DeferredLegacyPath[0] = 0;
-    if (g_MusicVault != INVALID_HANDLE)
-    {
-        nvault_remove(g_MusicVault, "deferred_song");
-        SyncMusicVault();
-    }
 }
 
 PlayWaveTrack()
@@ -1053,13 +860,11 @@ PlayWaveTrack()
     {
         if (ArrayGetCell(g_CatalogOwners, i) != g_WaveCatalog || wanted-- != 0)
             continue;
-        new path[MAX_STR_LENGTH], clip[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
+        new path[MAX_STR_LENGTH], clip[MAX_STR_LENGTH];
         ArrayGetString(g_CatalogPaths, i, path, charsmax(path));
-        ArrayGetString(g_CatalogSongs, i, song, charsmax(song));
         if (!TrieGetString(g_WaveClips, path, clip, charsmax(clip)))
             copy(clip, charsmax(clip), path);
 
-        client_print_color(0, print_team_default, "^4[Музыка]^1 %s · %d/%d · %s", g_WaveName, g_WaveStep + 1, g_WaveLength, song);
         g_WaveStep = g_WaveStep + 1 == g_WaveLength ? -1 : g_WaveStep + 1;
         g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
         SaveWave();

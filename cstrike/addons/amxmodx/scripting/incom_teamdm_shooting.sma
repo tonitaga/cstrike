@@ -12,6 +12,7 @@ new const COUNTDOWN_SOUNDS[][] =
 const NO_VOTE = -1;
 const TASK_SHOOTING_VOTE = 14931;
 const FADE_STAY_OUT = 4;
+const Float:FIRST_VOTE_JOIN_GRACE = 10.0;
 
 enum _:VoteChoice
 {
@@ -21,11 +22,15 @@ enum _:VoteChoice
 };
 
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteInterval, g_ScreenFade;
+new g_FirstVoteDelay, g_FirstVotePlayers;
+new Float:g_FirstVoteSince, Float:g_FirstVoteJoinReadyAt;
 new g_Menu = -1, g_LastCountdown, g_Percent[VOTE_CHOICE_COUNT];
 new Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextVote;
 new g_Votes[MAX_PLAYERS + 1];
 new bool:g_Presented[MAX_PLAYERS + 1], bool:g_Darkened[MAX_PLAYERS + 1];
 new bool:g_HeadsOnly;
+new g_MapName[64];
+new bool:g_MapBlocked;
 
 public plugin_natives()
 {
@@ -49,6 +54,7 @@ public plugin_init()
     register_plugin("INCOM TeamDM Shooting Vote", "1.0", "Tonitaga");
     g_VoteTime = register_cvar("amx_incom_teamdm_vote_time", "10");
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "2");
+    g_FirstVoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
     g_VoteInterval = register_cvar("amx_incom_teamdm_vote_interval", "10");
     g_ScreenFade = get_user_msgid("ScreenFade");
     RegisterHookChain(RG_CBasePlayer_TraceAttack, "OnPlayerTraceAttack");
@@ -58,12 +64,29 @@ public plugin_init()
 
 public plugin_cfg()
 {
+    get_mapname(g_MapName, charsmax(g_MapName));
+    register_srvcmd("amx_incom_teamdm_vote_block_map", "BlockShootingVoteMap");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
 }
 
+public BlockShootingVoteMap()
+{
+    new part[64];
+    read_argv(1, part, charsmax(part));
+    trim(part);
+    if (!part[0] || containi(g_MapName, part) < 0)
+        return;
+
+    g_MapBlocked = true;
+    remove_task(TASK_SHOOTING_VOTE);
+    CloseShootingVote();
+}
+
 public OnConfigsExecuted()
 {
+    if (g_MapBlocked)
+        return;
     g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
     if (!g_TeamDm)
         return;
@@ -74,6 +97,8 @@ public OnConfigsExecuted()
 
 public OnTeamDmChanged(cvar, const oldValue[], const newValue[])
 {
+    if (g_MapBlocked)
+        return;
     if (str_to_num(newValue))
     {
         if (!task_exists(TASK_SHOOTING_VOTE))
@@ -83,6 +108,7 @@ public OnTeamDmChanged(cvar, const oldValue[], const newValue[])
     remove_task(TASK_SHOOTING_VOTE);
     CloseShootingVote();
     g_NextVote = 0.0;
+    ResetFirstVoteWait();
 }
 
 public mapm_prepare_votelist(type)
@@ -99,9 +125,19 @@ public CheckShootingVote()
     }
 
     new Float:now = get_gametime();
+    new minPlayers = clamp(get_pcvar_num(g_MinPlayers), 1, MAX_PLAYERS);
     if (!IsShootingVoteActive())
     {
-        if (now < g_NextVote || CountEligiblePlayers() < clamp(get_pcvar_num(g_MinPlayers), 1, MAX_PLAYERS))
+        if (now < g_NextVote)
+            return;
+
+        new eligiblePlayers;
+        if (CountEligiblePlayers(eligiblePlayers) < minPlayers)
+        {
+            ResetFirstVoteWait();
+            return;
+        }
+        if (g_NextVote == 0.0 && !FirstVoteReady(now, eligiblePlayers))
             return;
         g_PrepareUntil = now + 1.0 + float(sizeof COUNTDOWN_SOUNDS);
         g_LastCountdown = 0;
@@ -109,8 +145,10 @@ public CheckShootingVote()
 
     if (g_PrepareUntil > 0.0)
     {
-        if (CountEligiblePlayers() < clamp(get_pcvar_num(g_MinPlayers), 1, MAX_PLAYERS))
+        new eligiblePlayers;
+        if (CountEligiblePlayers(eligiblePlayers) < minPlayers)
         {
+            ResetFirstVoteWait();
             CloseShootingVote();
             return;
         }
@@ -142,6 +180,30 @@ public CheckShootingVote()
             }
         }
     }
+}
+
+bool:FirstVoteReady(Float:now, eligiblePlayers)
+{
+    new Float:delay = float(clamp(get_pcvar_num(g_FirstVoteDelay), 0, 300));
+    if (delay == 0.0)
+        return true;
+
+    if (g_FirstVoteSince == 0.0)
+        g_FirstVoteSince = now;
+    else if (eligiblePlayers & ~g_FirstVotePlayers)
+        g_FirstVoteJoinReadyAt = now + FIRST_VOTE_JOIN_GRACE;
+    g_FirstVotePlayers = eligiblePlayers;
+
+    // Limit extensions so a steady flow of players cannot prevent the first vote.
+    new Float:readyAt = floatmax(g_FirstVoteSince + delay, g_FirstVoteJoinReadyAt);
+    return now >= floatmin(readyAt, g_FirstVoteSince + delay + FIRST_VOTE_JOIN_GRACE);
+}
+
+ResetFirstVoteWait()
+{
+    g_FirstVotePlayers = 0;
+    g_FirstVoteSince = 0.0;
+    g_FirstVoteJoinReadyAt = 0.0;
 }
 
 ShowPreparation(Float:now)
@@ -303,6 +365,7 @@ ResetVoter(id)
 
 public client_disconnected(id)
 {
+    g_FirstVotePlayers &= ~(1 << (id - 1));
     g_Presented[id] = false;
     g_Darkened[id] = false;
     g_Votes[id] = NO_VOTE;
@@ -341,7 +404,8 @@ public OnPlayerCommand(id, command, seed)
 
 bool:IsEligiblePlayer(id)
 {
-    return is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id) && IsPlayingTeam(id);
+    return is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id)
+        && get_member(id, m_iJoiningState) == JOINED && IsPlayingTeam(id);
 }
 
 bool:IsPlayingTeam(id)
@@ -350,12 +414,18 @@ bool:IsPlayingTeam(id)
     return team == TEAM_TERRORIST || team == TEAM_CT;
 }
 
-CountEligiblePlayers()
+CountEligiblePlayers(&eligiblePlayers)
 {
     new count;
+    eligiblePlayers = 0;
     for (new id = 1; id <= MaxClients; id++)
+    {
         if (IsEligiblePlayer(id))
+        {
+            eligiblePlayers |= 1 << (id - 1);
             count++;
+        }
+    }
     return count;
 }
 
@@ -375,7 +445,7 @@ SetVoteFade(id, bool:darken)
 
 public OnPlayerTraceAttack(victim, attacker, Float:damage, Float:direction[3], trace, damageType)
 {
-    if (!g_HeadsOnly || !g_TeamDm || !get_pcvar_num(g_TeamDm) || !(damageType & DMG_BULLET)
+    if (g_MapBlocked || !g_HeadsOnly || !g_TeamDm || !get_pcvar_num(g_TeamDm) || !(damageType & DMG_BULLET)
         || attacker < 1 || attacker > MaxClients || !is_user_connected(attacker)
         || get_tr2(trace, TR_iHitgroup) == HIT_HEAD)
         return HC_CONTINUE;

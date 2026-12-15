@@ -83,9 +83,6 @@ enum CvarStruct {
 	CVAR_LIMIT_ROUND,
 	Float:CVAR_BUYTIME,
 	CVAR_HIT_PLAYER,
-	#if !defined ALLOW_CUSTOMNADE
-	CVAR_NADE_DROPS,
-	#endif
 	CVAR_KILLFEED,
 	Float:CVAR_RADIUS,
 	Float:CVAR_THROWTIME,
@@ -390,9 +387,6 @@ public plugin_init() {
 
 public OnConfigsExecuted() {
 	g_eCvar[CVAR_BUYTIME] = get_cvar_float("mp_buytime");
-	#if !defined ALLOW_CUSTOMNADE
-	g_eCvar[CVAR_NADE_DROPS] = get_cvar_num("mp_nadedrops");
-	#endif
 }
 
 public plugin_natives()
@@ -551,53 +545,9 @@ public CBasePlayer_Killed_Post(victim, attacker, inflictor){
 		Molotov_DeleteMuzzleFlash(activeItem);
 	}
 
-	#if !defined ALLOW_CUSTOMNADE
-	if(!get_member(victim, m_rgAmmo, AMMO_ID)) return;
-
-	switch(g_eCvar[CVAR_NADE_DROPS]){
-		case 1:
-		{
-			if(rg_get_player_item(victim, "weapon_hegrenade", GRENADE_SLOT) | rg_get_player_item(victim, "weapon_flashbang", GRENADE_SLOT) | rg_get_player_item(victim, "weapon_smokegrenade", GRENADE_SLOT))
-			return;
-
-			dropNade(victim);
-		}
-		case 2: dropNade(victim);
-	}
-	#endif
+	// ReGameDLL packs the remaining grenades into weapon boxes in its death think.
+	rg_remove_item(victim, ITEM_CLASSNAME, true);
 }
-
-#if !defined ALLOW_CUSTOMNADE
-dropNade(const other){
-	if(!is_user_connected(other)) return;
-
-	new dropnade = rg_create_entity("info_target", true);
-
-	if(is_nullent(dropnade))
-		return;
-
-	new Float: origin[3];
-	new Float: velocity[3];
-
-	ExecuteHam(Ham_Player_GetGunPosition, other, origin);
-
-	//get_entvar(other, var_origin, origin);
-
-	velocity[0] = random_float(-45.0, 45.0);
-	velocity[1] = random_float(-45.0, 45.0);
-
-	set_entvar(dropnade, var_classname, GRENADE_CLASSNAME);
-	engfunc(EngFunc_SetModel, dropnade, WEAPON_MODEL_WORLD_MOLOTOV);
-	set_entvar(dropnade, var_sequence, 0);
-	set_entvar(dropnade, var_movetype, MOVETYPE_TOSS);
-	set_entvar(dropnade, var_solid, SOLID_TRIGGER);
-	set_entvar(dropnade, var_velocity, velocity);
-	engfunc(EngFunc_SetOrigin, dropnade, origin);
-
-	set_entvar(dropnade, var_iuser4, get_member(other, m_rgAmmo, AMMO_ID));
-	SetTouch(dropnade, "Drop_ItemMolotov_Touch");
-}
-#endif
 
 public CSGameRules_DeathNotice_Pre(victim, attacker, inflictor)
 {

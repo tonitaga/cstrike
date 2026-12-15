@@ -27,3 +27,4 @@ native bool:incom_tokens_case_commit(const key[], type, delta, const queue[], ow
 // Counts are indexed by the existing case reward slot.
 native incom_tokens_case_load_counts(const key[], type, queue[], length, counts[TOKEN_CASE_SLOTS]);
 native bool:incom_tokens_case_commit_counts(const key[], type, delta, const queue[], const counts[TOKEN_CASE_SLOTS]);
+native bool:incom_tokens_case_transfer_skin(const sourceKey[], const targetKey[], type, slot);

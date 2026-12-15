@@ -293,7 +293,6 @@ public CSGameRules_DeathNotice(const victim, const killer, pevInflictor)
 
 	if(bonusPoints)
 	{
-		client_print_color(killer,print_team_default,"%L %L",killer,"AES_TAG",killer,"AES_ANEW_GAIN",bonusPoints);
 		aes_add_player_bonus_f(killer,bonusPoints);
 	}
 }

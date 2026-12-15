@@ -237,22 +237,7 @@ public changePlayerModel(id)
 	{
 		if (random_num(1, 100) <= amx_random_models_chance && setRandomModel(id))
 		{
-			new teamDeathmatchEnabled = get_cvar_num("amx_incom_respawn_enable");
-
-			// В режиме TeamDM не печатаем информацию о случайных моделях, чтобы не спамить в чат
-			// Если указать больше двух моделей, то в чате будет слишком много сообщений о том, что модель кому-то выпала.
-			if (!teamDeathmatchEnabled)
-			{
-				new player_name[32];
-				get_user_name(id, player_name, charsmax(player_name));
-
-				client_print_color(0, print_team_default, "[%L] %L", LANG_PLAYER, "MODE_NAME", LANG_PLAYER, "PLAYER_GOT_MODEL", player_name);
-			}
-			else
-			{
-				// В режиме TeamDM печатает только самому игроку
-				client_print_color(id, print_team_default, "[%L] %L", LANG_PLAYER, "MODE_NAME", LANG_PLAYER, "YOU_GOT_MODEL");
-			}
+			client_print_color(id, print_team_default, "[%L] %L", id, "MODE_NAME", id, "YOU_GOT_MODEL");
 
 			g_CurrentRandomModelsCount++;
 		}

@@ -30,7 +30,7 @@ stock Float:UpgradeEase(Float:progress)
     return 1.0 - left * left * left * left;
 }
 
-stock bool:CaseRevealIsPublic(rarity)
+stock bool:CaseRevealIsPublic(rarity, weapon)
 {
-    return rarity >= CASE_RARITY_EPIC && rarity <= CASE_RARITY_LEGENDARY;
+    return rarity == CASE_RARITY_LEGENDARY || weapon == CASE_WEAPON_BUTTERFLY;
 }

@@ -341,8 +341,6 @@ public event_teamscore()
 public event_newround()
 {
     if(is_vote_finished() && g_bChangeMapNextRound) {
-        new nextmap[MAPNAME_LENGTH]; get_string(NEXTMAP, nextmap, charsmax(nextmap));
-        client_print_color(0, print_team_default, "%s^1 %L^3 %s^1.", g_sPrefix, LANG_PLAYER, "MAPM_NEXTMAP", nextmap);
         intermission();
     }
 
@@ -404,7 +402,6 @@ planning_vote(type)
             set_float(TIMELIMIT, 0.0);
         }
 
-        client_print_color(0, print_team_default, "%s^1 %L", g_sPrefix, LANG_PLAYER, "MAPM_VOTE_WILL_BEGIN");
         log_amx("[planning_vote]: vote in new round.");
     } else {
         mapm_start_vote(type);
@@ -488,7 +485,6 @@ public mapm_analysis_of_results(type, total_votes)
 
     log_amx("[analysis]: second vote started. (%s, %s)", g_sSecondVoteMaps[0], g_sSecondVoteMaps[1]);
 
-    client_print_color(0, print_team_default, "%s^1 %L", g_sPrefix, LANG_PLAYER, "MAPM_SECOND_VOTE");
     map_nomination_set_ignore(true);
     mapm_start_vote(VOTE_BY_SCHEDULER_SECOND);
 
@@ -564,15 +560,12 @@ public mapm_vote_finished(const map[], type, total_votes)
         set_float(TIMELIMIT, 0.0);
         g_bChangeMapNextRound = true;
 
-        client_print_color(0, print_team_default, "%s^1 %L", g_sPrefix, LANG_PLAYER, "MAPM_LASTROUND");
         
         log_amx("[vote_finished]: last round - saved timelimit is %f", g_fOldTimeLimit);
     } else if(get_num(CHANGE_TYPE) == CHANGE_AFTER_VOTE) {
-        client_print_color(0, print_team_default, "%s^1 %L^1 %L.", g_sPrefix, LANG_PLAYER, "MAPM_MAP_CHANGE", get_num(CHATTIME), LANG_PLAYER, "MAPM_SECONDS");
         intermission();
     } else if(get_num(CHANGE_TYPE) == CHANGE_NEXT_ROUND || type == VOTE_BY_RTV) {
         g_bChangeMapNextRound = true;
-        client_print_color(0, print_team_default, "%s^1 %L", g_sPrefix, LANG_PLAYER, "MAPM_MAP_CHANGE_NEXTROUND");
     }
 
     return 0;

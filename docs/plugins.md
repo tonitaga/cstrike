@@ -79,17 +79,17 @@ BarTime как при разминировании; рядом в HUD вывод
 | `weaponstate_remember.amxx` | Запоминает state оружия | — |
 | `weapons_maxclip.amxx` | Размер магазина | команда `weapon_maxclip` |
 | `incom_weapons_delete.amxx` | Удаление лежащего оружия | — |
-| `incom_gravity.amxx` | Гравитация | `amx_incom_gravity_*` |
+| `incom_gravity.amxx` | Случайное изменение гравитации на 60 секунд по настройке сервера | `amx_incom_gravity_max_duration` |
 | `incom_random_health.amxx` | Случайное HP | `amx_incom_random_health_*` |
 | `incom_damage_control.amxx` | Контроль урона + подписка «+УРОН» | `amx_incom_damage_control_*` |
 | `incom_kill_streak_reward.amxx` | Награды за серии убийств | `configs/incom_kill_streak_reward.ini` (серии → предметы/HP) |
-| `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | — |
-| `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
+| `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | `HealthNade_NadeDrop 0` в [HealthNade.cfg](../cstrike/addons/amxmodx/configs/plugins/HealthNade.cfg) отключает выпадение после смерти |
+| `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES. После смерти игрока «Молотов» нельзя подобрать | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
 | `better_smoke.amxx` | Улучшенный дым | `amx_smokegren_*` (цвет, время жизни) |
 | `team_grenade_trail.amxx` | Трассеры гранат по командам | `amx_grentrail_*` |
 | `advanced_vampire.amxx` | Вампиризм за убийство соперника-человека | `configs/advanced_vampire_access.ini` |
-| `e6a_knife.amxx`, `e6a_bhop.amxx` | Сильные удары ножом / Bhop-режим на время `amx_e6a_bhop_timer` через границы раундов. Во время музыкальной волны запуск проверяется каждые 5 секунд | `amx_e6a_*` |
+| `e6a_knife.amxx`, `e6a_bhop.amxx` | Сильные удары ножом / Bhop-режим на 60 секунд по настройке сервера. Длительность задаёт `amx_e6a_bhop_timer` и переход между раундами её не сбрасывает. Во время музыкальной волны запуск проверяется каждые 5 секунд | `amx_e6a_*` |
 | `reapi_parachute.amxx` | Парашют | — |
 | `amx_damager.amxx` | Показ урона | `amx_damager_*` |
 | `amxx_grafity.amxx` | Кастомное граффити | — |
@@ -100,9 +100,13 @@ BarTime как при разминировании; рядом в HUD вывод
 | `random_models` (`amx_random_models_*`) | Случайные модели игроков | `configs/random_models.ini` |
 | `custom_models.amxx` + `configs/custom_models.ini` | Персональные модели (IP/SteamID/флаг) | — |
 
+В [game.cfg](../cstrike/game.cfg) параметр `mp_nadedrops 2` включает выпадение всех обычных гранат после смерти игрока.
+
+Гранаты лежат на земле 15 секунд. Срок задаёт `amx_incom_weapons_delete_grenade_time` в [plugin-incom_weapons_delete.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_weapons_delete.cfg).
+
 На картах `de_*` и `cs_*` TeamDM стартует выключенным, на остальных включается
 автоматически. Во время карты режим можно переключить через
-`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`.
+`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`. Защита после возрождения снимается при выстреле, взмахе ножом или броске гранаты.
 
 При включении TeamDM плагин добавляет флаг `f` к `mp_round_infinite`.
 Раунд продолжается после гибели последнего игрока команды, и игрок может
@@ -150,7 +154,26 @@ BarTime как при разминировании; рядом в HUD вывод
 |---|---:|---|
 | `amx_incom_teamdm_vote_time` | 10 | Длительность опроса в секундах |
 | `amx_incom_teamdm_vote_min_players` | 2 | Минимум игроков в T и CT без ботов и HLTV |
+| `amx_incom_teamdm_vote_first_delay` | 30 | Задержка первого опроса после набора минимума игроков, в секундах. Значение `0` запускает отсчёт сразу |
 | `amx_incom_teamdm_vote_interval` | 10 | Интервал в минутах после завершения предыдущего опроса |
+| `amx_incom_teamdm_vote_block_map` | `35hp`, `awp` | Исключение по части названия карты, одна команда на каждую строку |
+
+Для первого опроса учитываются игроки, закончившие вход в T или CT. Если их
+становится меньше минимума, ожидание начинается заново. Вход нового игрока
+незадолго до опроса даёт ему время освоиться и продлевает ожидание максимум на
+10 секунд. Во время ожидания игроки могут продолжать игру.
+
+На исключённых картах опрос отсутствует, а стрельба в TeamDM идёт по обычным
+правилам. Подстроки сравниваются без учёта регистра, как в «Оружии славы».
+
+### Случайное здоровье
+
+Событие длится 60 секунд по настройке сервера `amx_incom_random_health_max_duration`.
+
+В [plugin-incom_random_health.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_random_health.cfg)
+команда `amx_incom_random_health_block_map "35hp"` исключает карты, в названии
+которых есть `35hp`. Каждое дополнительное исключение задаётся отдельной
+командой. Регистр букв не важен.
 
 ### Оружие славы
 
@@ -172,13 +195,21 @@ BarTime как при разминировании; рядом в HUD вывод
 и меню `/weapons` приостановлены до завершения события. После окончания
 TeamDM сразу выдаёт живым игрокам выбранные ими комплекты.
 
+### Глушители
+
+`weaponstate_remember.amxx` запоминает положение глушителей M4A1 и USP
+отдельно для каждого оружия по SteamID или ValveID. Выбор сохраняется в nVault
+`weaponstate_remember` и применяется при получении оружия после переподключения,
+смены карты или перезапуска сервера. Режимы стрельбы Glock и FAMAS запоминаются
+в пределах текущего подключения.
+
 ## Чат и звук
 
 | Плагин | Назначение | Конфиг |
 |---|---|---|
 | `chatmanager.amxx` + `chatmanager_addon.amxx` | Чат, префиксы (`configs/chatmanager_prefixes.ini`, blacklist, whitelist), `/rus`, `/eng` | — |
 | `incom_music.amxx` | Музыка в конце раунда, каталоги и музыкальная волна | `configs/incom_music.ini` и `configs/plugins/plugin-incom_music.cfg` |
-| `incom_tts.amxx` | Озвучка чата | cvars `amx_incom_tts_enable/cooldown` |
+| `incom_tts.amxx` | Озвучка чата через VoiceTranscoder | [Настройки incom_tts](./incom-tts.md) |
 | `incom_version.amxx` | `/version` | — |
 | `f_ultimate_sounds.amxx` (выключен) | Звуки серий | `lastman_mode`, `streak_mode` и т.д. |
 
@@ -209,6 +240,10 @@ TeamDM сразу выдаёт живым игрокам выбранные им
 при подключении после смены карты. Пункт «Открыть каталог музыки» в
 `/anew` открывает те же каталоги. Очки ANEW списываются при подтверждении
 конкретной песни в `/music`.
+
+В секции `[greeting]` ключ `track` задаёт приветственную песню. Пустой путь
+выключает её. В секции `[roundend]` указываются треки для случайного
+воспроизведения в конце раунда.
 
 В секции `[wave]` можно настроить название (`name`), каталог по имени или
 номеру (`catalog = "#2"`), путь к анонсу и его длительность

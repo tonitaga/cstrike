@@ -43,7 +43,7 @@ exec addons/amxmodx/configs/map_manager.cfg
 | `mapm_prefix` | `^4[MapManager]` | Префикс сообщений (`!d !t !g` или `^1 ^3 ^4`) |
 | `mapm_votelist_size` | 8 / 5 | Количество карт в голосовании |
 | `mapm_show_result_type` | 1 / 1 | Показ результатов: 0 выкл, 1 меню, 2 HUD |
-| `mapm_show_selects` | 1 | Сообщение о выборе игроков |
+| `mapm_show_selects` | 0 | Показывать отдельные голоса в общем чате |
 | `mapm_show_percent` | 1 | Проценты в меню: 0/1/2 |
 | `mapm_random_nums` | 0 | Случайная нумерация пунктов меню |
 | `mapm_prepare_time` | 5 | Секунд до начала голосования |
