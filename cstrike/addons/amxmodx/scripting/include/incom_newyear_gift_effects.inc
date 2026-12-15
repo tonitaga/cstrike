@@ -109,12 +109,31 @@ ApplyRandomGiftEffect(id, duration)
     ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, GIFT_EFFECT_COUNT - 1), duration);
 }
 
+RollGiftEffectStrength(effect)
+{
+    switch (effect)
+    {
+        case GIFT_EFFECT_JUMP, GIFT_EFFECT_SPEED: return random_num(4, 15) * 5;
+        case GIFT_EFFECT_COCOA: return random_num(5, 10);
+        case GIFT_EFFECT_DOUBLE_JUMP: return random_num(2, 5);
+    }
+    return 0;
+}
+
 ApplyGiftEffect(id, effect, duration)
 {
     new Float:now = get_gametime();
     new bool:wasActive = g_GiftEffectEnd[id][effect] > now;
+    new strength = RollGiftEffectStrength(effect);
     new description[96];
-    g_GiftEffectEnd[id][effect] = now + float(duration);
+    if (wasActive && strength < g_GiftEffectStrength[id][effect])
+        g_GiftEffectEnd[id][effect] += float(duration);
+    else
+    {
+        g_GiftEffectStrength[id][effect] = strength;
+        g_GiftEffectEnd[id][effect] = floatmax(g_GiftEffectEnd[id][effect], now + float(duration));
+    }
+    new remaining = floatround(g_GiftEffectEnd[id][effect] - now, floatround_ceil);
     if (!task_exists(TASK_GIFT_EFFECT + id))
         set_task(0.2, "GiftEffectTick", TASK_GIFT_EFFECT + id, .flags = "b");
 
@@ -122,7 +141,6 @@ ApplyGiftEffect(id, effect, duration)
     {
         case GIFT_EFFECT_JUMP, GIFT_EFFECT_SPEED:
         {
-            g_GiftEffectStrength[id][effect] = random_num(4, 15) * 5;
             if (effect == GIFT_EFFECT_SPEED)
                 rg_reset_maxspeed(id);
             formatex(description, charsmax(description), "%s +%d%%",
@@ -130,7 +148,6 @@ ApplyGiftEffect(id, effect, duration)
         }
         case GIFT_EFFECT_COCOA:
         {
-            g_GiftEffectStrength[id][effect] = random_num(5, 10);
             if (!wasActive)
                 g_CocoaNextHeal[id] = now + 1.0;
             formatex(description, charsmax(description), "%s +%d HP/сек.",
@@ -138,7 +155,6 @@ ApplyGiftEffect(id, effect, duration)
         }
         case GIFT_EFFECT_DOUBLE_JUMP:
         {
-            g_GiftEffectStrength[id][effect] = random_num(2, 5);
             formatex(description, charsmax(description), "%s: %d",
                 GIFT_EFFECT_NAMES[effect], g_GiftEffectStrength[id][effect]);
         }
@@ -146,7 +162,7 @@ ApplyGiftEffect(id, effect, duration)
         {
             new added = GiveGiftIceVestArmor(id);
             client_print_color(id, print_team_blue, "^4[Новый год]^1 %s: ^3+%d^1 брони. На ^4%d сек.^1.",
-                GIFT_EFFECT_NAMES[effect], added, duration);
+                GIFT_EFFECT_NAMES[effect], added, remaining);
             return;
         }
         default:
@@ -154,7 +170,7 @@ ApplyGiftEffect(id, effect, duration)
     }
 
     client_print_color(id, print_team_blue, "^4[Новый год]^1 Эффект: ^3%s^1. На ^4%d сек.^1.",
-        description, duration);
+        description, remaining);
 }
 
 GiveGiftIceVestArmor(id)
