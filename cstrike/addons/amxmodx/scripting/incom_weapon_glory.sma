@@ -318,7 +318,8 @@ public OnAcquireItem(id, item)
         return HC_CONTINUE;
 
     ScheduleRearm(id);
-    SetHookChainReturn(ATYPE_BOOL, false);
+    // Both acquisition hooks expose the engine BOOL as an integer.
+    SetHookChainReturn(ATYPE_INTEGER, 0);
     return HC_SUPERCEDE;
 }
 

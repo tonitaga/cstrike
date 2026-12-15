@@ -1,5 +1,6 @@
 #include <amxmodx>
 #include <reapi>
+#include <incom_music>
 
 #define PLUGIN  "Incomsystem TTS"
 #define VERSION "1.0"
@@ -24,6 +25,16 @@ new g_LastUse;
 new g_RequestPlayer;
 new g_RequestId[32];
 new Float:g_PlaybackUntil;
+
+public plugin_natives()
+{
+    set_native_filter("FilterSoundPreference");
+}
+
+public FilterSoundPreference(const name[], index, trap)
+{
+    return !trap && equal(name, "incom_sound_enabled") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
 
 public plugin_init()
 {
@@ -176,7 +187,6 @@ public PollTtsStatus()
         if (equal(result, "OK") && file_exists(SOUND_FILE))
         {
             g_PlaybackUntil = get_gametime() + PLAYBACK_GUARD;
-            PlayTtsToAll();
             g_LastUse = get_systime();
 
             new name[32];
@@ -189,7 +199,7 @@ public PollTtsStatus()
                 copy(name, charsmax(name), "-");
             }
 
-            client_print(0, print_center, "%L", LANG_PLAYER, "TTS_PLAYING", name);
+            PlayTtsToAll(name);
         }
         else if (g_RequestPlayer && is_user_connected(g_RequestPlayer))
         {
@@ -222,7 +232,7 @@ stock FinishRequest()
     }
 }
 
-stock PlayTtsToAll()
+stock PlayTtsToAll(const name[])
 {
     if (!has_vtc())
     {
@@ -235,8 +245,11 @@ stock PlayTtsToAll()
     for (new i = 0; i < num; i++)
     {
         new id = players[i];
-        if (get_member(id, m_iJoiningState) == JOINED)
-            VTC_PlaySound(id, SOUND_FILE);
+        if (get_member(id, m_iJoiningState) != JOINED
+            || (LibraryExists("incom_music", LibType_Library) && !incom_sound_enabled(id, INCOM_SOUND_TTS)))
+            continue;
+        VTC_PlaySound(id, SOUND_FILE);
+        client_print(id, print_center, "%L", id, "TTS_PLAYING", name);
     }
 }
 

@@ -34,13 +34,49 @@
 #define AWP_DEAGLE_SET  3
 #define RANDOM_SET      4
 
-new const SET_STRINGS[][] =
+enum _:LoadoutField
 {
-	"0", // UNDEFINED_SET
-	"1", // AK47_DEAGLE_SET
-	"2", // M4A1_DEAGLE_SET
-	"3", // AWP_DEAGLE_SET
-	"4"  // RANDOM_SET
+    LOADOUT_ACTIVE,
+    LOADOUT_FAVORITE_1,
+    LOADOUT_FAVORITE_2,
+    LOADOUT_FIELDS
+};
+
+new const LOADOUT_NAMES[][] = {"По умолчанию", "AK-47 + Deagle", "M4A1 + Deagle", "AWP + Deagle", "Случайное оружие"};
+
+// Encode the two stable CS weapon IDs above the existing preset values.
+const LOADOUT_WEAPON_BASE = 32;
+
+enum _:FavoriteWeapon
+{
+    WeaponIdType:FavoriteWeaponId,
+    InventorySlotType:FavoriteWeaponSlot,
+    FavoriteWeaponName[20]
+};
+
+new const FAVORITE_WEAPONS[][FavoriteWeapon] = {
+    {WEAPON_AK47, PRIMARY_WEAPON_SLOT, "AK-47"},
+    {WEAPON_M4A1, PRIMARY_WEAPON_SLOT, "M4A1"},
+    {WEAPON_FAMAS, PRIMARY_WEAPON_SLOT, "FAMAS"},
+    {WEAPON_GALIL, PRIMARY_WEAPON_SLOT, "Galil"},
+    {WEAPON_AUG, PRIMARY_WEAPON_SLOT, "AUG"},
+    {WEAPON_SG552, PRIMARY_WEAPON_SLOT, "SG 552"},
+    {WEAPON_AWP, PRIMARY_WEAPON_SLOT, "AWP"},
+    {WEAPON_SCOUT, PRIMARY_WEAPON_SLOT, "Scout"},
+    {WEAPON_MP5N, PRIMARY_WEAPON_SLOT, "MP5"},
+    {WEAPON_P90, PRIMARY_WEAPON_SLOT, "P90"},
+    {WEAPON_MAC10, PRIMARY_WEAPON_SLOT, "MAC-10"},
+    {WEAPON_TMP, PRIMARY_WEAPON_SLOT, "TMP"},
+    {WEAPON_UMP45, PRIMARY_WEAPON_SLOT, "UMP45"},
+    {WEAPON_M3, PRIMARY_WEAPON_SLOT, "M3"},
+    {WEAPON_XM1014, PRIMARY_WEAPON_SLOT, "XM1014"},
+    {WEAPON_M249, PRIMARY_WEAPON_SLOT, "M249"},
+    {WEAPON_DEAGLE, PISTOL_SLOT, "Deagle"},
+    {WEAPON_USP, PISTOL_SLOT, "USP"},
+    {WEAPON_GLOCK18, PISTOL_SLOT, "Glock"},
+    {WEAPON_P228, PISTOL_SLOT, "P228"},
+    {WEAPON_FIVESEVEN, PISTOL_SLOT, "Five-SeveN"},
+    {WEAPON_ELITE, PISTOL_SLOT, "Dual Elites"}
 };
 
 ///> Количество патронов
@@ -70,7 +106,9 @@ new g_RandomWeaponsEnabled;
 new g_GodmodeTaskOffset = 1000; // Базовый оффсет для задач неуязвимости
 
 new g_SelectedWeaponsStorage[MAX_PLAYERS + 1];
-new bool:g_WeaponsSelectedByPlayer[MAX_PLAYERS + 1];
+new g_FavoriteLoadouts[MAX_PLAYERS + 1][2], g_LoadoutChanges[MAX_PLAYERS + 1];
+new g_FavoriteEditSlot[MAX_PLAYERS + 1];
+new WeaponIdType:g_FavoriteDraftPrimary[MAX_PLAYERS + 1];
 new g_WeaponsAuthId[MAX_PLAYERS + 1][40];
 new g_WeaponsVault = INVALID_HANDLE;
 
@@ -129,6 +167,10 @@ public plugin_init()
 
 	register_clcmd(WEAPONS_COMMAND_SAY,      "ShowWeaponsMenu");
 	register_clcmd(WEAPONS_COMMAND_SAY_TEAM, "ShowWeaponsMenu");
+	register_clcmd("say /weapons1", "UseFavoriteOne");
+	register_clcmd("say_team /weapons1", "UseFavoriteOne");
+	register_clcmd("say /weapons2", "UseFavoriteTwo");
+	register_clcmd("say_team /weapons2", "UseFavoriteTwo");
 
 
 	RegisterHam(Ham_TakeDamage, "player", "OnPlayerTakeDamage");
@@ -226,7 +268,10 @@ public plugin_precache()
 public client_connect(playerId)
 {
     g_SelectedWeaponsStorage[playerId] = UNDEFINED_SET;
-    g_WeaponsSelectedByPlayer[playerId] = false;
+    arrayset(g_FavoriteLoadouts[playerId], UNDEFINED_SET, sizeof g_FavoriteLoadouts[]);
+    g_LoadoutChanges[playerId] = 0;
+    g_FavoriteEditSlot[playerId] = -1;
+    g_FavoriteDraftPrimary[playerId] = WEAPON_NONE;
     g_WeaponsAuthId[playerId][0] = 0;
 }
 
@@ -237,30 +282,69 @@ public client_authorized(playerId, const authId[])
         return;
 
     copy(g_WeaponsAuthId[playerId], charsmax(g_WeaponsAuthId[]), authId);
-    if (g_WeaponsSelectedByPlayer[playerId])
+    new record[24], active[5], first[5], second[5];
+    if (nvault_get(g_WeaponsVault, authId, record, charsmax(record)))
     {
+        // Older records contain one value or three preset IDs.
+        parse(record, active, charsmax(active), first, charsmax(first), second, charsmax(second));
+        new changed = g_LoadoutChanges[playerId];
+        if (!(changed & (1 << LOADOUT_ACTIVE)))
+            g_SelectedWeaponsStorage[playerId] = ReadLoadout(active);
+        if (!(changed & (1 << LOADOUT_FAVORITE_1)))
+            g_FavoriteLoadouts[playerId][0] = ReadLoadout(first);
+        if (!(changed & (1 << LOADOUT_FAVORITE_2)))
+            g_FavoriteLoadouts[playerId][1] = ReadLoadout(second);
+    }
+    if (g_LoadoutChanges[playerId])
         SaveWeaponsSelection(playerId);
-        return;
-    }
+}
 
-    new record[8];
-    if (!nvault_get(g_WeaponsVault, authId, record, charsmax(record)))
-        return;
+ReadLoadout(const value[])
+{
+    new selection = str_to_num(value);
+    if ((selection >= AK47_DEAGLE_SET && selection <= RANDOM_SET) || IsCustomLoadout(selection))
+        return selection;
+    return UNDEFINED_SET;
+}
 
-    for (new selection = AK47_DEAGLE_SET; selection < sizeof SET_STRINGS; selection++)
+bool:IsCustomLoadout(selection)
+{
+    return selection >= LOADOUT_WEAPON_BASE
+        && FindFavoriteWeapon(WeaponIdType:(selection / LOADOUT_WEAPON_BASE), PRIMARY_WEAPON_SLOT) >= 0
+        && FindFavoriteWeapon(WeaponIdType:(selection % LOADOUT_WEAPON_BASE), PISTOL_SLOT) >= 0;
+}
+
+FindFavoriteWeapon(WeaponIdType:weapon, InventorySlotType:slot)
+{
+    for (new i; i < sizeof FAVORITE_WEAPONS; i++)
+        if (FAVORITE_WEAPONS[i][FavoriteWeaponId] == weapon && FAVORITE_WEAPONS[i][FavoriteWeaponSlot] == slot)
+            return i;
+    return -1;
+}
+
+FormatLoadoutName(selection, name[], length)
+{
+    if (selection >= UNDEFINED_SET && selection <= RANDOM_SET)
     {
-        if (equal(record, SET_STRINGS[selection]))
-        {
-            g_SelectedWeaponsStorage[playerId] = selection;
-            return;
-        }
+        copy(name, length, LOADOUT_NAMES[selection]);
+        return;
     }
+    new primary = FindFavoriteWeapon(WeaponIdType:(selection / LOADOUT_WEAPON_BASE), PRIMARY_WEAPON_SLOT);
+    new pistol = FindFavoriteWeapon(WeaponIdType:(selection % LOADOUT_WEAPON_BASE), PISTOL_SLOT);
+    if (primary >= 0 && pistol >= 0)
+        formatex(name, length, "%s + %s", FAVORITE_WEAPONS[primary][FavoriteWeaponName], FAVORITE_WEAPONS[pistol][FavoriteWeaponName]);
+    else
+        copy(name, length, LOADOUT_NAMES[UNDEFINED_SET]);
 }
 
 SaveWeaponsSelection(playerId)
 {
-    if (g_WeaponsVault != INVALID_HANDLE && g_WeaponsAuthId[playerId][0])
-        nvault_set(g_WeaponsVault, g_WeaponsAuthId[playerId], SET_STRINGS[g_SelectedWeaponsStorage[playerId]]);
+    if (g_WeaponsVault == INVALID_HANDLE || !g_WeaponsAuthId[playerId][0])
+        return;
+    new record[24];
+    formatex(record, charsmax(record), "%d %d %d", g_SelectedWeaponsStorage[playerId],
+        g_FavoriteLoadouts[playerId][0], g_FavoriteLoadouts[playerId][1]);
+    nvault_set(g_WeaponsVault, g_WeaponsAuthId[playerId], record);
 }
 
 public client_disconnected(playerId)
@@ -580,79 +664,271 @@ stock StopGodmodeEffects(playerId)
 	}
 }
 
-public ShowWeaponsMenu(playerId)
+bool:CanChooseLoadout(id)
 {
+    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+        return false;
     if (g_GloryOverride)
     {
-        ShowGloryWeaponsMessage(playerId);
+        ShowGloryWeaponsMessage(id);
+        return false;
+    }
+    return get_pcvar_num(g_RespawnEnabled) && !IsWeaponsChooseBlockedByMap()
+        && get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled);
+}
+
+public ShowWeaponsMenu(playerId)
+{
+    if (!CanChooseLoadout(playerId))
         return PLUGIN_HANDLED;
-    }
 
-    if (!get_pcvar_num(g_RespawnEnabled))
+    new title[160], label[96], info[8], loadout[48];
+    new selection = g_SelectedWeaponsStorage[playerId];
+    if (selection == UNDEFINED_SET)
+        selection = DefaultWeaponSet(playerId);
+    FormatLoadoutName(selection, loadout, charsmax(loadout));
+    formatex(title, charsmax(title), "\yОружие TeamDM^n\wПри возрождении: \y%s", loadout);
+    new menu = menu_create(title, "WeaponCase");
+    for (new slot; slot < sizeof g_FavoriteLoadouts[]; slot++)
     {
-        return PLUGIN_HANDLED;
+        new favorite = g_FavoriteLoadouts[playerId][slot];
+        if (favorite != UNDEFINED_SET)
+            FormatLoadoutName(favorite, loadout, charsmax(loadout));
+        else
+            copy(loadout, charsmax(loadout), "пусто");
+        formatex(label, charsmax(label), "Избранное %d: \y%s", slot + 1, loadout);
+        num_to_str(slot, info, charsmax(info));
+        menu_additem(menu, label, info);
     }
-
-    if (IsWeaponsChooseBlockedByMap())
-    {
-        return PLUGIN_HANDLED;
-    }
-
-    if (get_pcvar_num(g_WeaponsChooseEnabled) && !get_pcvar_num(g_RandomWeaponsEnabled))
-    {
-        new menu = menu_create("\y>>>>> \rWeapon selection menu \y<<<<<^n \dby >>\rTonitaga\d<<", "WeaponCase")
-
-        menu_additem(menu, "\yAK47 & Deagle", SET_STRINGS[AK47_DEAGLE_SET], 0);
-        menu_additem(menu, "\yM4A1 & Deagle", SET_STRINGS[M4A1_DEAGLE_SET], 0);
-        menu_additem(menu, "\yAWP  & Deagle", SET_STRINGS[AWP_DEAGLE_SET], 0);
-        menu_additem(menu, "\yRandom",        SET_STRINGS[RANDOM_SET], 0);
-
-        menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
-        menu_display(playerId, menu, 0);
-    }
-
+    menu_additem(menu, "Настроить избранное", "edit");
+    menu_additem(menu, "Готовые комплекты", "presets");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(playerId, menu);
     return PLUGIN_HANDLED;
 }
 
-public WeaponCase(playerId, menu, item)
+public WeaponCase(id, menu, item)
 {
-    if (item == MENU_EXIT)
-    {
-        menu_destroy(menu);
-        return PLUGIN_HANDLED;
-    }
-
-    if (g_GloryOverride)
-    {
-        menu_destroy(menu);
-        ShowGloryWeaponsMessage(playerId);
-        return PLUGIN_HANDLED;
-    }
-
-    if (!get_pcvar_num(g_RespawnEnabled) || IsWeaponsChooseBlockedByMap()
-        || !get_pcvar_num(g_WeaponsChooseEnabled) || get_pcvar_num(g_RandomWeaponsEnabled))
-    {
-        menu_destroy(menu);
-        return PLUGIN_HANDLED;
-    }
-
-    new data[6], access;
-    new found = menu_item_getinfo(menu, item, access, data, charsmax(data));
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
     menu_destroy(menu);
-    new selection = str_to_num(data);
-    if (!found || selection < AK47_DEAGLE_SET || selection >= sizeof SET_STRINGS)
+    if (!valid)
         return PLUGIN_HANDLED;
 
-    g_SelectedWeaponsStorage[playerId] = selection;
-    g_WeaponsSelectedByPlayer[playerId] = true;
-    SaveWeaponsSelection(playerId);
+    if (equal(info, "edit"))
+        return ShowFavoriteSlots(id);
+    if (equal(info, "presets"))
+        return ShowLoadoutPresets(id, -1);
 
-    if (is_user_alive(playerId))
-    {
-        GiveWeapons(playerId);
-    }
-
+    new slot = str_to_num(info);
+    if (g_FavoriteLoadouts[id][slot] == UNDEFINED_SET)
+        return ShowFavoriteEditor(id, slot);
+    if (UseFavorite(id, slot))
+        return ShowWeaponsMenu(id);
     return PLUGIN_HANDLED;
+}
+
+ShowLoadoutPresets(id, favoriteSlot)
+{
+    if (!CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+
+    g_FavoriteEditSlot[id] = favoriteSlot;
+    new menu = menu_create("\yГотовые комплекты", "SelectLoadoutPreset");
+    new info[4];
+    for (new selection = AK47_DEAGLE_SET; selection <= RANDOM_SET; selection++)
+    {
+        num_to_str(selection, info, charsmax(info));
+        menu_additem(menu, LOADOUT_NAMES[selection], info);
+    }
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectLoadoutPreset(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid || !CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+
+    new slot = g_FavoriteEditSlot[id];
+    if (equal(info, "back"))
+        return slot < 0 ? ShowWeaponsMenu(id) : ShowFavoriteEditor(id, slot);
+
+    new selection = str_to_num(info);
+    if (selection < AK47_DEAGLE_SET || selection > RANDOM_SET)
+        return PLUGIN_HANDLED;
+    if (slot >= 0)
+        return SaveFavoriteLoadout(id, slot, selection);
+
+    SetActiveLoadout(id, selection);
+    if (is_user_alive(id))
+        GiveWeapons(id);
+    return ShowWeaponsMenu(id);
+}
+
+ShowFavoriteSlots(id)
+{
+    if (!CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+    new menu = menu_create("\yКакой комплект сохранить?", "SelectFavoriteSlot");
+    menu_additem(menu, "Избранное 1", "0");
+    menu_additem(menu, "Избранное 2", "1");
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectFavoriteSlot(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return ShowWeaponsMenu(id);
+    return ShowFavoriteEditor(id, str_to_num(info));
+}
+
+ShowFavoriteEditor(id, slot)
+{
+    if (!CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+
+    g_FavoriteEditSlot[id] = slot;
+    new title[80];
+    formatex(title, charsmax(title), "\yИзбранное %d", slot + 1);
+    new menu = menu_create(title, "SelectFavoriteSource");
+    menu_additem(menu, "Выбрать оружие и пистолет", "custom");
+    menu_additem(menu, "Выбрать готовый комплект", "preset");
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectFavoriteSource(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return ShowFavoriteSlots(id);
+    if (equal(info, "preset"))
+        return ShowLoadoutPresets(id, g_FavoriteEditSlot[id]);
+    return ShowFavoriteWeaponList(id, PRIMARY_WEAPON_SLOT);
+}
+
+ShowFavoriteWeaponList(id, InventorySlotType:slot)
+{
+    if (!CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+
+    new bool:primary = slot == PRIMARY_WEAPON_SLOT;
+    new menu = menu_create(primary ? "\yОсновное оружие" : "\yПистолет",
+        primary ? "SelectFavoritePrimary" : "SelectFavoritePistol");
+    new info[4];
+    for (new i; i < sizeof FAVORITE_WEAPONS; i++)
+    {
+        if (FAVORITE_WEAPONS[i][FavoriteWeaponSlot] != slot)
+            continue;
+        num_to_str(_:FAVORITE_WEAPONS[i][FavoriteWeaponId], info, charsmax(info));
+        menu_additem(menu, FAVORITE_WEAPONS[i][FavoriteWeaponName], info);
+    }
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_BACKNAME, "Предыдущая");
+    menu_setprop(menu, MPROP_NEXTNAME, "Следующая");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectFavoritePrimary(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid || !CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return ShowFavoriteEditor(id, g_FavoriteEditSlot[id]);
+
+    new WeaponIdType:weapon = WeaponIdType:str_to_num(info);
+    if (FindFavoriteWeapon(weapon, PRIMARY_WEAPON_SLOT) < 0)
+        return PLUGIN_HANDLED;
+    g_FavoriteDraftPrimary[id] = weapon;
+    return ShowFavoriteWeaponList(id, PISTOL_SLOT);
+}
+
+public SelectFavoritePistol(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid || !CanChooseLoadout(id))
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+        return ShowFavoriteWeaponList(id, PRIMARY_WEAPON_SLOT);
+
+    new selection = _:g_FavoriteDraftPrimary[id] * LOADOUT_WEAPON_BASE + str_to_num(info);
+    if (!IsCustomLoadout(selection))
+        return PLUGIN_HANDLED;
+    return SaveFavoriteLoadout(id, g_FavoriteEditSlot[id], selection);
+}
+
+SaveFavoriteLoadout(id, slot, selection)
+{
+    if (slot < 0 || slot >= sizeof g_FavoriteLoadouts[])
+        return PLUGIN_HANDLED;
+
+    g_FavoriteLoadouts[id][slot] = selection;
+    g_LoadoutChanges[id] |= 1 << (LOADOUT_FAVORITE_1 + slot);
+    SaveWeaponsSelection(id);
+    return ShowWeaponsMenu(id);
+}
+
+public UseFavoriteOne(id)
+{
+    UseFavorite(id, 0);
+    return PLUGIN_HANDLED;
+}
+
+public UseFavoriteTwo(id)
+{
+    UseFavorite(id, 1);
+    return PLUGIN_HANDLED;
+}
+
+bool:UseFavorite(id, slot)
+{
+    if (!CanChooseLoadout(id))
+        return false;
+    new selection = g_FavoriteLoadouts[id][slot];
+    if (selection == UNDEFINED_SET)
+    {
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 Сохрани комплект %d через ^3/weapons^1.", slot + 1);
+        return false;
+    }
+    SetActiveLoadout(id, selection);
+    new name[48];
+    FormatLoadoutName(selection, name, charsmax(name));
+    client_print_color(id, print_team_default, "^4[TeamDM]^1 При возрождении: ^3%s^1.", name);
+    return true;
+}
+
+SetActiveLoadout(id, selection)
+{
+    g_SelectedWeaponsStorage[id] = selection;
+    g_LoadoutChanges[id] |= 1 << LOADOUT_ACTIVE;
+    SaveWeaponsSelection(id);
 }
 
 stock GiveWeapons(playerId)
@@ -672,6 +948,13 @@ stock GiveWeapons(playerId)
     if (get_pcvar_num(g_RandomWeaponsEnabled) || selectedType == RANDOM_SET)
     {
         GiveRandomWeapons(playerId);
+        return PLUGIN_HANDLED;
+    }
+
+    if (IsCustomLoadout(selectedType))
+    {
+        GiveLoadoutWeapon(playerId, WeaponIdType:(selectedType / LOADOUT_WEAPON_BASE));
+        GiveLoadoutWeapon(playerId, WeaponIdType:(selectedType % LOADOUT_WEAPON_BASE));
         return PLUGIN_HANDLED;
     }
 
@@ -698,6 +981,14 @@ stock GiveWeapons(playerId)
     rg_set_user_bpammo(playerId, WEAPON_DEAGLE, AMMO_COUNT);
 
     return PLUGIN_HANDLED;
+}
+
+GiveLoadoutWeapon(id, WeaponIdType:weapon)
+{
+    new classname[32];
+    rg_get_weapon_info(weapon, WI_NAME, classname, charsmax(classname));
+    if (classname[0] && rg_give_item(id, classname, GT_REPLACE) > 0)
+        rg_set_user_bpammo(id, weapon, AMMO_COUNT);
 }
 
 stock GiveWeaponsToAllPlayers()

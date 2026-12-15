@@ -3,6 +3,7 @@
 #include <reapi>
 #include <nvault>
 #include <aes_v>
+#include <incom_music>
 
 #define PLUGIN  "Incomsystem music"
 #define VERSION "5.0"
@@ -59,17 +60,31 @@ new g_WaveLast, g_WaveStep = -1, g_WaveReadyAt, g_LastAnnouncement = -1;
 new g_WaveOrder[MUSIC_WAVE_MAX_TRACKS];
 new g_WaveTrackCount, g_WaveSongs = MUSIC_WAVE_DEFAULT_TRACKS, g_WaveLength;
 new g_MusicVault = INVALID_HANDLE, g_WaveInterval, g_MusicPrice;
-new bool:g_MusicMuted[33];
+new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвучка /voice", "Звуки серий"};
+const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
+new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 
 public plugin_natives()
 {
     register_library("incom_music");
     register_native("incom_music_wave_active", "NativeMusicWaveActive");
+    register_native("incom_sound_enabled", "NativeSoundEnabled");
 }
 
 public NativeMusicWaveActive(plugin, params)
 {
     return WaveActive();
+}
+
+public NativeSoundEnabled(plugin, params)
+{
+    new id = get_param(1), option = get_param(2);
+    return id >= 1 && id <= MaxClients && option >= 0 && option < INCOM_SOUND_COUNT && SoundEnabled(id, option);
+}
+
+bool:SoundEnabled(id, option)
+{
+    return !(g_SoundMuted[id] & (1 << option));
 }
 
 public plugin_init() 
@@ -83,6 +98,8 @@ public plugin_init()
     register_clcmd(MUSIC_STOP_COMMAND_SAY, "HandleStopSound")
     register_clcmd(MUSIC_STOP_COMMAND_SAY_TEAM, "HandleStopSound")
 
+    register_clcmd("say /sound-settings", "OpenSoundSettings");
+    register_clcmd("say_team /sound-settings", "OpenSoundSettings");
     register_dictionary("incom_music.txt")
 }
 
@@ -293,15 +310,23 @@ public OnIniParseEnd(INIParser:handle, bool:halted, any:data)
 
 public client_connect(playerId)
 {
-    g_MusicMuted[playerId] = false;
+    g_SoundMuted[playerId] = SOUND_DEFAULT_MUTED;
+    g_SoundFromCatalog[playerId] = false;
 }
 
 public client_authorized(playerId, const authId[])
 {
     if (g_MusicVault != INVALID_HANDLE && IsMusicAuth(authId))
-        g_MusicMuted[playerId] = nvault_get(g_MusicVault, authId) != 0;
+    {
+        new record[12];
+        nvault_get(g_MusicVault, authId, record, charsmax(record));
+        if (equal(record, "v1 ", 3))
+            g_SoundMuted[playerId] = str_to_num(record[3]) & ((1 << INCOM_SOUND_COUNT) - 1);
+        else if (str_to_num(record))
+            g_SoundMuted[playerId] |= 1 << INCOM_SOUND_MUSIC;
+    }
 
-    if (amx_incom_music_enable && !g_MusicMuted[playerId] && !WaveActive() && g_GreetingPath[0])
+    if (amx_incom_music_enable && SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !WaveActive() && g_GreetingPath[0])
     {
         StopSound(playerId);
         PlayMusicFile(playerId, g_GreetingPath);
@@ -358,12 +383,12 @@ PlayMusicFile(playerId, const sound[])
 
     if (playerId)
     {
-        if (!g_MusicMuted[playerId] && !is_user_bot(playerId) && !is_user_hltv(playerId))
+        if (SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !is_user_bot(playerId) && !is_user_hltv(playerId))
             client_cmd(playerId, command);
         return;
     }
     for (new target = 1; target <= MaxClients; target++)
-        if (is_user_connected(target) && !g_MusicMuted[target] && !is_user_bot(target) && !is_user_hltv(target))
+        if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC) && !is_user_bot(target) && !is_user_hltv(target))
             client_cmd(target, command);
 }
 
@@ -500,8 +525,7 @@ public ShowCatalogMenu(id)
     else
         formatex(title, charsmax(title), "\yМузыка^n\wЗаказ: %d ANEW · Баланс: %d", price, max(0, aes_get_player_bonus(id)));
     new menu = menu_create(title, "SelectCatalog");
-    formatex(item, charsmax(item), "Музыка для меня: %s", g_MusicMuted[id] ? "ВЫКЛ" : "ВКЛ");
-    menu_additem(menu, item, "toggle");
+    menu_additem(menu, "Настройки звука", "sound");
     for (new i; i < ArraySize(g_CatalogNames); i++)
     {
         ArrayGetString(g_CatalogNames, i, item, charsmax(item));
@@ -513,6 +537,61 @@ public ShowCatalogMenu(id)
     return PLUGIN_HANDLED;
 }
 
+public OpenSoundSettings(id)
+{
+    g_SoundFromCatalog[id] = false;
+    return ShowSoundSettings(id);
+}
+
+ShowSoundSettings(id)
+{
+    if (is_user_bot(id) || is_user_hltv(id))
+        return PLUGIN_HANDLED;
+
+    new menu = menu_create("\yНастройки звука", "SelectSoundSetting");
+    new label[80], info[4];
+    for (new option; option < INCOM_SOUND_COUNT; option++)
+    {
+        formatex(label, charsmax(label), "%s: \y%s", SOUND_OPTION_NAMES[option], SoundEnabled(id, option) ? "ВКЛ" : "ВЫКЛ");
+        num_to_str(option, info, charsmax(info));
+        menu_additem(menu, label, info);
+    }
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectSoundSetting(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
+    {
+        if (g_SoundFromCatalog[id])
+            return ShowCatalogMenu(id);
+        client_cmd(id, "say /menu-music");
+        return PLUGIN_HANDLED;
+    }
+
+    new auth[40], record[12], option = str_to_num(info);
+    get_user_authid(id, auth, charsmax(auth));
+    if (g_MusicVault == INVALID_HANDLE || !IsMusicAuth(auth))
+    {
+        client_print_color(id, print_team_default, "^4[Звук]^1 Настройка доступна после авторизации.");
+        return ShowSoundSettings(id);
+    }
+    g_SoundMuted[id] ^= 1 << option;
+    formatex(record, charsmax(record), "v1 %d", g_SoundMuted[id]);
+    nvault_set(g_MusicVault, auth, record);
+    if (option == INCOM_SOUND_MUSIC && !SoundEnabled(id, option))
+        StopSound(id);
+    return ShowSoundSettings(id);
+}
+
 public SelectCatalog(id, menu, item)
 {
     new data[12], access;
@@ -521,21 +600,10 @@ public SelectCatalog(id, menu, item)
     menu_destroy(menu);
     if (item < 0)
         return PLUGIN_HANDLED;
-    if (equal(data, "toggle"))
+    if (equal(data, "sound"))
     {
-        new auth[40];
-        get_user_authid(id, auth, charsmax(auth));
-        if (g_MusicVault == INVALID_HANDLE || !IsMusicAuth(auth))
-        {
-            client_print_color(id, print_team_default, "^4[Музыка]^1 Настройка доступна после авторизации.");
-            return ShowCatalogMenu(id);
-        }
-        g_MusicMuted[id] = !g_MusicMuted[id];
-        nvault_set(g_MusicVault, auth, g_MusicMuted[id] ? "1" : "0");
-        SyncMusicVault();
-        if (g_MusicMuted[id])
-            StopSound(id);
-        return ShowCatalogMenu(id);
+        g_SoundFromCatalog[id] = true;
+        return ShowSoundSettings(id);
     }
 
     new catalog = str_to_num(data), title[MAX_STR_LENGTH], song[MAX_STR_LENGTH];

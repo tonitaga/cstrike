@@ -71,8 +71,22 @@ enum _:InventoryAction
     INVENTORY_ACTION_NONE,
     INVENTORY_ACTION_SELL,
     INVENTORY_ACTION_QUICK_SELL,
-    INVENTORY_ACTION_TRANSFER
+    INVENTORY_ACTION_TRANSFER,
+    INVENTORY_ACTION_EQUIP,
+    INVENTORY_ACTION_COUNT
 };
+
+enum _:InventoryView
+{
+    INVENTORY_BY_RARITY,
+    INVENTORY_BY_COPIES,
+    INVENTORY_DUPLICATES,
+    INVENTORY_RECENT
+};
+
+#define RECENT_SKIN_LIMIT 24
+
+new const INVENTORY_VIEW_NAMES[][] = {"По редкости", "По числу копий", "Только дубликаты", "Недавно выпавшие"};
 
 enum
 {
@@ -209,7 +223,10 @@ new g_Selected[MAX_PLAYERS + 1][CASE_WEAPON_BUTTERFLY + 1];
 new bool:g_SelectionLoaded[MAX_PLAYERS + 1];
 new g_LastSkinWeapon[MAX_PLAYERS + 1];
 new g_OldView[MAX_PLAYERS + 1][128], g_OldPlayer[MAX_PLAYERS + 1][128];
-new g_InventoryAction[MAX_PLAYERS + 1], g_InventoryWeapon[MAX_PLAYERS + 1], g_InventoryPage[MAX_PLAYERS + 1];
+new g_InventoryAction[MAX_PLAYERS + 1], g_InventoryWeapon[MAX_PLAYERS + 1];
+new g_InventoryPage[MAX_PLAYERS + 1][INVENTORY_ACTION_COUNT][sizeof SKIN_WEAPONS];
+new g_InventoryView[MAX_PLAYERS + 1], g_InventoryTargetPage[MAX_PLAYERS + 1];
+new bool:g_InventoryPreview[MAX_PLAYERS + 1];
 new g_InventorySkin[MAX_PLAYERS + 1], g_InventoryTarget[MAX_PLAYERS + 1], g_InventoryQuote[MAX_PLAYERS + 1];
 new Float:g_LastKill[MAX_PLAYERS + 1][MAX_PLAYERS + 1];
 new g_UpgradeCurrency[MAX_PLAYERS + 1], g_UpgradeWeapon[MAX_PLAYERS + 1], g_UpgradeSkin[MAX_PLAYERS + 1];
@@ -1441,6 +1458,11 @@ public client_disconnected(id)
     g_RevealFast[id] = false;
     g_SelectionLoaded[id] = false;
     arrayset(g_Selected[id], 0, sizeof g_Selected[]);
+    for (new action; action < INVENTORY_ACTION_COUNT; action++)
+        arrayset(g_InventoryPage[id][action], 0, sizeof SKIN_WEAPONS);
+    g_InventoryView[id] = INVENTORY_BY_RARITY;
+    g_InventoryTargetPage[id] = 0;
+    g_InventoryPreview[id] = false;
     g_InventoryAction[id] = INVENTORY_ACTION_NONE;
     g_InventoryWeapon[id] = -1;
     g_InventorySkin[id] = -1;
@@ -2590,6 +2612,7 @@ public OpenCaseQuantity(id, menu, item)
         if (!SyncSnowflakeVault())
             return PLUGIN_HANDLED;
     }
+    RememberCaseSkins(id, key, count);
     new legendary, knives, groups[CASE_STOCK_MAX];
     for (new i; i < count; i++)
     {
@@ -3397,7 +3420,7 @@ public ShowCollection(id)
              balance, incom_tokens_balance(key));
     new menu = CreateWinterMenu(title, "SelectCollectionAction");
     menu_setprop(menu, MPROP_PERPAGE, 0);
-    menu_additem(menu, "\wПосмотреть инвентарь \d· изображения и редкость", "inventory");
+    menu_additem(menu, "\wПосмотреть инвентарь \d· фильтры и предпросмотр", "inventory");
     menu_additem(menu, "\wЭкипировать", "equip");
     menu_additem(menu, "\wПродать", "sell");
     menu_additem(menu, "\wПередать", "transfer");
@@ -3417,10 +3440,11 @@ public SelectCollectionAction(id, menu, item)
         return PLUGIN_HANDLED;
     if (equal(info, "cases"))
         return OpenCaseMenu(id);
-    if (equal(info, "inventory"))
-        return ShowSkinInventory(id);
-    if (equal(info, "equip"))
+    if (equal(info, "inventory") || equal(info, "equip"))
+    {
+        g_InventoryPreview[id] = equal(info, "inventory") != 0;
         return ShowEquipWeapons(id);
+    }
     if (equal(info, "sell"))
         return ShowSellMode(id);
     if (equal(info, "settings"))
@@ -3525,7 +3549,7 @@ ShowEquipWeapons(id)
         return ShowBalance(id);
 
     LoadProfile(key, balance, inventory, cases);
-    new menu = CreateWinterMenu("\yЭкипировка^n\wВыбери оружие", "SelectEquipWeapon");
+    new menu = CreateWinterMenu(g_InventoryPreview[id] ? "\yИнвентарь^n\wВыбери оружие" : "\yЭкипировка^n\wВыбери оружие", "SelectEquipWeapon");
     menu_setprop(menu, MPROP_PERPAGE, 0);
     new info[5], count;
     for (new weapon = 0; weapon < sizeof SKIN_WEAPONS; weapon++)
@@ -3542,6 +3566,7 @@ ShowEquipWeapons(id)
     }
     if (!count)
         menu_addtext2(menu, "Открой кейс, чтобы получить первый скин.");
+    menu_additem(menu, "\wОбщая галерея", "gallery");
     menu_additem(menu, "\dНазад", "back");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
@@ -3552,8 +3577,12 @@ public SelectEquipWeapon(id, menu, item)
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
-    if (!valid || equal(info, "back"))
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
         return ShowCollection(id);
+    if (equal(info, "gallery"))
+        return ShowSkinInventory(id);
     return ShowCollectionWeapon(id, str_to_num(info));
 }
 
@@ -3565,7 +3594,6 @@ ShowInventoryWeapons(id, action)
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
     g_InventoryAction[id] = action;
-    g_InventoryPage[id] = 0;
     g_InventoryWeapon[id] = -1;
     g_InventorySkin[id] = -1;
     g_InventoryTarget[id] = 0;
@@ -3599,11 +3627,12 @@ public SelectInventoryWeapon(id, menu, item)
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
-    if (!valid || equal(info, "back"))
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
         return ShowCollection(id);
 
     g_InventoryWeapon[id] = str_to_num(info);
-    g_InventoryPage[id] = 0;
     return ShowInventorySkins(id, g_InventoryWeapon[id]);
 }
 
@@ -3611,55 +3640,37 @@ ShowInventorySkins(id, weapon)
 {
     if (weapon < 0 || weapon >= sizeof SKIN_WEAPONS)
         return ShowInventoryWeapons(id, g_InventoryAction[id]);
-    new key[40], inventory[GIFT_COLLECTION_SIZE], balance;
-    new cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)))
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
-    new title[128], action = g_InventoryAction[id];
-    new tokenBalance = action == INVENTORY_ACTION_TRANSFER ? 0 : incom_tokens_balance(key);
-    formatex(title, charsmax(title), "\y%s · %s", action == INVENTORY_ACTION_TRANSFER ? "Передать"
-             : action == INVENTORY_ACTION_QUICK_SELL ? "Быстрая продажа" : "Продать", WEAPON_NAMES[weapon]);
+    LoadSelections(id);
+
+    new title[144], action = g_InventoryAction[id], view = g_InventoryView[id];
+    formatex(title, charsmax(title), "\y%s · %s^n\w%s", action == INVENTORY_ACTION_TRANSFER ? "Передать"
+             : action == INVENTORY_ACTION_QUICK_SELL ? "Быстрая продажа" : "Продать", WEAPON_NAMES[weapon], INVENTORY_VIEW_NAMES[view]);
     new menu = CreateWinterMenu(title, "SelectInventorySkin");
-    new perPage = weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4;
-    menu_setprop(menu, MPROP_PERPAGE, perPage);
-    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
-    new name[176], info[20], count;
-    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+    menu_additem(menu, "\wФильтр и сортировка", "filter");
+    new tokenBalance = action == INVENTORY_ACTION_TRANSFER ? 0 : incom_tokens_balance(key);
+    new ordered[GIFT_COLLECTION_SIZE], count = BuildInventorySkinList(id, key, weapon, view, inventory, ordered);
+    new name[176], info[20];
+    for (new i; i < count; i++)
     {
-        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        new skin = ordered[i];
+        FormatInventorySkin(id, skin, inventory[skin], name, charsmax(name));
+        if (action != INVENTORY_ACTION_TRANSFER)
         {
-            new skin = CollectionVariantIndex(weapon, variant), rarity = GiftSkinRarity(skin);
-            if (!inventory[skin] || rarity != tier)
-                continue;
-            new label[24];
-            SkinWeaponLabel(skin, label, charsmax(label));
-            formatex(name, charsmax(name), "%s[%s]\w %s%s%s", colors[rarity], RARITY_NAMES[rarity],
-                     label, label[0] ? " · " : "", g_SkinNames[skin]);
-            AppendSkinCopies(name, charsmax(name), inventory[skin]);
-            if (action != INVENTORY_ACTION_TRANSFER)
-            {
-                new proceeds = SkinSaleProceeds(skin, skin < GIFT_WINTER_SKINS ? balance : tokenBalance);
-                new offset = strlen(name), currency[16];
-                FormatCurrencyLabel(skin, currency, charsmax(currency));
-                formatex(name[offset], charsmax(name) - offset, " \y· %d %s", proceeds, currency);
-                formatex(info, charsmax(info), "%d %d", skin, proceeds);
-            }
-            else
-                num_to_str(skin, info, charsmax(info));
-            menu_additem(menu, name, info);
-            count++;
+            new proceeds = SkinSaleProceeds(skin, skin < GIFT_WINTER_SKINS ? balance : tokenBalance);
+            new offset = strlen(name), currency[16];
+            FormatCurrencyLabel(skin, currency, charsmax(currency));
+            formatex(name[offset], charsmax(name) - offset, " \y· %d %s", proceeds, currency);
+            formatex(info, charsmax(info), "%d %d", skin, proceeds);
         }
+        else
+            num_to_str(skin, info, charsmax(info));
+        menu_additem(menu, name, info);
     }
-    if (!count)
-    {
-        menu_destroy(menu);
-        return ShowInventoryWeapons(id, g_InventoryAction[id]);
-    }
-    menu_additem(menu, "\dНазад", "back");
-    g_InventoryPage[id] = min(g_InventoryPage[id], (count - 1) / perPage);
-    menu_display(id, menu, g_InventoryPage[id]);
-    return PLUGIN_HANDLED;
+    return DisplayInventoryPage(id, menu, action, weapon, count);
 }
 
 public SelectInventorySkin(id, menu, item)
@@ -3671,14 +3682,19 @@ public SelectInventorySkin(id, menu, item)
         return PLUGIN_HANDLED;
     if (equal(info, "back"))
         return ShowInventoryWeapons(id, g_InventoryAction[id]);
+    SaveInventoryPage(id, item);
+    if (equal(info, "filter"))
+        return ShowInventoryViewMenu(id);
 
     new skin = str_to_num(info);
     if (skin < 0 || skin >= GIFT_COLLECTION_SIZE)
         return ShowInventoryWeapons(id, g_InventoryAction[id]);
-    g_InventoryPage[id] = item / (g_InventoryWeapon[id] == CASE_WEAPON_BUTTERFLY ? 3 : 4);
     g_InventorySkin[id] = skin;
     if (g_InventoryAction[id] == INVENTORY_ACTION_TRANSFER)
+    {
+        g_InventoryTargetPage[id] = 0;
         return ShowTransferTargets(id);
+    }
     if (g_InventoryAction[id] == INVENTORY_ACTION_SELL)
         return ShowSellConfirmation(id);
     if (g_InventoryAction[id] == INVENTORY_ACTION_QUICK_SELL)
@@ -3828,7 +3844,8 @@ ShowTransferTargets(id)
     menu_additem(menu, "\dНазад", "back");
     if (!count)
         menu_addtext2(menu, "Нет других авторизованных игроков на сервере.");
-    menu_display(id, menu);
+    g_InventoryTargetPage[id] = min(g_InventoryTargetPage[id], count / 6);
+    menu_display(id, menu, g_InventoryTargetPage[id]);
     return PLUGIN_HANDLED;
 }
 
@@ -3837,11 +3854,13 @@ public SelectTransferTarget(id, menu, item)
     new info[16], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
-    if (!valid || equal(info, "back"))
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(info, "back"))
         return ShowInventorySkins(id, g_InventoryWeapon[id]);
 
-    new userId = str_to_num(info);
-    g_InventoryTarget[id] = userId;
+    g_InventoryTargetPage[id] = item / 6;
+    g_InventoryTarget[id] = str_to_num(info);
     if (!FindConnectedUserId(g_InventoryTarget[id]))
     {
         client_print_color(id, print_team_red, "^4[Скины]^1 Игрок уже отключился.");
@@ -3868,8 +3887,7 @@ ShowTransferConfirmation(id, bool:finalCheck = false)
     if (finalCheck)
         menu_additem(menu, "\wНазад", "back");
     menu_additem(menu, "\yПодтвердить передачу", finalCheck ? "apply" : "confirm");
-    if (!finalCheck)
-        menu_additem(menu, "\wОтмена", "cancel");
+    menu_additem(menu, "\wОтмена", "cancel");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
 }
@@ -3882,7 +3900,7 @@ public SelectTransferConfirmation(id, menu, item)
     if (!valid)
         return PLUGIN_HANDLED;
     if (equal(info, "cancel"))
-        return ShowTransferTargets(id);
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
     if (equal(info, "back"))
         return ShowTransferConfirmation(id);
     if (equal(info, "confirm") && NeedsProtectedSkinConfirmation(g_InventorySkin[id]))
@@ -3906,7 +3924,7 @@ public SelectTransferConfirmation(id, menu, item)
     if (!sourceInventory[skin])
     {
         client_print_color(id, print_team_red, "^4[Скины]^1 Этого скина больше нет в инвентаре.");
-        return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+        return ShowInventorySkins(id, g_InventoryWeapon[id]);
     }
     if (equal(sourceKey, targetKey))
         return ShowTransferTargets(id);
@@ -3942,7 +3960,7 @@ public SelectTransferConfirmation(id, menu, item)
                        targetName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
     client_print_color(target, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Игрок ^3%s^1 передал тебе скин ^3[%s]^1 %s%s%s.",
                        senderName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
-    return ShowInventoryWeapons(id, INVENTORY_ACTION_TRANSFER);
+    return ShowInventorySkins(id, g_InventoryWeapon[id]);
 }
 
 InventorySaleValue(skin)
@@ -3983,7 +4001,10 @@ bool:SyncInventoryChange(id, const key[], skin, copies, bool:snowflakeProfile)
 {
     new bool:selectionCleared;
     if (!copies)
+    {
         selectionCleared = ClearRemovedSkinSelection(id, key, skin);
+        RemoveRecentSkin(id, key, skin);
+    }
     return !(snowflakeProfile || selectionCleared) || SyncSnowflakeVault();
 }
 
@@ -4088,59 +4109,44 @@ ShowLargeSkinInventory(id)
 ShowCollectionWeapon(id, weapon)
 {
     if (weapon < 0 || weapon >= sizeof SKIN_WEAPONS)
-        return PLUGIN_HANDLED;
-
+        return ShowEquipWeapons(id);
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)))
         return PLUGIN_HANDLED;
     LoadProfile(key, balance, inventory, cases);
     LoadSelections(id);
-    new title[80];
-    formatex(title, charsmax(title), "\yСкины · %s", WEAPON_NAMES[weapon]);
+    g_InventoryAction[id] = INVENTORY_ACTION_EQUIP;
+    g_InventoryWeapon[id] = weapon;
+
+    new title[164], view = g_InventoryView[id];
+    formatex(title, charsmax(title), "\y%s · %s^n\w%s", g_InventoryPreview[id] ? "Предпросмотр" : "Экипировка",
+             WEAPON_NAMES[weapon], INVENTORY_VIEW_NAMES[view]);
     new menu = CreateWinterMenu(title, "SelectCollectionSkin");
-    menu_setprop(menu, MPROP_PERPAGE, weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4);
-    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
-    new name[120], info[5], count;
-    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+    menu_additem(menu, "Фильтр, сортировка и предпросмотр", "filter");
+    new ordered[GIFT_COLLECTION_SIZE], count = BuildInventorySkinList(id, key, weapon, view, inventory, ordered);
+    new name[176], info[5];
+    for (new i; i < count; i++)
     {
-        for (new variant = 0; variant < CollectionVariantCount(weapon); variant++)
-        {
-            new index = CollectionVariantIndex(weapon, variant);
-            new rarity = GiftSkinRarity(index);
-            if (rarity != tier || !inventory[index])
-                continue;
-            new bool:archived = CollectionSkinRetired(index);
-            new label[24];
-            if (weapon == CASE_WEAPON_BUTTERFLY)
-                SkinWeaponLabel(index, label, charsmax(label));
-            formatex(name, charsmax(name), "%s[%s]\w %s%s%s%s", colors[rarity], RARITY_NAMES[rarity],
-                     label, label[0] ? " · " : "", g_SkinNames[index],
-                     archived ? " \d[Архив]" : (g_Selected[id][weapon] == variant + 1 ? " \y[+]" : ""));
-            AppendSkinCopies(name, charsmax(name), inventory[index]);
-            num_to_str(index, info, charsmax(info));
-            menu_additem(menu, name, info);
-            count++;
-        }
+        new skin = ordered[i];
+        FormatInventorySkin(id, skin, inventory[skin], name, charsmax(name));
+        num_to_str(skin, info, charsmax(info));
+        menu_additem(menu, name, info);
     }
-    if (!count)
-    {
-        menu_destroy(menu);
-        return ShowCollection(id);
-    }
-    menu_additem(menu, "\dНазад", "back");
-    menu_display(id, menu);
-    return PLUGIN_HANDLED;
+    return DisplayInventoryPage(id, menu, INVENTORY_ACTION_EQUIP, weapon, count);
 }
 
 public SelectCollectionSkin(id, menu, item)
 {
-    new info[5], access, callback;
+    new info[8], access, callback;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info), .callback = callback);
     menu_destroy(menu);
     if (!valid)
         return PLUGIN_HANDLED;
     if (equal(info, "back"))
         return ShowEquipWeapons(id);
+    SaveInventoryPage(id, item);
+    if (equal(info, "filter"))
+        return ShowInventoryViewMenu(id);
 
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)))
@@ -4151,7 +4157,12 @@ public SelectCollectionSkin(id, menu, item)
         return PLUGIN_HANDLED;
     LoadProfile(key, balance, inventory, cases);
     if (!inventory[index])
-        return PLUGIN_HANDLED;
+        return ShowCollectionWeapon(id, GiftSkinWeapon(index));
+    if (g_InventoryPreview[id])
+    {
+        PreviewInventorySkin(id, index, inventory[index]);
+        return ShowCollectionWeapon(id, GiftSkinWeapon(index));
+    }
     if (CollectionSkinRetired(index))
     {
         client_print_color(id, print_team_grey, "^4[Скины]^1 Этот скин в архиве и сейчас недоступен для экипировки.");
@@ -4175,6 +4186,223 @@ public SelectCollectionSkin(id, menu, item)
     client_print_color(id, WinterRarityColor(rarity), "^4[Скины]^1 %s ^3[%s]^1 %s · ^4%s^1.",
                        removing ? "Снят" : "Экипирован", RARITY_NAMES[rarity], label, g_SkinNames[index]);
     return ShowCollectionWeapon(id, weapon);
+}
+
+InventoryItemsPerPage(weapon)
+{
+    return weapon == CASE_WEAPON_BUTTERFLY ? 3 : 4;
+}
+
+SaveInventoryPage(id, item)
+{
+    new weapon = g_InventoryWeapon[id], action = g_InventoryAction[id];
+    g_InventoryPage[id][action][weapon] = item / InventoryItemsPerPage(weapon);
+}
+
+DisplayInventoryPage(id, menu, action, weapon, count)
+{
+    new perPage = InventoryItemsPerPage(weapon);
+    menu_setprop(menu, MPROP_PERPAGE, perPage);
+    menu_additem(menu, "\dК выбору оружия", "back");
+    if (!count)
+        menu_addtext2(menu, "По этому фильтру скинов нет.");
+    new page = min(g_InventoryPage[id][action][weapon], (menu_items(menu) - 1) / perPage);
+    g_InventoryPage[id][action][weapon] = page;
+    menu_display(id, menu, page);
+    return PLUGIN_HANDLED;
+}
+
+ShowInventoryViewMenu(id)
+{
+    new menu = CreateWinterMenu("\yНастроить список скинов", "SelectInventoryView");
+    new label[96], info[8];
+    for (new view; view < sizeof INVENTORY_VIEW_NAMES; view++)
+    {
+        formatex(label, charsmax(label), "%s%s", INVENTORY_VIEW_NAMES[view], g_InventoryView[id] == view ? " \y[Выбрано]" : "");
+        num_to_str(view, info, charsmax(info));
+        menu_additem(menu, label, info);
+    }
+    if (g_InventoryAction[id] == INVENTORY_ACTION_EQUIP)
+    {
+        formatex(label, charsmax(label), "При выборе скина: \y%s", g_InventoryPreview[id] ? "Предпросмотр" : "Экипировка");
+        menu_additem(menu, label, "preview");
+    }
+    menu_additem(menu, "\wК списку", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectInventoryView(id, menu, item)
+{
+    new info[8], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+
+    new action = g_InventoryAction[id], weapon = g_InventoryWeapon[id];
+    if (equal(info, "preview"))
+        g_InventoryPreview[id] = !g_InventoryPreview[id];
+    else if (!equal(info, "back"))
+    {
+        new view = str_to_num(info);
+        if (view != g_InventoryView[id])
+        {
+            g_InventoryView[id] = view;
+            for (new i; i < INVENTORY_ACTION_COUNT; i++)
+                arrayset(g_InventoryPage[id][i], 0, sizeof SKIN_WEAPONS);
+        }
+    }
+    return action == INVENTORY_ACTION_EQUIP ? ShowCollectionWeapon(id, weapon) : ShowInventorySkins(id, weapon);
+}
+
+FormatInventorySkin(id, skin, copies, label[], length)
+{
+    new const colors[CASE_RARITY_COUNT][] = {"\d", "\w", "\r", "\y"};
+    new rarity = GiftSkinRarity(skin), weapon = GiftSkinWeapon(skin), name[24];
+    if (weapon == CASE_WEAPON_BUTTERFLY)
+        SkinWeaponLabel(skin, name, charsmax(name));
+    new bool:equipped = g_Selected[id][weapon] == GiftSkinVariant(skin) + 1;
+    formatex(label, length, "%s[%s]\w %s%s%s%s", colors[rarity], RARITY_NAMES[rarity],
+        name, name[0] ? " · " : "", g_SkinNames[skin],
+        CollectionSkinRetired(skin) ? " \d[Архив]" : equipped ? " \y[Экип.]" : "");
+    new offset = strlen(label);
+    formatex(label[offset], length - offset, " \y×%d", copies);
+}
+
+BuildInventorySkinList(id, const key[], weapon, view, const inventory[GIFT_COLLECTION_SIZE], ordered[GIFT_COLLECTION_SIZE])
+{
+    new count;
+    if (view == INVENTORY_RECENT)
+    {
+        new recent[RECENT_SKIN_LIMIT], total = LoadRecentSkins(id, key, recent);
+        for (new i; i < total; i++)
+            if (inventory[recent[i]] > 0 && GiftSkinWeapon(recent[i]) == weapon)
+                ordered[count++] = recent[i];
+        return count;
+    }
+
+    new bool:sortByCopies = view == INVENTORY_BY_COPIES || view == INVENTORY_DUPLICATES;
+    new minimumCopies = view == INVENTORY_DUPLICATES ? 2 : 1;
+    for (new tier = CASE_RARITY_COUNT - 1; tier >= 0; tier--)
+        for (new variant; variant < CollectionVariantCount(weapon); variant++)
+        {
+            new skin = CollectionVariantIndex(weapon, variant);
+            if (inventory[skin] < minimumCopies || GiftSkinRarity(skin) != tier)
+                continue;
+            new at = count++;
+            while (sortByCopies && at > 0 && inventory[ordered[at - 1]] < inventory[skin])
+            {
+                ordered[at] = ordered[at - 1];
+                at--;
+            }
+            ordered[at] = skin;
+        }
+    return count;
+}
+
+LoadRecentSkins(id, const key[], recent[RECENT_SKIN_LIMIT])
+{
+    new vaultKey[56], record[2 * RECENT_SKIN_LIMIT + 1];
+    formatex(vaultKey, charsmax(vaultKey), "recent_skins:%s", key);
+    new length = nvault_get(g_Vault, vaultKey, record, charsmax(record));
+    new count, base = sizeof CASE_ALPHABET - 1;
+    if (!length)
+    {
+        // Seed older accounts with the kept drops available in case history.
+        new history[RECENT_SKIN_LIMIT], total = incom_case_stats_recent_skins(id, history, sizeof history);
+        for (new i; i < total; i++)
+            if (history[i] >= 0 && history[i] < GIFT_COLLECTION_SIZE)
+                count = AppendRecentSkin(recent, count, GiftSkinReplacement(history[i]));
+        SaveRecentSkins(key, recent, count);
+        return count;
+    }
+    for (new i; i + 1 < length; i += 2)
+    {
+        new high = CaseCodeDigit(record[i]), low = CaseCodeDigit(record[i + 1]);
+        if (high < 0 || high >= base || low < 0 || low >= base
+            || CASE_ALPHABET[high] != record[i] || CASE_ALPHABET[low] != record[i + 1])
+            continue;
+        new skin = high * base + low;
+        if (skin < GIFT_COLLECTION_SIZE)
+            count = AppendRecentSkin(recent, count, GiftSkinReplacement(skin));
+    }
+    return count;
+}
+
+AppendRecentSkin(recent[RECENT_SKIN_LIMIT], count, skin)
+{
+    if (count >= RECENT_SKIN_LIMIT)
+        return count;
+    for (new i; i < count; i++)
+        if (recent[i] == skin)
+            return count;
+    recent[count] = skin;
+    return count + 1;
+}
+
+SaveRecentSkins(const key[], const recent[RECENT_SKIN_LIMIT], count)
+{
+    new vaultKey[56], record[2 * RECENT_SKIN_LIMIT + 1], base = sizeof CASE_ALPHABET - 1;
+    formatex(vaultKey, charsmax(vaultKey), "recent_skins:%s", key);
+    for (new i; i < count; i++)
+    {
+        record[2 * i] = CASE_ALPHABET[recent[i] / base];
+        record[2 * i + 1] = CASE_ALPHABET[recent[i] % base];
+    }
+    if (!count)
+        copy(record, charsmax(record), "-");
+    else
+        record[2 * count] = 0;
+    nvault_set(g_Vault, vaultKey, record);
+}
+
+RememberCaseSkins(id, const key[], count)
+{
+    new recent[RECENT_SKIN_LIMIT], total;
+    for (new i = count - 1; i >= 0 && total < RECENT_SKIN_LIMIT; i--)
+        if (!g_RevealCredit[id][i])
+            total = AppendRecentSkin(recent, total, g_RevealReward[id][i]);
+    if (!total)
+        return;
+
+    new previous[RECENT_SKIN_LIMIT], existing = LoadRecentSkins(id, key, previous);
+    for (new i; i < existing && total < RECENT_SKIN_LIMIT; i++)
+        total = AppendRecentSkin(recent, total, previous[i]);
+    SaveRecentSkins(key, recent, total);
+}
+
+RemoveRecentSkin(id, const key[], skin)
+{
+    new recent[RECENT_SKIN_LIMIT], total = LoadRecentSkins(id, key, recent);
+    for (new i; i < total; i++)
+    {
+        if (recent[i] != skin)
+            continue;
+        for (new next = i + 1; next < total; next++)
+            recent[next - 1] = recent[next];
+        SaveRecentSkins(key, recent, total - 1);
+        return;
+    }
+}
+
+PreviewInventorySkin(id, skin, copies)
+{
+    new url[256], address[511], payload[20], base = sizeof CASE_ALPHABET - 1;
+    if (!GetCaseMotdUrl(url, charsmax(url)))
+    {
+        client_print_color(id, print_team_red, "^4[Скины]^1 Предпросмотр временно недоступен.");
+        return;
+    }
+
+    new high = CASE_ALPHABET[skin / base], low = CASE_ALPHABET[skin % base];
+    if (copies > 1)
+        formatex(payload, charsmax(payload), "%c%c;%c%c%d", high, low, high, low, copies);
+    else
+        formatex(payload, charsmax(payload), "%c%c", high, low);
+    formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!inventory;%s",
+        url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, payload);
+    show_motd(id, address, g_SkinNames[skin]);
 }
 
 bool:LoadSelections(id)

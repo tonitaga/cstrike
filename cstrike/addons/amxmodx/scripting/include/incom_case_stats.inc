@@ -7,3 +7,6 @@
 native incom_case_stats_add(id, cases, snowflakes, tokens, legendary, knives, bool:syncNow = false);
 native incom_case_stats_record_openings(id, cases, snowflakes, tokens, legendary, knives,
     const skins[], const groups[], const credits[], bool:tokenCase);
+
+// Read kept skin drops newest first for inventory migration.
+native incom_case_stats_recent_skins(id, skins[], capacity);

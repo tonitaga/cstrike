@@ -145,7 +145,8 @@ UpdateGiftEffectsHud(id, Float:now)
             label, remaining / 60, remaining % 60);
     }
 
-    set_hudmessage(145, 215, 255, 0.70, 0.17, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0);
+    // GoldSrc treats negative X as an inset from the right edge.
+    set_hudmessage(145, 215, 255, -0.01, 0.17, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0);
     ShowSyncHudMsg(id, g_GiftEffectsHud, "%s", text);
     g_GiftEffectsHudVisible[id] = true;
     g_GiftEffectsHudNext[id] = now + 0.9;

@@ -9,8 +9,16 @@
 #include <incom_newyear_gifts>
 #include <incom_boost>
 #include <incom_weapon_glory>
+#include <incom_music>
 
 #define TASK_STREAK_ITEMS 15400
+
+new const STREAK_SOUND_KILLS[] = {2, 5, 10};
+new const STREAK_SOUNDS[][] = {
+    "misc/female/f_multikill.wav",
+    "misc/female/f_killingspree.wav",
+    "misc/female/f_godlike.wav"
+};
 
 #define SUPPORT_MOLOTOV    1
 #define SUPPORT_HEALTHNADE 1
@@ -97,7 +105,7 @@ public plugin_natives()
 public FilterOptionalNatives(const name[], index, trap)
 {
 	if (!trap && (equal(name, "incom_tokens_credit") || equal(name, "incom_newyear_snowflakes_credit")
-		|| equal(name, "incom_glory_blocks_weapon")))
+		|| equal(name, "incom_glory_blocks_weapon") || equal(name, "incom_sound_enabled")))
 		return PLUGIN_HANDLED;
 	return PLUGIN_CONTINUE;
 }
@@ -175,6 +183,9 @@ public plugin_cfg()
 
 public plugin_precache()
 {
+	for (new i; i < sizeof STREAK_SOUNDS; i++)
+		precache_sound(STREAK_SOUNDS[i]);
+
 	new configDir[256];
 	get_configsdir(configDir, charsmax(configDir));
 
@@ -299,10 +310,23 @@ public HandleDeathEvent()
 		return;
 
 	IncreaseKillStreak(killerId);
+	PlayPersonalStreakSound(killerId, GetKillStreak(killerId));
 	if (IsTeamDm())
 		cs_set_user_money(killerId, GetKillStreak(killerId));
 	if (amx_incom_kill_streak_enable)
 		RewardKillStreak(killerId, GetKillStreak(killerId));
+}
+
+PlayPersonalStreakSound(id, kills)
+{
+    if (!LibraryExists("incom_music", LibType_Library) || !incom_sound_enabled(id, INCOM_SOUND_STREAK))
+        return;
+    for (new i; i < sizeof STREAK_SOUND_KILLS; i++)
+        if (kills == STREAK_SOUND_KILLS[i])
+        {
+            client_cmd(id, "spk %s", STREAK_SOUNDS[i]);
+            return;
+        }
 }
 
 stock RewardKillStreak(playerId, kills)

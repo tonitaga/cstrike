@@ -5,3 +5,13 @@
 
 // Includes the DJ intro, all tracks, and an active wave awaiting its next track.
 native bool:incom_music_wave_active();
+
+enum _:IncomSound
+{
+    INCOM_SOUND_MUSIC,
+    INCOM_SOUND_TTS,
+    INCOM_SOUND_STREAK,
+    INCOM_SOUND_COUNT
+};
+
+native bool:incom_sound_enabled(id, option);

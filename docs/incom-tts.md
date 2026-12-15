@@ -52,6 +52,9 @@ cstrike\tts\run_tts.bat --setup-edge
 
 ## Настройки
 
+В `/menu` → «Музыка» → «Настройки звука» игрок может выключить получение
+реплик `/voice` для себя. Возможность отправлять команды озвучки сохраняется.
+
 Параметры находятся в [plugin-incom_tts.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_tts.cfg).
 
 | Параметр | По умолчанию | Назначение |

@@ -79,7 +79,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `weaponstate_remember.amxx` | Запоминает state оружия | — |
 | `weapons_maxclip.amxx` | Размер магазина | команда `weapon_maxclip` |
 | `incom_weapons_delete.amxx` | Удаление лежащего оружия | — |
-| `incom_gravity.amxx` | Гравитация | `amx_incom_gravity_*` |
+| `incom_gravity.amxx` | Случайное изменение гравитации на 60 секунд по настройке сервера | `amx_incom_gravity_max_duration` |
 | `incom_random_health.amxx` | Случайное HP | `amx_incom_random_health_*` |
 | `incom_damage_control.amxx` | Контроль урона + подписка «+УРОН» | `amx_incom_damage_control_*` |
 | `incom_kill_streak_reward.amxx` | Награды за серии убийств | `configs/incom_kill_streak_reward.ini` (серии → предметы/HP) |
@@ -89,7 +89,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `better_smoke.amxx` | Улучшенный дым | `amx_smokegren_*` (цвет, время жизни) |
 | `team_grenade_trail.amxx` | Трассеры гранат по командам | `amx_grentrail_*` |
 | `advanced_vampire.amxx` | Вампиризм за убийство соперника-человека | `configs/advanced_vampire_access.ini` |
-| `e6a_knife.amxx`, `e6a_bhop.amxx` | Сильные удары ножом / Bhop-режим на время `amx_e6a_bhop_timer` через границы раундов. Во время музыкальной волны запуск проверяется каждые 5 секунд | `amx_e6a_*` |
+| `e6a_knife.amxx`, `e6a_bhop.amxx` | Сильные удары ножом / Bhop-режим на 60 секунд по настройке сервера. Длительность задаёт `amx_e6a_bhop_timer` и переход между раундами её не сбрасывает. Во время музыкальной волны запуск проверяется каждые 5 секунд | `amx_e6a_*` |
 | `reapi_parachute.amxx` | Парашют | — |
 | `amx_damager.amxx` | Показ урона | `amx_damager_*` |
 | `amxx_grafity.amxx` | Кастомное граффити | — |
@@ -167,6 +167,8 @@ BarTime как при разминировании; рядом в HUD вывод
 правилам. Подстроки сравниваются без учёта регистра, как в «Оружии славы».
 
 ### Случайное здоровье
+
+Событие длится 60 секунд по настройке сервера `amx_incom_random_health_max_duration`.
 
 В [plugin-incom_random_health.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_random_health.cfg)
 команда `amx_incom_random_health_block_map "35hp"` исключает карты, в названии
