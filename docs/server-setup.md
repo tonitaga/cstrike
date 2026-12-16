@@ -45,6 +45,7 @@
 | `cstrike/addons/amxmodx/configs/plugins.ini` | Список загружаемых плагинов (строка с `;` = выключен) |
 | `cstrike/addons/amxmodx/configs/plugins-aes.ini` | Плагины AES |
 | `cstrike/addons/amxmodx/configs/plugins-map_manager.ini` | Плагины MapManager |
+| `cstrike/addons/amxmodx/configs/plugins/plugin-csstatsx_sql.cfg` | Статистика CSStatsX SQL. Значение `csstats_sql_autoclear_day "0"` отключает ежемесячный сброс |
 | `cstrike/mapcycle.txt`, `configs/maps.ini`, `nightmaps.ini` | Ротация карт |
 | `cstrike/reunion.cfg`, `cstrike/revoice.cfg` | Non-Steam авторизация и голосовой чат |
 | `cstrike/userconfig.cfg` | Клиентские бинды (например `bind "n" "say /skins-menu"`) |

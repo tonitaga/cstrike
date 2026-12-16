@@ -13,12 +13,36 @@ const requestPath = path.join(dataDir, "request.txt");
 const statusPath = path.join(dataDir, "status.txt");
 const soundPath = path.join(dataDir, "voice.wav");
 const edgePython = path.join(dataDir, "edge-venv", "Scripts", "python.exe");
+const logPath = path.join(dataDir, "helper.log");
+const background = process.argv.includes("--background");
 const synthesisTimeoutMs = 5500;
 const edgeTimeoutMs = 11000;
 const googleFallbackTimeoutMs = 2000;
 const maxDownloadBytes = 1024 * 1024;
 const maxAudioSeconds = 6;
 let busy = false;
+let logUnavailable = false;
+
+function log(message, isError = false) {
+  const line = "[incom_tts] " + message;
+  if (!background) {
+    (isError ? console.error : console.log)(line);
+    return;
+  }
+
+  try {
+    fs.appendFileSync(logPath, line + "\n");
+    logUnavailable = false;
+  } catch (error) {
+    if (!logUnavailable) {
+      console.error("[incom_tts] Cannot write helper.log: " + (error.code ?? error.message));
+      logUnavailable = true;
+    }
+    if (isError) {
+      console.error(line);
+    }
+  }
+}
 
 function decodeChat(buf) {
   const utf8 = buf.toString("utf8");
@@ -130,7 +154,7 @@ async function synthesizeToFile(text, config, outputPath) {
       return;
     } catch (error) {
       const reason = error.killed ? "timeout" : (error.code ?? error.message);
-      console.warn("[incom_tts] Edge TTS failed (" + reason + "); trying Google");
+      log("Edge TTS failed (" + reason + "); trying Google", true);
       fs.writeFileSync(outputPath, await downloadTts(text, { provider: "google" }, googleFallbackTimeoutMs));
       return;
     }
@@ -170,7 +194,7 @@ async function processRequest(config) {
     fs.unlinkSync(requestPath);
   } catch (error) {
     if (error.code !== "ENOENT") {
-      console.error("[incom_tts] Cannot read request:", error.message);
+      log("Cannot read request: " + error.message, true);
     }
     return;
   }
@@ -193,13 +217,13 @@ async function processRequest(config) {
     const wav = await convertForEngine(text, config);
     publishFile(soundPath, wav);
     publishFile(statusPath, id + " OK");
-    console.log("[incom_tts] Speech ready");
+    log("Speech ready");
   } catch (error) {
-    console.error("[incom_tts]", error.message);
+    log(error.message, true);
     try {
       publishFile(statusPath, id + " ERR");
     } catch (statusError) {
-      console.error("[incom_tts] Cannot write status:", statusError.message);
+      log("Cannot write status: " + statusError.message, true);
     }
   } finally {
     busy = false;
@@ -211,17 +235,22 @@ const instanceKey = createHash("sha256").update(fs.realpathSync(dataDir).toLower
 // Windows closes the pipe when the worker exits, including after a crash.
 const instancePipe = net.createServer((socket) => socket.end());
 instancePipe.on("error", (error) => {
-  console.error("[incom_tts]", error.code === "EADDRINUSE" ? "Already running" : error.message);
-  process.exitCode = error.code === "EADDRINUSE" ? 2 : 1;
+  if (error.code === "EADDRINUSE") {
+    console.log("[incom_tts] Already running");
+    process.exitCode = 2;
+    return;
+  }
+  log(error.message, true);
+  process.exitCode = 1;
 });
 instancePipe.listen("\\\\.\\pipe\\incom_tts_" + instanceKey, () => {
   let config;
   try {
     config = readSpeechConfig();
   } catch (error) {
-    console.error("[incom_tts]", error.message);
+    log(error.message, true);
     // Keep serving failure responses until the operator restarts with valid settings.
   }
-  console.log("[incom_tts] Started. Provider: " + (config?.provider ?? "unavailable") + ". DataDir " + dataDir);
+  log("Started. Provider: " + (config?.provider ?? "unavailable") + ". DataDir " + dataDir);
   setInterval(() => processRequest(config), 200);
 });

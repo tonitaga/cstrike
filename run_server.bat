@@ -6,7 +6,7 @@ title StartUp
 cd /d "%~dp0"
 if /i "%~1"=="--check" goto check
 
-set "SERVER_IP=192.168.1.146"
+set "SERVER_IP=192.168.55.32"
 set "GAME_PORT=27015"
 set "HLTV_PORT=27020"
 
