@@ -6,6 +6,9 @@
 #define INVENTORY_TOP_SIZE 15
 #define INVENTORY_TOP_BATCH 24
 #define TASK_INVENTORY_TOP 19371
+#define INVENTORY_TOP_PERSONAL_LIMIT 105
+
+new const INVENTORY_TOP_MOTD_HEADER[] = "<meta charset=utf-8><body bgcolor=#181c26 text=#e8edf5>";
 
 enum _:InventoryTopAccount
 {
@@ -23,7 +26,8 @@ enum _:InventoryTopRow
 }
 
 new Handle:g_InventoryTopDb = Empty_Handle;
-new Array:g_InventoryTopAccounts = Invalid_Array;
+new Array:g_InventoryTopAccounts = Invalid_Array, Array:g_InventoryTopValues = Invalid_Array;
+new Trie:g_InventoryTopValuesByAccount = Invalid_Trie;
 new bool:g_InventoryTopLoading;
 new g_InventoryTopOffset, g_InventoryTopCount;
 new g_InventoryTopWaiters[MAX_PLAYERS + 1];
@@ -57,6 +61,13 @@ public RequestInventoryTop(id)
         g_InventoryTopCount = 0;
         formatex(query, charsmax(query), "SELECT steamid, name FROM `%s` WHERE steamid LIKE 'STEAM_%%' OR steamid LIKE 'VALVE_%%' ORDER BY last_join DESC, id DESC", table);
         SQL_ThreadQuery(g_InventoryTopDb, "OnInventoryTopAccounts", query);
+    }
+    if (g_InventoryTopAccounts != Invalid_Array)
+    {
+        new account[InventoryTopAccount];
+        copy(account[InventoryAccountKey], charsmax(account[InventoryAccountKey]), key);
+        get_user_name(id, account[InventoryAccountName], charsmax(account[InventoryAccountName]));
+        AddInventoryTopAccount(account);
     }
     g_InventoryTopWaiters[id] = get_user_userid(id);
     return PLUGIN_HANDLED;
@@ -97,13 +108,15 @@ public OnInventoryTopAccounts(failState, Handle:query, const error[], errorCode,
         return;
     }
 
-    new Trie:seen = TrieCreate(), account[InventoryTopAccount];
+    new account[InventoryTopAccount];
     g_InventoryTopAccounts = ArrayCreate(InventoryTopAccount);
+    g_InventoryTopValues = ArrayCreate();
+    g_InventoryTopValuesByAccount = TrieCreate();
     for (new id = 1; id <= MaxClients; id++)
         if (GetPlayerKey(id, account[InventoryAccountKey], charsmax(account[InventoryAccountKey])))
         {
             get_user_name(id, account[InventoryAccountName], charsmax(account[InventoryAccountName]));
-            AddInventoryTopAccount(seen, account);
+            AddInventoryTopAccount(account);
         }
 
     while (SQL_MoreResults(query))
@@ -112,18 +125,17 @@ public OnInventoryTopAccounts(failState, Handle:query, const error[], errorCode,
         SQL_ReadResult(query, 1, account[InventoryAccountName], charsmax(account[InventoryAccountName]));
         if ((equali(account[InventoryAccountKey], "STEAM_", 6) || equali(account[InventoryAccountKey], "VALVE_", 6))
             && contain(account[InventoryAccountKey], ":") >= 0)
-            AddInventoryTopAccount(seen, account);
+            AddInventoryTopAccount(account);
         SQL_NextRow(query);
     }
-    TrieDestroy(seen);
 
     g_InventoryTopOffset = 0;
     set_task(0.1, "ProcessInventoryTopAccounts", TASK_INVENTORY_TOP, .flags = "b");
 }
 
-AddInventoryTopAccount(Trie:seen, const account[InventoryTopAccount])
+AddInventoryTopAccount(const account[InventoryTopAccount])
 {
-    if (TrieSetCell(seen, account[InventoryAccountKey], 1, false))
+    if (TrieSetCell(g_InventoryTopValuesByAccount, account[InventoryAccountKey], 0, false))
         ArrayPushArray(g_InventoryTopAccounts, account);
 }
 
@@ -137,7 +149,11 @@ public ProcessInventoryTopAccounts()
         ArrayGetArray(g_InventoryTopAccounts, g_InventoryTopOffset, account);
         new Float:value = incom_inventory_value(account[InventoryAccountKey], g_InventoryTopPrices, sizeof g_InventoryTopPrices);
         if (value > 0.0)
+        {
+            TrieSetCell(g_InventoryTopValuesByAccount, account[InventoryAccountKey], _:value);
+            ArrayPushCell(g_InventoryTopValues, _:value);
             InsertInventoryTopRow(account, value);
+        }
     }
     if (g_InventoryTopOffset == size)
         FinishInventoryTop(true);
@@ -168,14 +184,19 @@ InsertInventoryTopRow(const account[InventoryTopAccount], Float:value)
 
 FinishInventoryTop(bool:success)
 {
-    new motd[1536];
+    static table[1536], motd[1536];
+    new personal[INVENTORY_TOP_PERSONAL_LIMIT + 1];
     remove_task(TASK_INVENTORY_TOP);
     if (g_InventoryTopAccounts != Invalid_Array)
         ArrayDestroy(g_InventoryTopAccounts);
     g_InventoryTopLoading = false;
 
     if (success)
-        FormatInventoryTop(motd, charsmax(motd));
+    {
+        if (g_InventoryTopCount > 1)
+            SortADTArray(g_InventoryTopValues, Sort_Descending, Sort_Float);
+        FormatInventoryTop(table, charsmax(motd) - charsmax(INVENTORY_TOP_MOTD_HEADER) - INVENTORY_TOP_PERSONAL_LIMIT);
+    }
     for (new id = 1; id <= MaxClients; id++)
     {
         new userid = g_InventoryTopWaiters[id];
@@ -183,10 +204,38 @@ FinishInventoryTop(bool:success)
         if (!userid || !is_user_connected(id) || get_user_userid(id) != userid)
             continue;
         if (success)
+        {
+            FormatInventoryTopPersonal(id, personal, charsmax(personal));
+            formatex(motd, charsmax(motd), "%s%s%s", INVENTORY_TOP_MOTD_HEADER, personal, table);
             show_motd(id, motd, "Топ инвентарей");
+        }
         else
             client_print_color(id, print_team_red, "^4[Статистика]^1 Топ инвентарей временно недоступен.");
     }
+    ClearInventoryTopValues();
+}
+
+FormatInventoryTopPersonal(id, text[], limit)
+{
+    new key[40], Float:value;
+    if (!GetPlayerKey(id, key, charsmax(key))
+        || !TrieGetCell(g_InventoryTopValuesByAccount, key, value) || value <= 0.0)
+    {
+        copy(text, limit, "<p>Ваш инвентарь пока вне рейтинга.</p>");
+        return;
+    }
+
+    new count = ArraySize(g_InventoryTopValues), first = 0, end = count;
+    // The first equal value gives all players with this value the same rank.
+    while (first < end)
+    {
+        new middle = (first + end) / 2;
+        if (Float:ArrayGetCell(g_InventoryTopValues, middle) > value)
+            first = middle + 1;
+        else
+            end = middle;
+    }
+    formatex(text, limit, "<p>Ваше место <b>%d</b> из %d · %.2f жет.</p>", first + 1, count, value);
 }
 
 FormatInventoryTop(motd[], limit)
@@ -198,7 +247,7 @@ FormatInventoryTop(motd[], limit)
     }
 
     new columns[INVENTORY_TOP_SIZE][104], required;
-    new length = copy(motd, limit, "<meta charset=utf-8><body bgcolor=#181c26 text=#e8edf5><table width=100% cellpadding=2><tr bgcolor=#303a50><th>#<th>Имя<th>Открыто кейсов<th>Стоимость, жет.<th>Легендарки<th>Ножи");
+    new length = copy(motd, limit, "<table width=100%><tr bgcolor=#303a50><th>#<th>Имя<th>Кейсы<th>Жетоны<th>Легендарки<th>Ножи");
     for (new i; i < g_InventoryTopCount; i++)
     {
         required += 14 + formatex(columns[i], charsmax(columns[]), "<td>%d<td>%.2f<td>%d<td>%d",
@@ -207,11 +256,13 @@ FormatInventoryTop(motd[], limit)
     }
     // Reserve room for all rows even when nicknames contain HTML-sensitive characters.
     new nameLimit = min(96, max(0, (limit - length - required - 8) / g_InventoryTopCount));
-    new name[97];
+    new name[97], rank = 1;
     for (new i; i < g_InventoryTopCount; i++)
     {
+        if (i > 0 && g_InventoryTopRows[i][InventoryTopValue] != g_InventoryTopRows[i - 1][InventoryTopValue])
+            rank = i + 1;
         EncodeInventoryTopName(g_InventoryTopRows[i][InventoryTopName], name, nameLimit);
-        length += formatex(motd[length], limit - length, "<tr><td>%d<td>%s%s", i + 1, name, columns[i]);
+        length += formatex(motd[length], limit - length, "<tr><td>%d<td>%s%s", rank, name, columns[i]);
     }
     add(motd, limit, "</table>");
 }
@@ -243,8 +294,17 @@ EncodeInventoryTopName(const input[], output[], limit)
     output[length] = 0;
 }
 
+ClearInventoryTopValues()
+{
+    if (g_InventoryTopValues != Invalid_Array)
+        ArrayDestroy(g_InventoryTopValues);
+    if (g_InventoryTopValuesByAccount != Invalid_Trie)
+        TrieDestroy(g_InventoryTopValuesByAccount);
+}
+
 CloseInventoryTop()
 {
+    ClearInventoryTopValues();
     if (g_InventoryTopAccounts != Invalid_Array)
         ArrayDestroy(g_InventoryTopAccounts);
     if (g_InventoryTopDb != Empty_Handle)
