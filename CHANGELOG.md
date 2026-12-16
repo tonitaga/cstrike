@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0]
+
+### Кейсы и инвентарь
+
+- В меню «Статистика» добавлен «Топ инвентарей» с командой `/topinv`. В таблице показаны имя игрока, число открытых кейсов, стоимость скинов в жетонах, легендарные выпадения и ножи. В расчёт входят все копии скинов. Снежинки пересчитываются по серверному курсу.
+
 ## [0.25.0]
 
 ### Карты и игровые режимы

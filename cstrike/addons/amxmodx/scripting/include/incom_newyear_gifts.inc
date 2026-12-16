@@ -272,3 +272,7 @@ stock GiftRollSkin(weapon, rarity)
     new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
     return count ? skins[random_num(0, count - 1)] : -1;
 }
+
+// An inventory valuation uses the same price snapshot for every account.
+native bool:incom_inventory_prices(Float:prices[], count);
+native Float:incom_inventory_value(const key[], const Float:prices[], count);
