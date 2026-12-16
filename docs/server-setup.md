@@ -6,7 +6,7 @@
 2. Запустить `run_server.bat` из корня — он:
    - поднимает FastDL (HFS) и настраивает `sv_downloadurl` в `cstrike/hfs/runtime-fastdl.cfg`;
    - запускает помощник озвучки чата Node.js;
-   - запускает HLDS: `hlds.exe -autoupdate -console -game cstrike -secure -master -noipx +maxplayers 32 +ip 192.168.1.146 +port 27015`;
+   - запускает HLDS на `GAME_PORT=27015` (UDP) и [HLTV](./hltv.md) на `HLTV_PORT=27020` (UDP). Оба порта и `SERVER_IP` указаны в начале `run_server.bat`;
    - при падении HLDS перезапускает его автоматически.
 3. Проверка без запуска: `run_server.bat --check` — проверяет FastDL и настройки TTS.
 
