@@ -2309,18 +2309,43 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
 
 ShowCaseContents(id, type)
 {
-    new url[256], packet[192], address[511];
+    new url[256], packet[192], address[511], owned[(sizeof CASE_ALPHABET + 3) / 5 + 1];
     if (!GetCaseMotdUrl(url, charsmax(url))
         || !BuildCaseContents(type, packet, charsmax(packet))
-        || strlen(url) + strlen(packet) + 48 > charsmax(address))
+        || strlen(url) + strlen(packet) + 48 + sizeof owned > charsmax(address))
     {
         client_print_color(id, print_team_red, "^4[Кейсы]^1 Содержимое кейса временно недоступно.");
         return PLUGIN_HANDLED;
     }
-    formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!contents;%d;%s",
-             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, type, packet);
+    BuildCaseOwnership(id, type, owned);
+    formatex(address, charsmax(address), "%s%ccontentview=4&view=%d#!contents;%d;%s%s%s",
+             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, type, packet,
+             owned[0] ? ";" : "", owned);
     show_motd(id, address, CASE_TYPES[type][CaseName]);
     return PLUGIN_HANDLED;
+}
+
+BuildCaseOwnership(id, type, owned[])
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return;
+    LoadProfile(key, balance, inventory, cases, false);
+
+    // Each URL-safe character describes ownership of five case slots.
+    new written;
+    for (new start; start < sizeof CASE_ALPHABET - 1; start += 5)
+    {
+        new mask;
+        for (new bit; bit < 5 && start + bit < sizeof CASE_ALPHABET - 1; bit++)
+        {
+            new skin = CaseStoredSkin(type, CASE_ALPHABET[start + bit]);
+            if (skin >= 0 && inventory[GiftSkinReplacement(skin)] > 0)
+                mask |= 1 << bit;
+        }
+        owned[written++] = CASE_ALPHABET[mask];
+    }
+    owned[written] = 0;
 }
 
 bool:BuildCaseContents(type, packet[], size)

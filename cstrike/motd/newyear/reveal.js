@@ -90,6 +90,7 @@
     }
     var headingText = heading.textContent;
     var rails = [];
+    var winners = [];
     var sequenceItems = [];
     var fastGroups = [];
     var fast = sequence && sequence[12] === "1";
@@ -133,7 +134,7 @@
             }
         }
     }
-    if (!allowedCards || encoded.length > (sequence ? 50 : 5) || encoded.length !== credits.length || startIndex < 1
+    if (!allowedCards || !encoded.length || encoded.length > (sequence ? 50 : 5) || encoded.length !== credits.length || startIndex < 1
         || targetIndex <= startIndex || spinTime < 1000 || spinTime > 15000) {
         showFallback();
         return;
@@ -161,6 +162,7 @@
                 preload[image].src = imageUrl(image);
             }
         }
+        winners.push(items[targetIndex]);
         if (sequence) sequenceItems.push(items);
         if (!sequence || row === 0 || (fast && row < fastGroups[0].length)) {
             var roller = document.createElement("div");
@@ -437,6 +439,53 @@
         }
     }
 
+    function showOpeningSummary() {
+        var savedItems = [], savedCount = 0, sales = 0, proceeds = 0, featured = null, featuredRank = -1;
+        var ranks = {common: 0, rare: 1, epic: 2, legendary: 3};
+        for (var i = 0; i < winners.length; i++) {
+            var item = winners[i], credit = Number(credits[i]);
+            var rank = item.knife ? 4 : ranks[item.tier];
+            if (rank > featuredRank) {
+                featured = item;
+                featuredRank = rank;
+            }
+            if (credit > 0) {
+                sales++;
+                proceeds += credit;
+                continue;
+            }
+            savedCount++;
+            var index = 0;
+            while (index < savedItems.length && savedItems[index].item !== item) index++;
+            if (index === savedItems.length) savedItems.push({item: item, count: 0});
+            savedItems[index].count++;
+        }
+
+        var summary = document.getElementById("opening-summary");
+        document.getElementById("summary-opened").textContent = "Открыто кейсов · " + winners.length;
+        var collection = document.getElementById("summary-collection");
+        var cards = document.getElementById("summary-cards");
+        document.getElementById("summary-kept").textContent = "В инвентаре · " + savedCount;
+        if (!savedCount) collection.appendChild(text("p", "Все выпавшие скины проданы автоматически."));
+        for (var j = 0; j < savedItems.length; j++) {
+            var entry = savedItems[j];
+            var tile = card(entry.item, true);
+            if (entry.item === featured) tile.className += " summary-featured";
+            if (entry.item.knife) tile.className += " history-knife";
+            if (entry.count > 1) tile.lastChild.textContent += " · ×" + entry.count;
+            cards.appendChild(tile);
+        }
+        var mostRare = document.getElementById("summary-featured");
+        mostRare.className += " " + (featured.knife ? "history-knife" : featured.tier);
+        mostRare.appendChild(text("span", featured.weapon + " · " + featured.name));
+        document.getElementById("summary-credit").textContent = (proceeds ? "+" : "")
+            + String(proceeds).replace(/\B(?=(\d{3})+$)/g, "\u00a0") + (tokens ? " жет." : " снеж.");
+        document.getElementById("summary-sold").textContent = "Продано скинов · " + sales;
+        hide(document.getElementById("reveal-scene"));
+        document.body.className += " contents-mode";
+        show(summary);
+    }
+
     function advance() {
         hide(result);
         result.className = result.className.replace(/\s+(special-result|batch-special|epic|legendary)\b/g, "");
@@ -447,6 +496,8 @@
         } else if (!fast && sequence && ++sequenceIndex < sequenceItems.length) {
             rails[0].items = sequenceItems[sequenceIndex];
             openBox();
+        } else if (winners.length > 1) {
+            showOpeningSummary();
         } else {
             heading.textContent = headingText;
             show(saved);

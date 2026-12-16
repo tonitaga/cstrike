@@ -63,8 +63,12 @@
 
 ### Статистика
 
-`/rank`, `/top15`, `/rankstats`, `/stats`, `/statsme`, `/topstreak`,
-`/mapstreak`, `/stats-case`.
+`/rank`, `/top15`, `/rankstats`, `/stats`, `/statsme`, `/stats-case`.
+
+| Команда | Что показывает |
+|---|---|
+| `/topstreak` | 10 лучших серий убийств по всему серверу за всё время |
+| `/mapstreak` | 10 лучших серий убийств на текущей карте |
 
 ## Админ-команды (консоль/чат)
 

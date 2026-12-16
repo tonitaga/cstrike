@@ -64,10 +64,10 @@
     function layout() {
         var width = document.documentElement.clientWidth || 640;
         var height = document.documentElement.clientHeight || 420;
-        var gap = Math.round(Math.min(24, Math.max(8, width * 0.02)));
-        var cardWidth = Math.round(Math.max(120, Math.min(width * 0.2, 210)));
-        var ringSize = Math.round(Math.max(170,
-            Math.min(height * 0.56, width - 2 * cardWidth - 4 * gap - 2, 440)));
+        var gap = Math.round(Math.min(18, Math.max(4, width * 0.014)));
+        var cardWidth = Math.round(Math.min(width * 0.24, 210));
+        var ringSize = Math.round(Math.max(65,
+            Math.min(height * 0.56, width - 2 * cardWidth - 6 * gap - 16, 440)));
         betCard.style.width = prizeCard.style.width = cardWidth + "px";
         betCard.style.margin = prizeCard.style.margin = "0 " + gap + "px";
         ringBox.style.width = ringBox.style.height = ringSize + "px";
