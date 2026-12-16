@@ -2,7 +2,8 @@
     "use strict";
     var route = location.hash;
     if (route.indexOf("#!contents;") !== 0 && route.indexOf("#!inventory;") !== 0
-        && route.indexOf("#!stats;") !== 0 && route.indexOf("#!history;") !== 0) return;
+        && route.indexOf("#!stats;") !== 0 && route.indexOf("#!history;") !== 0
+        && route.indexOf("#!topinv;") !== 0) return;
 
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var tiers = [
@@ -75,6 +76,123 @@
         page.className = "case-contents";
         heading.textContent = title;
         document.title = title;
+    }
+
+    function decodeRankName(encoded) {
+        var symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        var escaped = "", bytes = [], bits = 0, value = 0;
+        for (var i = 0; i < encoded.length; i++) {
+            value = (value << 6) | symbols.indexOf(encoded.charAt(i));
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                var byte = (value >>> bits) & 255;
+                bytes.push(byte);
+                escaped += "%" + ("0" + byte.toString(16)).slice(-2);
+            }
+        }
+        try {
+            return decodeURIComponent(escaped);
+        } catch (error) {
+            return bytes.map(function (byte) {
+                if (byte >= 192) return String.fromCharCode(byte + 848);
+                if (byte === 168) return "Ё";
+                if (byte === 184) return "ё";
+                return String.fromCharCode(byte);
+            }).join("");
+        }
+    }
+
+    function rankNumber(value) {
+        return value.replace(".", ",").replace(/\B(?=(\d{3})+(?:,|$))/g, "\u00a0");
+    }
+
+    function rankSkin(id) {
+        var cell = element("td", "rank-skin");
+        if (id < 0) {
+            cell.textContent = "—";
+            return cell;
+        }
+        var card = caseCards[id] || archivedCard(id);
+        var label = card.weapon + " · " + card.name;
+        var frame = element("div", "rank-skin-frame " + (card.knife ? "history-knife" : card.tier));
+        var img = element("img", "rank-skin-image");
+        img.alt = "";
+        img.onerror = function () { this.style.display = "none"; };
+        img.src = card.image || "skins/" + id + ".png";
+        frame.appendChild(img);
+        frame.title = label + " — " + (card.knife ? "Легендарный нож" : card.rarity);
+        frame.appendChild(element("span", "rank-skin-name", label));
+        cell.appendChild(frame);
+        return cell;
+    }
+
+    if (route.indexOf("#!topinv;") === 0) {
+        showPage("Топ инвентарей");
+        page.className += " inventory-ranking";
+        nav.style.display = "none";
+        var records = route.slice("#!topinv;".length).split(";");
+        var personal = /^(\d+),(\d+),(\d+\.\d{2})$/.exec(records.shift());
+        var rowPattern = /^(\d+),([0-9a-f]+),(\d+\.\d{2}),([0-9a-f]+),([0-9a-f]+),(-?\d+),([\w-]*)$/i;
+        if (records.pop() !== "" || !personal || records.length > 15 || typeof caseCards === "undefined"
+            || !records.every(function (record) { return rowPattern.test(record); })) {
+            sections.appendChild(element("p", "contents-error", "Снова открой топ инвентарей из меню статистики."));
+            return;
+        }
+
+        var summary = element("div", "rank-summary");
+        var position = element("div", "rank-summary-item");
+        var personalRank = Number(personal[1]);
+        position.appendChild(element("span", "rank-label", "Ваше место"));
+        position.appendChild(element("strong", "rank-summary-value", personalRank ? "№ " + rankNumber(personal[1]) : "Вне рейтинга"));
+        if (personalRank) position.appendChild(element("span", "rank-caption", " из " + rankNumber(personal[2])));
+        var capital = element("div", "rank-summary-item");
+        capital.appendChild(element("span", "rank-label", "Ваш инвентарь"));
+        capital.appendChild(element("strong", "rank-summary-value", rankNumber(personal[3])));
+        capital.appendChild(element("span", "rank-caption", " жет."));
+        summary.appendChild(position);
+        summary.appendChild(capital);
+        sections.appendChild(summary);
+        if (!records.length) {
+            sections.appendChild(element("p", "contents-error", "В рейтинге пока нет игроков со скинами."));
+            return;
+        }
+
+        var tableWrap = element("div", "rank-table-wrap");
+        var table = element("table", "rank-table");
+        var head = element("thead", ""), headRow = element("tr", "");
+        var columns = ["#", "Игрок", "Кейсы", "Капитал, жет.", "Легендарки", "Ножи", "Самый дорогой скин"];
+        var classes = ["rank-place", "rank-player", "rank-cases", "rank-capital", "rank-legendary", "rank-knives", "rank-skin"];
+        for (var ci = 0; ci < columns.length; ci++) {
+            var th = element("th", classes[ci], columns[ci]);
+            th.scope = "col";
+            headRow.appendChild(th);
+        }
+        head.appendChild(headRow);
+        table.appendChild(head);
+
+        var body = element("tbody", "");
+        for (var ri = 0; ri < records.length; ri++) {
+            var entry = rowPattern.exec(records[ri]);
+            var place = Number(entry[1]);
+            var tr = element("tr", (ri % 2 ? "rank-alt " : "") + (place <= 3 ? "rank-podium" : ""));
+            tr.appendChild(element("td", "rank-place", entry[1]));
+            var name = decodeRankName(entry[7]) || "Игрок";
+            var player = element("th", "rank-player", name);
+            player.scope = "row";
+            player.title = name;
+            tr.appendChild(player);
+            tr.appendChild(element("td", "rank-cases", rankNumber(String(parseInt(entry[2], 16)))));
+            tr.appendChild(element("td", "rank-capital", rankNumber(entry[3])));
+            tr.appendChild(element("td", "rank-legendary", rankNumber(String(parseInt(entry[4], 16)))));
+            tr.appendChild(element("td", "rank-knives", rankNumber(String(parseInt(entry[5], 16)))));
+            tr.appendChild(rankSkin(Number(entry[6])));
+            body.appendChild(tr);
+        }
+        table.appendChild(body);
+        tableWrap.appendChild(table);
+        sections.appendChild(tableWrap);
+        return;
     }
 
     if (route.indexOf("#!history;") === 0) {

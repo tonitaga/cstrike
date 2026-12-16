@@ -275,4 +275,4 @@ stock GiftRollSkin(weapon, rarity)
 
 // An inventory valuation uses the same price snapshot for every account.
 native bool:incom_inventory_prices(Float:prices[], count);
-native Float:incom_inventory_value(const key[], const Float:prices[], count);
+native Float:incom_inventory_value(const key[], const Float:prices[], count, &mostValuableSkin = -1);

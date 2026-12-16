@@ -3983,6 +3983,9 @@ public NativeInventoryPrices(plugin, params)
 public Float:NativeInventoryValue(plugin, params)
 {
     new key[40], balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new mostValuableSkin = -1;
+    if (params >= 4)
+        set_param_byref(4, mostValuableSkin);
     if (g_Vault == INVALID_HANDLE || get_param(3) != GIFT_COLLECTION_SIZE)
         return 0.0;
     get_string(1, key, charsmax(key));
@@ -3992,7 +3995,13 @@ public Float:NativeInventoryValue(plugin, params)
     get_array_f(2, prices, sizeof prices);
     for (new skin; skin < sizeof inventory; skin++)
         if (inventory[skin])
+        {
             total += float(inventory[skin]) * prices[skin];
+            if (mostValuableSkin < 0 || prices[skin] > prices[mostValuableSkin])
+                mostValuableSkin = skin;
+        }
+    if (params >= 4 && mostValuableSkin >= 0)
+        set_param_byref(4, mostValuableSkin);
     return total;
 }
 

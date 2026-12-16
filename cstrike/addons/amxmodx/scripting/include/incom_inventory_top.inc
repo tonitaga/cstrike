@@ -6,9 +6,7 @@
 #define INVENTORY_TOP_SIZE 15
 #define INVENTORY_TOP_BATCH 24
 #define TASK_INVENTORY_TOP 19371
-#define INVENTORY_TOP_PERSONAL_LIMIT 105
-
-new const INVENTORY_TOP_MOTD_HEADER[] = "<meta charset=utf-8><body bgcolor=#181c26 text=#e8edf5>";
+new const INVENTORY_TOP_NAME_ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 enum _:InventoryTopAccount
 {
@@ -22,7 +20,8 @@ enum _:InventoryTopRow
     Float:InventoryTopValue,
     InventoryTopCases,
     InventoryTopLegendary,
-    InventoryTopKnives
+    InventoryTopKnives,
+    InventoryTopSkin
 }
 
 new Handle:g_InventoryTopDb = Empty_Handle;
@@ -141,25 +140,26 @@ AddInventoryTopAccount(const account[InventoryTopAccount])
 
 public ProcessInventoryTopAccounts()
 {
-    new account[InventoryTopAccount];
+    new account[InventoryTopAccount], mostValuableSkin;
     new size = ArraySize(g_InventoryTopAccounts);
     new stop = min(size, g_InventoryTopOffset + INVENTORY_TOP_BATCH);
     for (; g_InventoryTopOffset < stop; g_InventoryTopOffset++)
     {
         ArrayGetArray(g_InventoryTopAccounts, g_InventoryTopOffset, account);
-        new Float:value = incom_inventory_value(account[InventoryAccountKey], g_InventoryTopPrices, sizeof g_InventoryTopPrices);
+        mostValuableSkin = -1;
+        new Float:value = incom_inventory_value(account[InventoryAccountKey], g_InventoryTopPrices, sizeof g_InventoryTopPrices, mostValuableSkin);
         if (value > 0.0)
         {
             TrieSetCell(g_InventoryTopValuesByAccount, account[InventoryAccountKey], _:value);
             ArrayPushCell(g_InventoryTopValues, _:value);
-            InsertInventoryTopRow(account, value);
+            InsertInventoryTopRow(account, value, mostValuableSkin);
         }
     }
     if (g_InventoryTopOffset == size)
         FinishInventoryTop(true);
 }
 
-InsertInventoryTopRow(const account[InventoryTopAccount], Float:value)
+InsertInventoryTopRow(const account[InventoryTopAccount], Float:value, mostValuableSkin)
 {
     new place, row[InventoryTopRow], stats[CaseStat];
     while (place < g_InventoryTopCount && value <= g_InventoryTopRows[place][InventoryTopValue])
@@ -173,6 +173,7 @@ InsertInventoryTopRow(const account[InventoryTopAccount], Float:value)
     row[InventoryTopCases] = stats[StatCases];
     row[InventoryTopLegendary] = stats[StatLegendary];
     row[InventoryTopKnives] = stats[StatKnives];
+    row[InventoryTopSkin] = mostValuableSkin;
 
     g_InventoryTopCount = min(g_InventoryTopCount + 1, INVENTORY_TOP_SIZE);
     for (new i = g_InventoryTopCount - 1; i > place; i--)
@@ -184,19 +185,13 @@ InsertInventoryTopRow(const account[InventoryTopAccount], Float:value)
 
 FinishInventoryTop(bool:success)
 {
-    static table[1536], motd[1536];
-    new personal[INVENTORY_TOP_PERSONAL_LIMIT + 1];
     remove_task(TASK_INVENTORY_TOP);
     if (g_InventoryTopAccounts != Invalid_Array)
         ArrayDestroy(g_InventoryTopAccounts);
     g_InventoryTopLoading = false;
 
-    if (success)
-    {
-        if (g_InventoryTopCount > 1)
-            SortADTArray(g_InventoryTopValues, Sort_Descending, Sort_Float);
-        FormatInventoryTop(table, charsmax(motd) - charsmax(INVENTORY_TOP_MOTD_HEADER) - INVENTORY_TOP_PERSONAL_LIMIT);
-    }
+    if (success && g_InventoryTopCount > 1)
+        SortADTArray(g_InventoryTopValues, Sort_Descending, Sort_Float);
     for (new id = 1; id <= MaxClients; id++)
     {
         new userid = g_InventoryTopWaiters[id];
@@ -204,26 +199,19 @@ FinishInventoryTop(bool:success)
         if (!userid || !is_user_connected(id) || get_user_userid(id) != userid)
             continue;
         if (success)
-        {
-            FormatInventoryTopPersonal(id, personal, charsmax(personal));
-            formatex(motd, charsmax(motd), "%s%s%s", INVENTORY_TOP_MOTD_HEADER, personal, table);
-            show_motd(id, motd, "Топ инвентарей");
-        }
+            ShowInventoryTop(id);
         else
             client_print_color(id, print_team_red, "^4[Статистика]^1 Топ инвентарей временно недоступен.");
     }
     ClearInventoryTopValues();
 }
 
-FormatInventoryTopPersonal(id, text[], limit)
+InventoryTopPersonalRank(id, &Float:value)
 {
-    new key[40], Float:value;
+    new key[40];
     if (!GetPlayerKey(id, key, charsmax(key))
         || !TrieGetCell(g_InventoryTopValuesByAccount, key, value) || value <= 0.0)
-    {
-        copy(text, limit, "<p>Ваш инвентарь пока вне рейтинга.</p>");
-        return;
-    }
+        return 0;
 
     new count = ArraySize(g_InventoryTopValues), first = 0, end = count;
     // The first equal value gives all players with this value the same rank.
@@ -235,62 +223,56 @@ FormatInventoryTopPersonal(id, text[], limit)
         else
             end = middle;
     }
-    formatex(text, limit, "<p>Ваше место <b>%d</b> из %d · %.2f жет.</p>", first + 1, count, value);
+    return first + 1;
 }
 
-FormatInventoryTop(motd[], limit)
+ShowInventoryTop(id)
 {
-    if (!g_InventoryTopCount)
-    {
-        copy(motd, limit, "В рейтинге пока нет игроков со скинами.");
+    static address[1536];
+    new url[256], columns[INVENTORY_TOP_SIZE][84], name[4 * ((MAX_NAME_LENGTH + 2) / 3) + 1];
+    new Float:value, length, required, rank = 1;
+    if (!GetCaseStatsUrl(id, url, charsmax(url)))
         return;
-    }
 
-    new columns[INVENTORY_TOP_SIZE][104], required;
-    new length = copy(motd, limit, "<table width=100%><tr bgcolor=#303a50><th>#<th>Имя<th>Кейсы<th>Жетоны<th>Легендарки<th>Ножи");
-    for (new i; i < g_InventoryTopCount; i++)
-    {
-        required += 14 + formatex(columns[i], charsmax(columns[]), "<td>%d<td>%.2f<td>%d<td>%d",
-            g_InventoryTopRows[i][InventoryTopCases], g_InventoryTopRows[i][InventoryTopValue],
-            g_InventoryTopRows[i][InventoryTopLegendary], g_InventoryTopRows[i][InventoryTopKnives]);
-    }
-    // Reserve room for all rows even when nicknames contain HTML-sensitive characters.
-    new nameLimit = min(96, max(0, (limit - length - required - 8) / g_InventoryTopCount));
-    new name[97], rank = 1;
+    new personalRank = InventoryTopPersonalRank(id, value);
+    length = formatex(address, charsmax(address), "%s%cview=%d-%d#!topinv;%d,%d,%.2f;",
+        url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_HistoryView,
+        personalRank, ArraySize(g_InventoryTopValues), value);
     for (new i; i < g_InventoryTopCount; i++)
     {
         if (i > 0 && g_InventoryTopRows[i][InventoryTopValue] != g_InventoryTopRows[i - 1][InventoryTopValue])
             rank = i + 1;
-        EncodeInventoryTopName(g_InventoryTopRows[i][InventoryTopName], name, nameLimit);
-        length += formatex(motd[length], limit - length, "<tr><td>%d<td>%s%s", rank, name, columns[i]);
+        required += 1 + formatex(columns[i], charsmax(columns[]), "%d,%x,%.2f,%x,%x,%d,",
+            rank, g_InventoryTopRows[i][InventoryTopCases], g_InventoryTopRows[i][InventoryTopValue],
+            g_InventoryTopRows[i][InventoryTopLegendary], g_InventoryTopRows[i][InventoryTopKnives], g_InventoryTopRows[i][InventoryTopSkin]);
     }
-    add(motd, limit, "</table>");
+    // Reserve space for every row before adding the nicknames.
+    new nameLimit = min(charsmax(name), (charsmax(address) - length - required) / max(1, g_InventoryTopCount));
+    for (new i; i < g_InventoryTopCount; i++)
+    {
+        EncodeInventoryTopName(g_InventoryTopRows[i][InventoryTopName], name, nameLimit);
+        length += formatex(address[length], charsmax(address) - length, "%s%s;", columns[i], name);
+    }
+    show_motd(id, address, "Топ инвентарей");
 }
 
 EncodeInventoryTopName(const input[], output[], limit)
 {
-    new length;
-    for (new i; input[i] && length < limit; )
+    new bytes = min(strlen(input), limit * 3 / 4), length, bits, value;
+    while (bytes > 0 && (input[bytes] & 192) == 128)
+        bytes--;
+    for (new i; i < bytes; i++)
     {
-        new ch = input[i] & 255;
-        if (ch == '<' || ch == '>' || ch == '&')
+        value = (value << 8) | (input[i] & 255);
+        bits += 8;
+        while (bits >= 6)
         {
-            new size = ch == '&' ? 5 : 4;
-            if (length + size > limit)
-                break;
-            length += copy(output[length], limit - length, ch == '<' ? "&lt;" : ch == '>' ? "&gt;" : "&amp;");
-            i++;
-            continue;
+            bits -= 6;
+            output[length++] = INVENTORY_TOP_NAME_ALPHABET[(value >>> bits) & 63];
         }
-        new end = i + 1;
-        if (ch >= 192)
-            while ((input[end] & 192) == 128)
-                end++;
-        if (length + end - i > limit)
-            break;
-        while (i < end)
-            output[length++] = input[i++];
     }
+    if (bits)
+        output[length++] = INVENTORY_TOP_NAME_ALPHABET[(value << (6 - bits)) & 63];
     output[length] = 0;
 }
 

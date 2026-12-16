@@ -2,6 +2,7 @@
     "use strict";
     if (location.hash.indexOf("#!contents;") === 0) return;
     if (location.hash.indexOf("#!history;") === 0) return;
+    if (location.hash.indexOf("#!topinv;") === 0) return;
     if (location.hash.indexOf("#!upgrade;") === 0) return;
     var openingTime = 500, resultTime = 1500, specialResultTime = 3000, landingTime = 350;
     var heading = document.getElementsByTagName("h1")[0];
