@@ -262,7 +262,7 @@ RefreshBallot(const votes[4], total)
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
             case BALLOT_SHOOTING: copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
         }
-        formatex(label, charsmax(label), "%s d[%d%%]", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
+        formatex(label, charsmax(label), "%s (%d%%)", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
         menu_item_setname(g_Menu, i, label);
     }
 
@@ -447,14 +447,14 @@ GiveArmsWeapon(id, bool:onSpawn)
     new stage = g_Stages[id];
     rg_remove_all_items(id, false);
     g_Granting[id] = true;
-    rg_give_item(id, ARMS_WEAPONS[stage]);
-    if (stage == KNIFE_STAGE)
+    rg_give_item(id, ARMS_WEAPONS[KNIFE_STAGE]);
+    if (stage != KNIFE_STAGE)
     {
-        if (onSpawn)
-            rg_give_item(id, "weapon_flashbang");
-    }
-    else
+        rg_give_item(id, ARMS_WEAPONS[stage]);
         rg_set_user_bpammo(id, g_WeaponIds[stage], 210);
+    }
+    else if (onSpawn)
+        rg_give_item(id, "weapon_flashbang");
     g_Granting[id] = false;
     engclient_cmd(id, ARMS_WEAPONS[stage]);
 }
@@ -519,22 +519,41 @@ public OnDeathMessage()
     new stage = g_Stages[attacker], name[24], classname[32];
     read_data(4, name, charsmax(name));
     formatex(classname, charsmax(classname), "weapon_%s", name);
-    if (get_weaponid(classname) != _:g_WeaponIds[stage])
+    new WeaponIdType:weapon = WeaponIdType:get_weaponid(classname);
+    if (weapon == WEAPON_KNIFE)
+    {
+        if (g_Stages[victim] > 0)
+        {
+            g_Stages[victim]--;
+            g_Kills[victim] = 0;
+        }
+
+        if (stage == KNIFE_STAGE)
+        {
+            new winner[MAX_NAME_LENGTH];
+            get_user_name(attacker, winner, charsmax(winner));
+            FinishMatch(winner, "Гонка вооружений<br>Финальное убийство ножом");
+            return;
+        }
+
+        AdvanceArmsStage(attacker);
+    }
+    else if (stage < KNIFE_STAGE && weapon == g_WeaponIds[stage])
+    {
+        if (++g_Kills[attacker] == KILLS_PER_WEAPON)
+            AdvanceArmsStage(attacker);
+    }
+    else
         return;
 
-    if (stage == KNIFE_STAGE)
-    {
-        new winner[MAX_NAME_LENGTH];
-        get_user_name(attacker, winner, charsmax(winner));
-        FinishMatch(winner, "Гонка вооружений<br>Финальное убийство ножом");
-    }
-    else if (++g_Kills[attacker] == KILLS_PER_WEAPON)
-    {
-        g_Kills[attacker] = 0;
-        g_Stages[attacker]++;
-        RequestFrame("EquipAfterKill", get_user_userid(attacker));
-    }
     g_NextHud = 0.0;
+}
+
+AdvanceArmsStage(id)
+{
+    g_Kills[id] = 0;
+    g_Stages[id]++;
+    RequestFrame("EquipAfterKill", get_user_userid(id));
 }
 
 public EquipAfterKill(userId)
