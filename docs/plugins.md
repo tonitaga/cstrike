@@ -83,6 +83,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_random_health.amxx` | Случайное HP | `amx_incom_random_health_*` |
 | `incom_damage_control.amxx` | Контроль урона + подписка «+УРОН» | `amx_incom_damage_control_*` |
 | `incom_kill_streak_reward.amxx` | Награды за серии убийств | `configs/incom_kill_streak_reward.ini` (серии → предметы/HP) |
+| `incom_flag.amxx` | Захват нейтрального флага в TeamDM | [plugin-incom_flag.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_flag.cfg) |
 | `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | `HealthNade_NadeDrop 0` в [HealthNade.cfg](../cstrike/addons/amxmodx/configs/plugins/HealthNade.cfg) отключает выпадение после смерти |
 | `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES. После смерти игрока «Молотов» нельзя подобрать | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
@@ -112,6 +113,9 @@ BarTime как при разминировании; рядом в HUD вывод
 Раунд продолжается после гибели последнего игрока команды, и игрок может
 возродиться в том же раунде. При выключении TeamDM плагин возвращает
 предыдущее значение, если действует установленное им значение.
+
+Задержка возрождения после смерти в TeamDM задаётся через
+`amx_incom_respawn_time`. По умолчанию она составляет 2 секунды.
 
 В TeamDM деньги игрока показывают текущую серию. За убийство живым
 игроком соперника-человека начисляется $1, при смерти счётчик сбрасывается
