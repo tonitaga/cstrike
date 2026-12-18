@@ -175,6 +175,9 @@ ValveID сохранены в базе общей статистики. Счёт
 курс обмена `incom_exchange_snowflakes 2.0` (см. «Конвертация валют»),
 `incom_newyear_gifts_case_motd_url` (пусто = взять из FastDL),
 эффекты подарков `…_effect_chance 25`, `…_effect_duration 60`,
+мины: `…_mine_cooldown 1`, `…_mine_plant_time 1`, `…_mine_radius 40`,
+штраф `…_mine_penalty 30` (снежинки за гибель на взрыве мины; без снежинок —
+половина штрафом в жетонах),
 задания `incom_newyear_quests_enabled 1`. Полные описания — комментарии в cfg.
 
 ## Cvars жетонов (`configs/incom_tokens.cfg`)

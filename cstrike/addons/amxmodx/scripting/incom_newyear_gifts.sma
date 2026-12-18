@@ -191,7 +191,7 @@ new const RARITY_NAMES[][] = {"Обычный", "Редкий", "Эпическ�
 new g_Vault = INVALID_HANDLE;
 new g_MineVault = INVALID_HANDLE;
 new g_Enable, g_Interval, g_WaveMin, g_WaveMax, g_MinPlayers, g_ActiveMax, g_Lifetime;
-new g_MineCooldown, g_MinePlantTime, g_MineRadius;
+new g_MineCooldown, g_MinePlantTime, g_MineRadius, g_MinePenalty;
 new g_RewardMin, g_RewardMax, g_KillReward, g_KillCooldown, g_CasePrice, g_PalettePrice, g_HeritagePrice;
 new g_DuplicateMultiplierKnife, g_DuplicateMultiplierLegendary, g_DuplicateMultiplierEpic, g_DuplicateMultiplierOther;
 new g_RareChance, g_RareMultiplier, g_GiftCaseChance;
@@ -476,6 +476,7 @@ public plugin_init()
     g_MineCooldown = register_cvar("incom_newyear_gifts_mine_cooldown", "5");
     g_MinePlantTime = register_cvar("incom_newyear_gifts_mine_plant_time", "3");
     g_MineRadius = register_cvar("incom_newyear_gifts_mine_radius", "40");
+    g_MinePenalty = register_cvar("incom_newyear_gifts_mine_penalty", "30");
     g_RewardMin = register_cvar("incom_newyear_gifts_reward_min", "15");
     g_RewardMax = register_cvar("incom_newyear_gifts_reward_max", "21");
     g_RareChance = register_cvar("incom_newyear_gifts_rare_chance", "10");
@@ -1372,6 +1373,7 @@ GiftMineTouch(victim, slot)
             ownerDied = true;
         else
             fragsEarned++;
+        ApplyMinePenalty(target);
         get_user_name(target, victimName, charsmax(victimName));
     }
     RemoveGift(slot);
@@ -1406,6 +1408,36 @@ bool:IsInGiftMineRadius(id, const Float:origin[3], Float:radius)
     for (new axis; axis < 3; axis++)
         closest[axis] = floatclamp(origin[axis], mins[axis], maxs[axis]);
     return get_distance_f(origin, closest) <= radius;
+}
+
+// Everyone killed by a gift mine pays a snowflake fine; without snowflakes the
+// fine halves and is charged in tokens. Balances never go below zero.
+ApplyMinePenalty(id)
+{
+    new penalty = clamp(get_pcvar_num(g_MinePenalty), 0, GIFT_MAX_BALANCE), key[40];
+    if (!penalty || !GetPlayerKey(id, key, charsmax(key)))
+        return;
+
+    new balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    LoadProfile(key, balance, inventory, cases);
+    if (balance > 0)
+    {
+        new take = min(balance, penalty);
+        SaveProfile(key, balance - take, inventory, cases);
+        incom_case_stats_add(id, 0, -take, 0, 0, 0, true);
+        client_print_color(id, print_team_red, "^4[Новый год]^1 Вы взорвались на подарке: штраф ^3-%d снежинок^1.", take);
+        return;
+    }
+
+    new tokens = penalty / 2;
+    if (!tokens || !LibraryExists("incom_currency_admin", LibType_Library))
+        return;
+    new oldBalance, newBalance;
+    if (!incom_tokens_admin_adjust(key, CURRENCY_TAKE, tokens, oldBalance, newBalance))
+        return;
+    incom_case_stats_add(id, 0, 0, -(oldBalance - newBalance), 0, 0, true);
+    client_print_color(id, print_team_red, "^4[Новый год]^1 Вы взорвались на подарке: штраф ^3-%d жетонов^1.",
+        oldBalance - newBalance);
 }
 
 RemoveOwnerMines(id)
