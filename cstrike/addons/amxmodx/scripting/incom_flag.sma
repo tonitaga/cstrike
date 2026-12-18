@@ -432,6 +432,7 @@ DeliverFlag()
     if (!CanPlay())
         return;
     g_Score[team]++;
+    incom_teamdm_record_objective(carrier);
     get_user_name(carrier, name, charsmax(name));
     ScheduleFlagSpawn(g_RespawnDelay);
     new bool:awardEffect = random_num(0, 9999) < floatround(

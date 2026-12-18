@@ -56,7 +56,9 @@ new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
 new bool:g_RestrictedMap, bool:g_HasLayout;
 new bool:g_SupportedMap, bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
-new g_WinnerMotd[768], g_NextMap[32];
+const RESULT_LIMIT = 5;
+new g_Objectives[MAX_PLAYERS + 1], g_ContributedPoints[MAX_PLAYERS + 1];
+new g_WinnerMotd[MAX_MOTD_LENGTH], g_NextMap[32];
 
 public plugin_natives()
 {
@@ -64,6 +66,8 @@ public plugin_natives()
     register_native("incom_teamdm_shooting_vote_active", "NativeVoteActive");
     register_native("incom_teamdm_match_mode", "NativeMatchMode");
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
+    register_native("incom_teamdm_record_objective", "NativeRecordObjective");
+    register_native("incom_teamdm_record_points", "NativeRecordPoints");
     register_native("incom_teamdm_flag_win", "NativeFlagWin");
     register_native("incom_teamdm_points_goal", "NativePointsGoal");
     register_native("incom_teamdm_points_win", "NativePointsWin");
@@ -150,6 +154,23 @@ public NativeMatchMode()
 public NativeFlagGoal()
 {
     return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_FLAG ? g_FlagGoal : 0;
+}
+
+public NativeRecordObjective()
+{
+    new id = get_param(1);
+    if (!IsVoter(id) || g_MatchWon || (g_Mode != TEAMDM_MODE_FLAG && g_Mode != TEAMDM_MODE_POINTS))
+        return 0;
+    return ++g_Objectives[id];
+}
+
+public NativeRecordPoints()
+{
+    new id = get_param(1), units = get_param(2);
+    if (!IsVoter(id) || g_MatchWon || g_Mode != TEAMDM_MODE_POINTS || units <= 0)
+        return 0;
+    g_ContributedPoints[id] += units;
+    return 1;
 }
 
 public NativeFlagWin()
@@ -331,7 +352,9 @@ StartBallot(ballot)
         case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
         case BALLOT_SHOOTING: g_Menu = menu_create("TeamDM: как стреляем?", "SubmitVote");
     }
-    menu_setprop(g_Menu, MPROP_EXIT, MEXIT_NEVER);
+    // A nonzero key mask keeps the menu visible after all vote choices are disabled.
+    menu_setprop(g_Menu, MPROP_EXIT, MEXIT_FORCE);
+    menu_setprop(g_Menu, MPROP_EXITNAME, "Закрыть");
     for (new i; i < ChoiceCount(); i++)
         menu_additem(g_Menu, "-", "", 0, g_MenuCallback);
 
@@ -396,8 +419,8 @@ public SubmitVote(id, menu, item)
         && get_gametime() < g_Deadline)
     {
         g_Votes[id] = item;
+        // Refresh after the client has finished closing the selected menu.
         g_NextMenu = 0.0;
-        UpdateMatch();
     }
     return PLUGIN_HANDLED;
 }
@@ -563,7 +586,7 @@ public client_disconnected(id)
 {
     g_VoteDarkened[id] = false;
     g_Votes[id] = -1;
-    g_Stages[id] = g_Kills[id] = 0;
+    g_Stages[id] = g_Kills[id] = g_Objectives[id] = g_ContributedPoints[id] = 0;
     g_Granting[id] = false;
 }
 
@@ -671,7 +694,7 @@ public OnDeathMessage()
         {
             new winner[MAX_NAME_LENGTH];
             get_user_name(attacker, winner, charsmax(winner));
-            FinishMatch(winner, "Гонка вооружений<br>Финальное убийство ножом");
+            FinishMatch(winner, "Гонка вооружений<br>Финальное убийство ножом", attacker);
             return;
         }
 
@@ -702,19 +725,12 @@ public EquipAfterKill(userId)
         GiveArmsWeapon(id, false);
 }
 
-FinishMatch(const winner[], const details[])
+FinishMatch(const winner[], const details[], winnerId = 0)
 {
     g_MatchWon = true;
     new ignored;
     ExecuteForward(g_ResultForward, ignored);
-    new name[192];
-    copy(name, charsmax(name), winner);
-    replace_all(name, charsmax(name), "&", "&amp;");
-    replace_all(name, charsmax(name), "<", "&lt;");
-    replace_all(name, charsmax(name), ">", "&gt;");
-    formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
-        "<html><head><meta charset=utf-8></head><body bgcolor=#17243a text=#dceafa><center><br><br><h2>Победитель TeamDM</h2><h1><font color=#ffd378>%s</font></h1><hr><p>%s</p></center></body></html>",
-        name, details);
+    BuildWinnerMotd(winner, details, winnerId);
     for (new id = 1; id <= MaxClients; id++)
         if (IsHuman(id))
         {
@@ -722,6 +738,95 @@ FinishMatch(const winner[], const details[])
             show_motd(id, g_WinnerMotd, "Итоги TeamDM");
         }
     set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
+}
+
+BuildWinnerMotd(const winner[], const details[], winnerId)
+{
+    new bool:arms = g_Mode == TEAMDM_MODE_ARMS, bool:points = g_Mode == TEAMDM_MODE_POINTS;
+    new displayed, rawName[MAX_NAME_LENGTH], name[75], metric[32], pointsCell[48];
+    EscapeMotdName(winner, name, charsmax(name));
+    new len = formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
+        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th><th>%s</th>%s</tr>",
+        name, details, arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
+
+    for (new place = 1; place <= RESULT_LIMIT; place++)
+    {
+        new id = FindResultPlayer(displayed, winnerId);
+        if (!id)
+            break;
+
+        displayed |= 1 << (id - 1);
+        get_user_name(id, rawName, charsmax(rawName));
+        EscapeMotdName(rawName, name, charsmax(name));
+        if (arms)
+        {
+            if (id == winnerId || g_Stages[id] == KNIFE_STAGE)
+                formatex(metric, charsmax(metric), "%d/%d", g_Stages[id] + 1, sizeof ARMS_WEAPONS);
+            else
+                formatex(metric, charsmax(metric), "%d/%d (%d/2)", g_Stages[id] + 1, sizeof ARMS_WEAPONS, g_Kills[id]);
+        }
+        else
+            num_to_str(g_Objectives[id], metric, charsmax(metric));
+
+        if (points)
+        {
+            new units = g_ContributedPoints[id], fraction = units % TEAMDM_POINT_PRECISION;
+            if (fraction)
+                formatex(pointsCell, charsmax(pointsCell), "<td>%d,%02d</td>", units / TEAMDM_POINT_PRECISION, fraction);
+            else
+                formatex(pointsCell, charsmax(pointsCell), "<td>%d</td>", units / TEAMDM_POINT_PRECISION);
+        }
+
+        len += formatex(g_WinnerMotd[len], charsmax(g_WinnerMotd) - len, "<tr%s><td>%d</td><td>%s</td><td>%s</td>%s</tr>",
+            place == 1 ? " class=first" : "", place, name, metric, pointsCell);
+    }
+    add(g_WinnerMotd, charsmax(g_WinnerMotd), "</table>");
+}
+
+FindResultPlayer(displayed, winnerId)
+{
+    if (winnerId && !(displayed & (1 << (winnerId - 1))))
+        return winnerId;
+
+    new best, bestValue = -1;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if ((displayed & (1 << (id - 1))) || !IsVoter(id))
+            continue;
+
+        new value = g_Mode == TEAMDM_MODE_ARMS ? g_Stages[id] * KILLS_PER_WEAPON + g_Kills[id] : g_Objectives[id];
+        if (g_Mode == TEAMDM_MODE_POINTS)
+            value = g_ContributedPoints[id];
+        if (value > bestValue || (g_Mode == TEAMDM_MODE_POINTS && value == bestValue && g_Objectives[id] > g_Objectives[best]))
+        {
+            best = id;
+            bestValue = value;
+        }
+    }
+    return best;
+}
+
+EscapeMotdName(const source[], target[], maxlength)
+{
+    new i, len;
+    for (; source[i] && len <= maxlength - 5; i++)
+    {
+        switch (source[i])
+        {
+            case '&': len += copy(target[len], maxlength - len, "&amp;");
+            case '<': len += copy(target[len], maxlength - len, "&lt;");
+            case '>': len += copy(target[len], maxlength - len, "&gt;");
+            default: target[len++] = source[i];
+        }
+    }
+
+    // Drop an incomplete UTF-8 character at the byte limit.
+    while (i > 0 && (source[i] & 0xC0) == 0x80)
+    {
+        i--;
+        len--;
+    }
+    target[len] = 0;
 }
 
 public AdvanceAfterResult()

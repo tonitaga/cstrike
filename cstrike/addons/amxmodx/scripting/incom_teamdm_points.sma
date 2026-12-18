@@ -17,13 +17,15 @@ new const CAPTURE_SOUND[] = "buttons/button9.wav";
 new const LOST_SOUND[] = "buttons/blip2.wav";
 new const TEAM_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
 
-new g_CaptureTime, g_ScoreInterval, g_Award, g_PresenceAward, g_Radius, g_Height;
+new g_CaptureTime, g_CaptureAward, g_PlayerAward, g_PassiveInterval, g_PassiveAward;
+new g_Radius, g_Height;
 new g_Beam, g_Hud, g_CaptureHud, g_RenderPoint, g_ActiveGoal;
 new g_LabelEntities[TEAMDM_POINT_COUNT];
 new Float:g_FlashUntil[TEAMDM_POINT_COUNT];
 new g_Score[3], g_Owner[TEAMDM_POINT_COUNT], g_Attacker[TEAMDM_POINT_COUNT];
 new Float:g_Point[TEAMDM_POINT_COUNT][3], Float:g_Ring[TEAMDM_POINT_COUNT][SEGMENTS][3];
-new Float:g_Progress[TEAMDM_POINT_COUNT], Float:g_NextAward[TEAMDM_POINT_COUNT];
+new Float:g_Progress[TEAMDM_POINT_COUNT], Float:g_NextPassive[TEAMDM_POINT_COUNT];
+new Float:g_NextPlayerAward[TEAMDM_POINT_COUNT][MAX_PLAYERS + 1];
 new Float:g_NextHud, Float:g_LastTick, Float:g_RingRadius;
 
 public plugin_precache()
@@ -38,10 +40,11 @@ public plugin_precache()
 public plugin_init()
 {
     register_plugin("TeamDM Control Points", "1.0", "Tonitaga");
-    g_CaptureTime = register_cvar("incom_points_capture_seconds", "8");
-    g_ScoreInterval = register_cvar("incom_points_score_seconds", "1");
-    g_Award = register_cvar("incom_points_score", "1");
-    g_PresenceAward = register_cvar("incom_points_presence_score", "1");
+    g_CaptureTime = register_cvar("incom_points_capture_seconds", "1");
+    g_CaptureAward = register_cvar("incom_points_capture_score", "1");
+    g_PassiveAward = register_cvar("incom_points_passive_score", "1");
+    g_PassiveInterval = register_cvar("incom_points_passive_seconds", "10");
+    g_PlayerAward = register_cvar("incom_points_player_score", "2");
     g_Radius = register_cvar("incom_points_radius", "72");
     g_Height = register_cvar("incom_points_height", "8");
     g_Hud = CreateHudSyncObj();
@@ -79,26 +82,36 @@ public UpdatePoints()
     new Float:radius = floatclamp(get_pcvar_float(g_Radius), 16.0, 256.0);
     if (radius != g_RingRadius)
         BuildRings(radius);
-    new standing[TEAMDM_POINT_COUNT][3];
-    CountOccupants(standing, radius);
+    new standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3];
+    CountOccupants(standing, occupants, radius);
     new Float:captureTime = floatmax(0.1, get_pcvar_float(g_CaptureTime));
-    new Float:interval = floatmax(TICK, get_pcvar_float(g_ScoreInterval));
-    new award = clamp(get_pcvar_num(g_Award), 1, 1000);
-    new bonus = clamp(get_pcvar_num(g_PresenceAward), 0, 1000);
+    new playerAward = clamp(get_pcvar_num(g_PlayerAward), 0, 1000);
 
-    new captured[3];
+    new captured[3], available[3];
+    available = g_Score;
     for (new point; point < TEAMDM_POINT_COUNT; point++)
     {
         new previousOwner = g_Owner[point];
-        UpdatePoint(point, standing[point], now, elapsed, captureTime, interval, award, bonus);
-        if (previousOwner != g_Owner[point])
+        UpdatePointCapture(point, standing[point], elapsed, captureTime);
+        new owner = g_Owner[point];
+        if (previousOwner != owner)
         {
-            captured[g_Owner[point]] |= 1 << point;
+            captured[owner] |= 1 << point;
+            AwardCapture(owner, occupants[point][owner], standing[point][owner], available);
+            arrayset(g_NextPlayerAward[point], 0, sizeof g_NextPlayerAward[]);
+            g_NextPassive[point] = now + floatmax(TICK, get_pcvar_float(g_PassiveInterval));
             g_FlashUntil[point] = now + 1.0;
             g_NextHud = 0.0;
             if (g_LabelEntities[point] && is_valid_ent(g_LabelEntities[point]))
-                entity_set_float(g_LabelEntities[point], EV_FL_frame, float(g_Owner[point]));
+                entity_set_float(g_LabelEntities[point], EV_FL_frame, float(owner));
         }
+    }
+
+    for (new point; point < TEAMDM_POINT_COUNT; point++)
+    {
+        new owner = g_Owner[point];
+        if (owner)
+            UpdatePointScore(point, occupants[point][owner], now, playerAward);
     }
 
     if (max(g_Score[1], g_Score[2]) >= goal && g_Score[1] != g_Score[2])
@@ -130,7 +143,8 @@ ResetPoints()
     for (new i; i < TEAMDM_POINT_COUNT; i++)
     {
         g_Owner[i] = g_Attacker[i] = 0;
-        g_NextAward[i] = g_Progress[i] = g_FlashUntil[i] = 0.0;
+        g_NextPassive[i] = g_Progress[i] = g_FlashUntil[i] = 0.0;
+        arrayset(g_NextPlayerAward[i], 0, sizeof g_NextPlayerAward[]);
         if (g_LabelEntities[i] && is_valid_ent(g_LabelEntities[i]))
             remove_entity(g_LabelEntities[i]);
         g_LabelEntities[i] = 0;
@@ -213,7 +227,7 @@ AnnounceCaptures(const captured[3])
     }
 }
 
-CountOccupants(standing[TEAMDM_POINT_COUNT][3], Float:radius)
+CountOccupants(standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3], Float:radius)
 {
     new Float:origin[3], Float:center[3], Float:x, Float:y, Float:fraction, team;
     new trace = create_tr2();
@@ -239,13 +253,16 @@ CountOccupants(standing[TEAMDM_POINT_COUNT][3], Float:radius)
             engfunc(EngFunc_TraceLine, origin, center, IGNORE_MONSTERS, id, trace);
             get_tr2(trace, TR_flFraction, fraction);
             if (fraction >= 1.0 && !get_tr2(trace, TR_StartSolid))
+            {
                 standing[point][team]++;
+                occupants[point][team] |= 1 << (id - 1);
+            }
         }
     }
     free_tr2(trace);
 }
 
-UpdatePoint(point, const standing[3], Float:now, Float:elapsed, Float:captureTime, Float:interval, award, bonus)
+UpdatePointCapture(point, const standing[3], Float:elapsed, Float:captureTime)
 {
     new bool:contested = standing[1] > 0 && standing[2] > 0;
     new team = standing[1] ? 1 : (standing[2] ? 2 : 0);
@@ -255,6 +272,7 @@ UpdatePoint(point, const standing[3], Float:now, Float:elapsed, Float:captureTim
         {
             g_Attacker[point] = team;
             g_Progress[point] = 0.0;
+            return;
         }
 
         if (team && team != g_Owner[point])
@@ -264,19 +282,83 @@ UpdatePoint(point, const standing[3], Float:now, Float:elapsed, Float:captureTim
             {
                 g_Owner[point] = team;
                 g_Progress[point] = 0.0;
-                g_NextAward[point] = now + interval;
             }
         }
     }
 
+}
+
+AwardCapture(owner, players, playerCount, available[3])
+{
+    new enemy = 3 - owner;
+    // Simultaneous captures draw from the balances at the start of the tick.
+    new award = min(available[enemy], clamp(get_pcvar_num(g_CaptureAward), 0, 1000));
+    available[enemy] -= award;
+    g_Score[enemy] -= award;
+    g_Score[owner] += award;
+    for (new id = 1; id <= MaxClients; id++)
+        if (players & (1 << (id - 1)))
+            incom_teamdm_record_objective(id);
+    RecordPointShares(players, playerCount, award);
+}
+
+UpdatePointScore(point, players, Float:now, playerAward)
+{
     new owner = g_Owner[point];
-    if (owner && now >= g_NextAward[point])
+    new Float:passiveInterval = floatmax(TICK, get_pcvar_float(g_PassiveInterval));
+    new passiveTicks = ConsumePointTicks(now, passiveInterval, g_NextPassive[point]);
+    g_Score[owner] += passiveTicks * clamp(get_pcvar_num(g_PassiveAward), 0, 1000);
+
+    for (new id = 1; id <= MaxClients; id++)
     {
-        // Preserve the scoring cadence when a server frame passes the deadline.
-        new intervals = 1 + floatround((now - g_NextAward[point]) / interval, floatround_floor);
-        g_Score[owner] += award * intervals + (contested ? 0 : standing[owner] * bonus);
-        g_NextAward[point] += float(intervals) * interval;
+        if (!(players & (1 << (id - 1))))
+        {
+            g_NextPlayerAward[point][id] = 0.0;
+            continue;
+        }
+        if (!g_NextPlayerAward[point][id])
+            g_NextPlayerAward[point][id] = now + 1.0;
+
+        new activeAward = playerAward * ConsumePointTicks(now, 1.0, g_NextPlayerAward[point][id]);
+        if (activeAward)
+        {
+            g_Score[owner] += activeAward;
+            incom_teamdm_record_points(id, activeAward * TEAMDM_POINT_PRECISION);
+        }
     }
+}
+
+public client_disconnected(id)
+{
+    for (new point; point < TEAMDM_POINT_COUNT; point++)
+        g_NextPlayerAward[point][id] = 0.0;
+}
+
+ConsumePointTicks(Float:now, Float:interval, &Float:deadline)
+{
+    if (now < deadline)
+        return 0;
+
+    // Preserve the scoring cadence when a server frame passes the deadline.
+    new ticks = 1 + floatround((now - deadline) / interval, floatround_floor);
+    deadline += float(ticks) * interval;
+    return ticks;
+}
+
+RecordPointShares(players, playerCount, points)
+{
+    if (!playerCount || !points)
+        return;
+
+    // Credit shared team points once, dividing them between the players in the zone.
+    new total = points * TEAMDM_POINT_PRECISION;
+    new share = total / playerCount, remainder = total % playerCount;
+    for (new id = 1; id <= MaxClients; id++)
+        if (players & (1 << (id - 1)))
+        {
+            incom_teamdm_record_points(id, share + (remainder > 0 ? 1 : 0));
+            remainder--;
+        }
 }
 
 ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime)
