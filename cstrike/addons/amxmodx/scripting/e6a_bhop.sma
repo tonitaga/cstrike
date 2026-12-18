@@ -14,6 +14,7 @@ new amx_e6a_bhop_timer;
 new amx_e6a_bhop_music;
 new Float:amx_e6a_bhop_speed_multiplier;
 new bool:g_bBhopActive;
+new bool:g_FallbackMusic[MAX_PLAYERS + 1];
 
 public plugin_precache() 
 {
@@ -27,7 +28,8 @@ public plugin_natives()
 
 public FilterMusicNative(const name[], index, trap)
 {
-    return !trap && equal(name, "incom_music_wave_active") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+    return !trap && (equal(name, "incom_music_wave_active") || equal(name, "incom_music_play_event")
+        || equal(name, "incom_music_stop_event")) ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 public plugin_init()
@@ -40,16 +42,11 @@ public plugin_init()
 
 public plugin_cfg()
 {
-    bind_pcvar_num(
-        create_cvar(
-            "amx_e6a_bhop_enable", "1",
-            .has_min = true, .min_val = 0.0,
-            .has_max = true, .max_val = 1.0,
-            .description = "0 - Плагин отключен^n\
-                            1 - Плагин включен"
-        ),
-        amx_e6a_bhop_enable
-    );
+    new enabled = create_cvar("amx_e6a_bhop_enable", "1",
+        .has_min = true, .min_val = 0.0, .has_max = true, .max_val = 1.0,
+        .description = "0 - Плагин отключен^n1 - Плагин включен");
+    bind_pcvar_num(enabled, amx_e6a_bhop_enable);
+    hook_cvar_change(enabled, "OnBhopEnabledChanged");
 
     bind_pcvar_num(
         create_cvar(
@@ -117,9 +114,7 @@ public ActivateBhopMode()
     {
         g_bBhopActive = true;
         if (amx_e6a_bhop_music)
-        {
-            play_bhop_music_for_all();
-        }
+            StartBhopMusic();
         client_print(0, print_center, "%L", LANG_PLAYER, "E6A_BHOP_START");
         
         set_task(float(amx_e6a_bhop_timer), "DisableBhopTimer", TASK_BHOP);
@@ -132,21 +127,15 @@ public ActivateBhopMode()
 
 public DisableBhopTimer()
 {
-    g_bBhopActive = false;
-    
+    StopBhopMode();
+
     if (amx_e6a_bhop_enable && amx_e6a_bhop_timer > 0)
         set_task(float(amx_e6a_bhop_timer), "ActivateBhopMode", TASK_BHOP);
 }
 
 public OnPlayerJump(id)
 {
-    if (!amx_e6a_bhop_enable)
-    {
-        g_bBhopActive = false;
-        return HC_CONTINUE;
-    }
-
-    if (!g_bBhopActive)
+    if (!amx_e6a_bhop_enable || !g_bBhopActive)
         return HC_CONTINUE;
         
     if (!is_user_alive(id))
@@ -168,13 +157,53 @@ public OnPlayerJump(id)
     return HC_CONTINUE;
 }
 
-public play_bhop_music_for_all()
+public OnBhopEnabledChanged(cvar, const oldValue[], const newValue[])
 {
-    new players[32], num;
-    get_players(players, num, "ch");
-    
-    for (new i = 0; i < num; i++)
+    if (!str_to_num(newValue))
+        StopBhopMode();
+}
+
+public plugin_pause()
+{
+    StopBhopMode();
+}
+
+public client_disconnected(id)
+{
+    g_FallbackMusic[id] = false;
+}
+
+StartBhopMusic()
+{
+    if (LibraryExists("incom_music", LibType_Library))
     {
-        client_cmd(players[i], "mp3 play sound/%s", BHOP_MUSIC);
+        incom_music_play_event(BHOP_MUSIC);
+        return;
+    }
+
+    new players[MAX_PLAYERS], count;
+    get_players(players, count, "ch");
+    for (new i; i < count; i++)
+    {
+        new id = players[i];
+        g_FallbackMusic[id] = true;
+        client_cmd(id, "mp3 play sound/%s", BHOP_MUSIC);
+    }
+}
+
+StopBhopMode()
+{
+    if (!g_bBhopActive)
+        return;
+
+    g_bBhopActive = false;
+    if (LibraryExists("incom_music", LibType_Library))
+        incom_music_stop_event();
+
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (g_FallbackMusic[id] && is_user_connected(id))
+            client_cmd(id, "mp3 stop");
+        g_FallbackMusic[id] = false;
     }
 }
