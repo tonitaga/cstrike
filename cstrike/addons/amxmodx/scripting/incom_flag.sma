@@ -14,8 +14,9 @@ new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
 new const SPAWN_CLASS[][] = {"", "info_player_deathmatch", "info_player_start"};
 new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
 const DEPOT_SEGMENTS = 16;
-new const DEPOT_BORDER_COLOR[] = {155, 195, 235};
-new const DEPOT_WALL_COLOR[] = {35, 75, 145};
+// Delivery zones use the same team colors as the capture point rings.
+new const DEPOT_BORDER[3][3] = {{155, 195, 235}, {255, 65, 65}, {60, 170, 255}};
+new const DEPOT_WALL[3][3] = {{35, 75, 145}, {145, 35, 35}, {35, 75, 145}};
 new const Float:FLAG_BASE_OFFSET = 13.71;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
@@ -198,6 +199,8 @@ public UpdateFlag()
         for (new id = 1; id <= MaxClients; id++)
             if (IsParticipant(id))
                 ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d", g_Score[1], g_Score[2], incom_teamdm_flag_goal());
+        // Both delivery zones stay visible to everyone for the whole mode.
+        DrawDepots();
     }
     if (now < g_FlagReady)
         return;
@@ -319,7 +322,16 @@ BuildDepotRings(Float:radius)
     g_RingRadius = radius;
 }
 
-DrawDepotCylinder(id, team, Float:radius)
+DrawDepots()
+{
+    new Float:radius = DepotRadius();
+    if (radius != g_RingRadius)
+        BuildDepotRings(radius);
+    DrawDepotCylinder(1, radius);
+    DrawDepotCylinder(2, radius);
+}
+
+DrawDepotCylinder(team, Float:radius)
 {
     if (radius != g_RingRadius)
         BuildDepotRings(radius);
@@ -328,16 +340,21 @@ DrawDepotCylinder(id, team, Float:radius)
     for (new i; i < DEPOT_SEGMENTS; i++)
     {
         new next = (i + 1) % DEPOT_SEGMENTS;
-        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, DEPOT_BORDER_COLOR, 175);
-        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], height, height, DEPOT_BORDER_COLOR, 145);
+        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, team, true, 175);
+        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], height, height, team, true, 145);
         if (i % 2 == 0)
-            DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][i], 0.0, height, DEPOT_WALL_COLOR, 190);
+            DrawDepotBeam(g_Ring[team][i], g_Ring[team][i], 0.0, height, team, false, 190);
     }
 }
 
-DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[3], brightness)
+DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, team, bool:border, brightness)
 {
-    message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
+    // Broadcast through the PVS so every nearby player sees the zone at once.
+    new Float:visibilityOrigin[3];
+    for (new axis; axis < 3; axis++)
+        visibilityOrigin[axis] = g_Depot[team][axis];
+    visibilityOrigin[2] += 36.0;
+    engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, visibilityOrigin, 0);
     write_byte(TE_BEAMPOINTS);
     engfunc(EngFunc_WriteCoord, start[0]);
     engfunc(EngFunc_WriteCoord, start[1]);
@@ -351,9 +368,9 @@ DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, F
     write_byte(6);
     write_byte(16);
     write_byte(0);
-    write_byte(color[0]);
-    write_byte(color[1]);
-    write_byte(color[2]);
+    write_byte(border ? DEPOT_BORDER[team][0] : DEPOT_WALL[team][0]);
+    write_byte(border ? DEPOT_BORDER[team][1] : DEPOT_WALL[team][1]);
+    write_byte(border ? DEPOT_BORDER[team][2] : DEPOT_WALL[team][2]);
     write_byte(brightness);
     write_byte(0);
     message_end();
@@ -382,8 +399,6 @@ UpdateCarrier(Float:now, bool:refresh)
     new Float:radius = DepotRadius(), Float:duration = floatclamp(get_pcvar_float(g_Duration), 0.1, 60.0);
     entity_get_vector(id, EV_VEC_origin, point);
     new bool:inDepot = IsInDepot(point, team, radius);
-    if (refresh)
-        DrawDepotCylinder(id, team, radius);
 
     if (!inDepot || !(entity_get_int(id, EV_INT_button) & IN_USE))
         StopFlagHold(id, g_HoldStarted);
@@ -398,7 +413,7 @@ UpdateCarrier(Float:now, bool:refresh)
         return;
     set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
-        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в синюю зону на своём спавне");
+        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в зону на своём спавне");
     else
         ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы доставить флаг");
 }
