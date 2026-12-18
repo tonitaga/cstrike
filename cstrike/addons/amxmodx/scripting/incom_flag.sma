@@ -7,14 +7,15 @@
 
 new const FLAG_MODEL[] = "models/incom/teamdm_flag.mdl";
 new const FLAG_SPAWN_SOUND[] = "buttons/bell1.wav";
+new const FLAG_CAPTURE_SOUND[] = "plats/elevbell1.wav";
 new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
 new const SPAWN_CLASS[][] = {"", "info_player_deathmatch", "info_player_start"};
 new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
-const DEPOT_SEGMENTS = 24;
+const DEPOT_SEGMENTS = 16;
 new const Float:FLAG_BASE_OFFSET = 26.0;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
-new g_DepotRadius, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
+new g_DepotRadius, g_DepotDiameter, g_DepotHeight, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
 new g_AnnouncementHud;
 new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Flag, g_Carrier, g_CarrierTeam, g_Glow, g_ScoreHud, g_CarrierHud;
@@ -30,6 +31,7 @@ public plugin_precache()
 {
     precache_model(FLAG_MODEL);
     precache_sound(FLAG_SPAWN_SOUND);
+    precache_sound(FLAG_CAPTURE_SOUND);
     g_Glow = precache_model(DEPOT_SPRITE);
 }
 
@@ -41,6 +43,8 @@ public plugin_init()
     g_Reward = register_cvar("incom_flag_team_tokens", "25");
     g_MinPlayers = register_cvar("incom_flag_min_players", "2");
     g_DepotRadius = register_cvar("incom_flag_depot_radius", "60");
+    g_DepotDiameter = register_cvar("incom_flag_depot_diameter", "0");
+    g_DepotHeight = register_cvar("incom_flag_depot_height", "8");
     g_RespawnDelay = register_cvar("incom_flag_respawn_seconds", "15");
     g_ReturnDelay = register_cvar("incom_flag_return_seconds", "3");
     g_EffectChance = register_cvar("incom_flag_effect_chance", "10");
@@ -251,7 +255,10 @@ bool:CanReachFlag(id, const Float:flag[3], trace)
 
 Float:DepotRadius()
 {
-    return floatclamp(get_pcvar_float(g_DepotRadius), 32.0, 512.0);
+    new Float:diameter = get_pcvar_float(g_DepotDiameter);
+    // Keep existing map configs working when they only specify the old radius.
+    new Float:radius = diameter > 0.0 ? diameter * 0.5 : get_pcvar_float(g_DepotRadius);
+    return floatclamp(radius, 8.0, 512.0);
 }
 
 bool:IsInDepot(const Float:point[3], team, Float:radius)
@@ -284,32 +291,44 @@ BuildDepotRings(Float:radius)
     g_RingRadius = radius;
 }
 
-DrawDepotRing(id, team, Float:radius)
+DrawDepotCylinder(id, team, Float:radius)
 {
     if (radius != g_RingRadius)
         BuildDepotRings(radius);
+
+    new Float:height = floatclamp(get_pcvar_float(g_DepotHeight), 1.0, 128.0);
     for (new i; i < DEPOT_SEGMENTS; i++)
     {
         new next = (i + 1) % DEPOT_SEGMENTS;
-        message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
-        write_byte(TE_BEAMPOINTS);
-        for (new axis; axis < 3; axis++)
-            engfunc(EngFunc_WriteCoord, g_Ring[team][i][axis]);
-        for (new axis; axis < 3; axis++)
-            engfunc(EngFunc_WriteCoord, g_Ring[team][next][axis]);
-        write_short(g_Glow);
-        write_byte(0);
-        write_byte(0);
-        write_byte(6);
-        write_byte(16);
-        write_byte(0);
-        write_byte(255);
-        write_byte(200);
-        write_byte(32);
-        write_byte(255);
-        write_byte(0);
-        message_end();
+        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, 255);
+        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], height, height, 220);
+        if (i % 2 == 0)
+            DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][i], 0.0, height, 180);
     }
+}
+
+DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, brightness)
+{
+    message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
+    write_byte(TE_BEAMPOINTS);
+    engfunc(EngFunc_WriteCoord, start[0]);
+    engfunc(EngFunc_WriteCoord, start[1]);
+    engfunc(EngFunc_WriteCoord, start[2] + startHeight);
+    engfunc(EngFunc_WriteCoord, end[0]);
+    engfunc(EngFunc_WriteCoord, end[1]);
+    engfunc(EngFunc_WriteCoord, end[2] + endHeight);
+    write_short(g_Glow);
+    write_byte(0);
+    write_byte(0);
+    write_byte(6);
+    write_byte(16);
+    write_byte(0);
+    write_byte(255);
+    write_byte(200);
+    write_byte(32);
+    write_byte(brightness);
+    write_byte(0);
+    message_end();
 }
 
 StartFlagHold(id, Float:now, Float:duration, &Float:started)
@@ -336,7 +355,7 @@ UpdateCarrier(Float:now, bool:refresh)
     entity_get_vector(id, EV_VEC_origin, point);
     new bool:inDepot = IsInDepot(point, team, radius);
     if (refresh)
-        DrawDepotRing(id, team, radius);
+        DrawDepotCylinder(id, team, radius);
 
     if (!inDepot || !(entity_get_int(id, EV_INT_button) & IN_USE))
         StopFlagHold(id, g_HoldStarted);
@@ -400,7 +419,10 @@ DeliverFlag()
         floatclamp(get_pcvar_float(g_EffectChance), 0.0, 100.0) * 100.0);
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (!IsParticipant(id) || get_user_team(id) != team)
+        if (!IsParticipant(id))
+            continue;
+        client_cmd(id, "spk ^"%s^"", FLAG_CAPTURE_SOUND);
+        if (get_user_team(id) != team)
             continue;
         if (amount)
         {
