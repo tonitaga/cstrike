@@ -5,7 +5,7 @@
 #include <incom_tokens>
 #include <incom_newyear_gifts>
 
-new const FLAG_MODEL[] = "models/incom/teamdm_flag.mdl";
+new const FLAG_MODEL[] = "models/incom/teamdm_flag_72.mdl";
 new const FLAG_SPAWN_SOUND[] = "buttons/bell1.wav";
 new const FLAG_CAPTURE_SOUND[] = "plats/elevbell1.wav";
 new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
@@ -14,7 +14,7 @@ new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
 const DEPOT_SEGMENTS = 16;
 new const DEPOT_BORDER_COLOR[] = {155, 195, 235};
 new const DEPOT_WALL_COLOR[] = {35, 75, 145};
-new const Float:FLAG_BASE_OFFSET = 26.0;
+new const Float:FLAG_BASE_OFFSET = 13.71;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
 new g_DepotRadius, g_DepotDiameter, g_DepotHeight, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
@@ -213,6 +213,7 @@ FindCarrier(Float:now, bool:refresh)
     new Float:duration = floatclamp(get_pcvar_float(g_PickupDuration), 0.1, 60.0);
     new trace = create_tr2();
     entity_get_vector(g_Flag, EV_VEC_origin, flag);
+    flag[2] += 26.0 - FLAG_BASE_OFFSET;
     for (new id = 1; id <= MaxClients; id++)
     {
         if (!CanReachFlag(id, flag, trace))
