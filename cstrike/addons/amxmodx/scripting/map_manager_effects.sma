@@ -40,6 +40,8 @@ enum {
 
 new g_pCvars[Cvars];
 new bool:g_bBlockChat;
+new bool:g_bTeamDmResult;
+new bool:g_bVoteFade;
 new bool:g_bFreezeTimeChanged;
 new bool:g_bFreezeFlagsChanged;
 new HamHook:g_hHamSpawn;
@@ -92,7 +94,7 @@ public player_spawn_post(id)
     if(g_bFreezeFlagsChanged) {
         set_pev(id, pev_flags, pev(id, pev_flags) | FL_FROZEN);
     }
-    if(get_num(BLACK_SCREEN)) {
+    if(g_bVoteFade) {
         set_black_screenfade(1);
     }
 }
@@ -110,7 +112,8 @@ public mapm_countdown(type, time)
 }
 public mapm_prepare_votelist(type)
 {
-    if(get_num(BLACK_SCREEN)) {
+    if(get_num(BLACK_SCREEN) && !g_bTeamDmResult) {
+        g_bVoteFade = true;
         set_black_screenfade(2);
         set_task(1.0, "set_full_black", TASK_FULLBLACK);
     }
@@ -142,12 +145,22 @@ public mapm_vote_canceled(type)
 {
     disable_effects();
 }
+public incom_teamdm_match_won()
+{
+    g_bTeamDmResult = true;
+    clear_vote_fade();
+}
+clear_vote_fade()
+{
+    if(!g_bVoteFade) return;
+
+    g_bVoteFade = false;
+    remove_task(TASK_FULLBLACK);
+    set_black_screenfade(0);
+}
 disable_effects()
 {
-    if(get_num(BLACK_SCREEN)) {
-        remove_task(TASK_FULLBLACK);
-        set_black_screenfade(0);
-    }
+    clear_vote_fade();
     if(get_num(BLOCK_CHAT)) {
         g_bBlockChat = false;
     }

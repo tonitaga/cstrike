@@ -2,450 +2,643 @@
 #include <fakemeta>
 #include <map_manager>
 #include <reapi>
+#include <incom_teamdm_shooting>
 
-new const COUNTDOWN_SOUNDS[][] =
+enum _:Ballot
 {
-    "sound/fvox/one.wav", "sound/fvox/two.wav", "sound/fvox/three.wav",
-    "sound/fvox/four.wav", "sound/fvox/five.wav"
+    BALLOT_NONE,
+    BALLOT_MODE,
+    BALLOT_FLAGS,
+    BALLOT_SHOOTING
 };
 
-const NO_VOTE = -1;
-const TASK_SHOOTING_VOTE = 14931;
+new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений"};
+new const FLAG_GOALS[] = {10, 15, 20, 30};
+new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
+new const ARMS_WEAPONS[][] =
+{
+    "weapon_glock18", "weapon_usp", "weapon_p228", "weapon_deagle", "weapon_fiveseven", "weapon_elite",
+    "weapon_mac10", "weapon_tmp", "weapon_mp5navy", "weapon_ump45", "weapon_p90",
+    "weapon_m3", "weapon_xm1014",
+    "weapon_galil", "weapon_famas", "weapon_ak47", "weapon_m4a1", "weapon_sg552", "weapon_aug",
+    "weapon_m249", "weapon_scout", "weapon_sg550", "weapon_g3sg1", "weapon_awp", "weapon_knife"
+};
+new const ARMS_LABELS[][] =
+{
+    "Glock", "USP", "P228", "Desert Eagle", "Five-SeveN", "Dual Elites",
+    "MAC-10", "TMP", "MP5", "UMP45", "P90", "M3", "XM1014",
+    "Galil", "FAMAS", "AK-47", "M4A1", "SG 552", "AUG", "M249",
+    "Scout", "SG 550", "G3SG1", "AWP", "Нож"
+};
+
+const KILLS_PER_WEAPON = 2;
+const KNIFE_STAGE = sizeof ARMS_WEAPONS - 1;
+const RESULT_SECONDS = 7;
+const TASK_NEXT_MAP = 28160;
 const FADE_STAY_OUT = 4;
-const Float:FIRST_VOTE_JOIN_GRACE = 10.0;
 
-enum _:VoteChoice
-{
-    VOTE_ANY,
-    VOTE_HEAD,
-    VOTE_CHOICE_COUNT
-};
-
-new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteInterval, g_ScreenFade;
-new g_FirstVoteDelay, g_FirstVotePlayers;
-new Float:g_FirstVoteSince, Float:g_FirstVoteJoinReadyAt;
-new g_Menu = -1, g_LastCountdown, g_Percent[VOTE_CHOICE_COUNT];
-new Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextVote;
-new g_Votes[MAX_PLAYERS + 1];
-new bool:g_Presented[MAX_PLAYERS + 1], bool:g_Darkened[MAX_PLAYERS + 1];
-new bool:g_HeadsOnly;
-new g_MapName[64];
-new bool:g_MapBlocked;
+new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_Hud, g_ResultForward;
+new g_ScreenFade;
+new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
+new g_Mode, g_SelectedMode, g_FlagGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
+new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
+new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
+new bool:g_SupportedMap, bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
+new Float:g_ReadyAt, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
+new g_WinnerMotd[768], g_NextMap[32];
 
 public plugin_natives()
 {
     register_library("incom_teamdm_shooting");
-    register_native("incom_teamdm_shooting_vote_active", "NativeShootingVoteActive");
-}
-
-public NativeShootingVoteActive(plugin, params)
-{
-    return IsShootingVoteActive();
-}
-
-public plugin_precache()
-{
-    for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
-        precache_generic(COUNTDOWN_SOUNDS[i]);
+    register_native("incom_teamdm_shooting_vote_active", "NativeVoteActive");
+    register_native("incom_teamdm_match_mode", "NativeMatchMode");
+    register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
+    register_native("incom_teamdm_flag_win", "NativeFlagWin");
 }
 
 public plugin_init()
 {
-    register_plugin("INCOM TeamDM Shooting Vote", "1.0", "Tonitaga");
+    register_plugin("INCOM TeamDM Match", "2.0", "Tonitaga");
     g_VoteTime = register_cvar("amx_incom_teamdm_vote_time", "10");
-    g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "2");
-    g_FirstVoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
-    g_VoteInterval = register_cvar("amx_incom_teamdm_vote_interval", "10");
+    g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
+    g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
+    g_Hud = CreateHudSyncObj();
     g_ScreenFade = get_user_msgid("ScreenFade");
-    RegisterHookChain(RG_CBasePlayer_TraceAttack, "OnPlayerTraceAttack");
-    RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
+    register_message(g_ScreenFade, "KeepVoteScreenDark");
+    g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
+    g_MenuCallback = menu_makecallback("AllowVoteItem");
+    register_event("DeathMsg", "OnDeathMessage", "a");
     register_forward(FM_CmdStart, "OnPlayerCommand");
+    RegisterHookChain(RG_CSGameRules_RestartRound, "OnRoundRestart");
+    RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
+    RegisterHookChain(RG_CBasePlayer_TraceAttack, "OnPlayerTraceAttack");
+    RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnPlayerTakeDamage");
+    RegisterHookChain(RG_CSGameRules_CanHavePlayerItem, "OnAcquireItem");
+    RegisterHookChain(RG_CBasePlayer_AddPlayerItem, "OnAcquireItem");
+    RegisterHookChain(RG_CBasePlayer_GiveShield, "OnGiveShield");
+    RegisterHookChain(RG_CBasePlayer_GiveAmmo, "OnGiveAmmo");
+    RegisterHookChain(RG_BuyWeaponByWeaponID, "OnBuyWeapon");
+    RegisterHookChain(RG_BuyItem, "OnBuyEquipment");
+    RegisterHookChain(RG_CBasePlayer_DropPlayerItem, "OnDropItem");
+    register_clcmd("drop", "OnDropCommand");
 }
 
 public plugin_cfg()
 {
-    get_mapname(g_MapName, charsmax(g_MapName));
-    register_srvcmd("amx_incom_teamdm_vote_block_map", "BlockShootingVoteMap");
+    new map[32];
+    get_mapname(map, charsmax(map));
+    g_SupportedMap = !equali(map, "de_", 3) && !equali(map, "cs_", 3);
+    g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
+    if (!g_SupportedMap || !g_TeamDm)
+        return;
+
+    for (new i; i < sizeof ARMS_WEAPONS; i++)
+        g_WeaponIds[i] = WeaponIdType:get_weaponid(ARMS_WEAPONS[i]);
+    set_task(0.2, "UpdateMatch", .flags = "b");
 }
 
-public BlockShootingVoteMap()
+public NativeVoteActive()
 {
-    new part[64];
-    read_argv(1, part, charsmax(part));
-    trim(part);
-    if (!part[0] || containi(g_MapName, part) < 0)
-        return;
-
-    g_MapBlocked = true;
-    remove_task(TASK_SHOOTING_VOTE);
-    CloseShootingVote();
+    return g_Menu != -1;
 }
 
-public OnConfigsExecuted()
+public NativeMatchMode()
 {
-    if (g_MapBlocked)
-        return;
-    g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
-    if (!g_TeamDm)
-        return;
-    hook_cvar_change(g_TeamDm, "OnTeamDmChanged");
-    if (get_pcvar_num(g_TeamDm))
-        set_task(0.2, "CheckShootingVote", TASK_SHOOTING_VOTE, .flags = "b");
+    if (!TeamDmEnabled() || g_MatchWon)
+        return TEAMDM_MODE_PENDING;
+    return g_SupportedMap ? g_Mode : TEAMDM_MODE_PLAIN;
 }
 
-public OnTeamDmChanged(cvar, const oldValue[], const newValue[])
+public NativeFlagGoal()
 {
-    if (g_MapBlocked)
-        return;
-    if (str_to_num(newValue))
-    {
-        if (!task_exists(TASK_SHOOTING_VOTE))
-            set_task(0.2, "CheckShootingVote", TASK_SHOOTING_VOTE, .flags = "b");
-        return;
-    }
-    remove_task(TASK_SHOOTING_VOTE);
-    CloseShootingVote();
-    g_NextVote = 0.0;
-    ResetFirstVoteWait();
+    return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_FLAG ? g_FlagGoal : 0;
 }
 
-public mapm_prepare_votelist(type)
+public NativeFlagWin()
 {
-    CloseShootingVote();
+    if (!TeamDmEnabled() || g_Mode != TEAMDM_MODE_FLAG || g_MatchWon)
+        return 0;
+
+    new team = get_param(1), terrorists = get_param(2), counterTerrorists = get_param(3);
+    new details[128];
+    formatex(details, charsmax(details), "Захват флага<br>Террористы %d : %d Спецназ",
+        terrorists, counterTerrorists);
+    FinishMatch(team == 1 ? "Террористы" : "Спецназ", details);
+    return 1;
 }
 
-public CheckShootingVote()
+bool:TeamDmEnabled()
 {
-    if (!get_pcvar_num(g_TeamDm) || is_vote_started())
-    {
-        CloseShootingVote();
-        return;
-    }
+    return g_TeamDm != 0 && get_pcvar_num(g_TeamDm) != 0;
+}
 
+bool:IsHuman(id)
+{
+    return 1 <= id <= MaxClients && is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id);
+}
+
+bool:IsVoter(id)
+{
+    if (!IsHuman(id) || get_member(id, m_iJoiningState) != JOINED)
+        return false;
+    new TeamName:team = get_member(id, m_iTeam);
+    return team == TEAM_TERRORIST || team == TEAM_CT;
+}
+
+bool:ArmsActive()
+{
+    return TeamDmEnabled() && g_Mode == TEAMDM_MODE_ARMS && !g_MatchWon;
+}
+
+public UpdateMatch()
+{
     new Float:now = get_gametime();
-    new minPlayers = clamp(get_pcvar_num(g_MinPlayers), 1, MAX_PLAYERS);
-    if (!IsShootingVoteActive())
+    if (ArmsActive() && now >= g_NextHud)
     {
-        if (now < g_NextVote)
-            return;
-
-        new eligiblePlayers;
-        if (CountEligiblePlayers(eligiblePlayers) < minPlayers)
-        {
-            ResetFirstVoteWait();
-            return;
-        }
-        if (g_NextVote == 0.0 && !FirstVoteReady(now, eligiblePlayers))
-            return;
-        g_PrepareUntil = now + 1.0 + float(sizeof COUNTDOWN_SOUNDS);
-        g_LastCountdown = 0;
-    }
-
-    if (g_PrepareUntil > 0.0)
-    {
-        new eligiblePlayers;
-        if (CountEligiblePlayers(eligiblePlayers) < minPlayers)
-        {
-            ResetFirstVoteWait();
-            CloseShootingVote();
-            return;
-        }
-        if (now < g_PrepareUntil)
-        {
-            ShowPreparation(now);
-            return;
-        }
-        g_PrepareUntil = 0.0;
-        StartShootingVote(now);
-    }
-
-    if (FinishVoteIfReady(now))
-        return;
-    new remaining = floatround(g_Deadline - now, floatround_ceil);
-    if (remaining != g_LastCountdown)
-    {
-        g_LastCountdown = remaining;
-        set_hudmessage(50, 255, 50, -1.0, 0.3, 0, 0.0, 1.1, 0.0, 0.0, 4);
+        g_NextHud = now + 0.8;
+        set_hudmessage(136, 200, 245, 0.03, 0.14, 0, 0.0, 1.0, 0.0, 0.0, -1);
         for (new id = 1; id <= MaxClients; id++)
         {
-            if (IsEligiblePlayer(id) && g_Darkened[id])
-            {
-                if (g_Votes[id] != NO_VOTE)
-                    show_hudmessage(id, "Голосование TeamDM: %d сек.^nТолько в голову: %d%%^nБез ограничений: %d%%",
-                        remaining, g_Percent[VOTE_HEAD], g_Percent[VOTE_ANY]);
-                else
-                    show_hudmessage(id, "Голосование TeamDM: %d сек.", remaining);
-            }
+            if (!IsVoter(id))
+                continue;
+            new stage = g_Stages[id];
+            ShowSyncHudMsg(id, g_Hud, "Гонка вооружений  %d/%d^n%s  %d/%d",
+                stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
+                stage == KNIFE_STAGE ? 1 : KILLS_PER_WEAPON);
         }
     }
-}
 
-bool:FirstVoteReady(Float:now, eligiblePlayers)
-{
-    new Float:delay = float(clamp(get_pcvar_num(g_FirstVoteDelay), 0, 300));
-    if (delay == 0.0)
-        return true;
-
-    if (g_FirstVoteSince == 0.0)
-        g_FirstVoteSince = now;
-    else if (eligiblePlayers & ~g_FirstVotePlayers)
-        g_FirstVoteJoinReadyAt = now + FIRST_VOTE_JOIN_GRACE;
-    g_FirstVotePlayers = eligiblePlayers;
-
-    // Limit extensions so a steady flow of players cannot prevent the first vote.
-    new Float:readyAt = floatmax(g_FirstVoteSince + delay, g_FirstVoteJoinReadyAt);
-    return now >= floatmin(readyAt, g_FirstVoteSince + delay + FIRST_VOTE_JOIN_GRACE);
-}
-
-ResetFirstVoteWait()
-{
-    g_FirstVotePlayers = 0;
-    g_FirstVoteSince = 0.0;
-    g_FirstVoteJoinReadyAt = 0.0;
-}
-
-ShowPreparation(Float:now)
-{
-    new remaining = floatround(g_PrepareUntil - now, floatround_ceil);
-    new bool:announce = remaining <= sizeof COUNTDOWN_SOUNDS && remaining != g_LastCountdown;
-    if (announce)
-    {
-        g_LastCountdown = remaining;
-        set_hudmessage(50, 255, 50, -1.0, 0.3, 0, 0.0, 1.1, 0.0, 0.0, 4);
-    }
-
-    for (new id = 1; id <= MaxClients; id++)
-    {
-        if (!IsEligiblePlayer(id))
-        {
-            if (g_Darkened[id])
-                ResetVoter(id);
-            continue;
-        }
-        ApplyVoteScreen(id);
-        if (announce)
-        {
-            show_hudmessage(id, "Голосование TeamDM через %d сек.", remaining);
-            rg_send_audio(id, COUNTDOWN_SOUNDS[remaining - 1]);
-        }
-    }
-}
-
-ApplyVoteScreen(id)
-{
-    if (g_Darkened[id])
+    if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
         return;
-    g_Darkened[id] = true;
-    SetVoteFade(id, true);
-}
+    if (!TeamDmEnabled() || is_vote_started() || is_vote_finished())
+    {
+        AbortBallot();
+        return;
+    }
 
-StartShootingVote(Float:now)
-{
-    g_Deadline = now + float(clamp(get_pcvar_num(g_VoteTime), 1, 60));
-    g_LastCountdown = 0;
-    arrayset(g_Votes, NO_VOTE, sizeof g_Votes);
-    arrayset(g_Percent, 0, sizeof g_Percent);
-    g_Menu = menu_create("\yГолосование TeamDM^n\wКак стреляем?", "SelectShootingVote");
-    menu_additem(g_Menu, "Только в голову \d[\r0%\d]", "1");
-    menu_additem(g_Menu, "Без ограничений \d[\r0%\d]", "0");
-    menu_setprop(g_Menu, MPROP_EXIT, MEXIT_NEVER);
-}
-
-bool:FinishVoteIfReady(Float:now)
-{
-    new count, votes[VOTE_CHOICE_COUNT];
+    new players, total, votes[4];
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (!IsEligiblePlayer(id))
+        if (!IsVoter(id))
         {
-            if (g_Presented[id] || g_Darkened[id])
-                ResetVoter(id);
+            g_Votes[id] = -1;
             continue;
         }
-        count++;
-        if (g_Votes[id] != NO_VOTE)
+        players++;
+        if (g_Ballot != BALLOT_NONE && g_Votes[id] >= 0)
+        {
             votes[g_Votes[id]]++;
-        else if (!g_Presented[id] && now < g_Deadline)
-        {
-            g_Presented[id] = true;
-            ApplyVoteScreen(id);
-            menu_display(id, g_Menu);
+            total++;
         }
     }
 
-    UpdateVotePercentages(votes);
-    if (now < g_Deadline && (!count || votes[VOTE_ANY] + votes[VOTE_HEAD] < count))
-        return false;
+    if (g_Ballot == BALLOT_NONE)
+    {
+        if (players < clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients))
+        {
+            g_ReadyAt = 0.0;
+            return;
+        }
+        if (g_ReadyAt == 0.0)
+            g_ReadyAt = now + float(clamp(get_pcvar_num(g_VoteDelay), 0, 300));
+        if (now >= g_ReadyAt)
+            StartBallot(BALLOT_MODE);
+        return;
+    }
 
-    if (votes[VOTE_HEAD] != votes[VOTE_ANY])
-        g_HeadsOnly = votes[VOTE_HEAD] > votes[VOTE_ANY];
-    new minutes = max(1, get_pcvar_num(g_VoteInterval));
-    g_NextVote = now + float(minutes) * 60.0;
-    CloseShootingVote();
-    client_print_color(0, print_team_default, "^4[TeamDM]^1 ^3%s^1",
-        g_HeadsOnly ? "Только в голову" : "Без ограничений");
-    return true;
+    if (!players)
+    {
+        AbortBallot();
+        return;
+    }
+
+    if (now >= g_Deadline || total == players)
+        FinishBallot(votes, total);
+    else if (now >= g_NextMenu)
+        RefreshBallot(votes, total);
 }
 
-UpdateVotePercentages(const votes[VOTE_CHOICE_COUNT])
+StartBallot(ballot)
 {
-    new total = votes[VOTE_ANY] + votes[VOTE_HEAD];
-    new head = total ? floatround(votes[VOTE_HEAD] * 100.0 / total) : 0;
-    new any = total ? 100 - head : 0;
-    if (head == g_Percent[VOTE_HEAD] && any == g_Percent[VOTE_ANY])
-        return;
+    g_Ballot = ballot;
+    g_Deadline = get_gametime() + float(clamp(get_pcvar_num(g_VoteTime), 1, 60));
+    arrayset(g_Votes, -1, sizeof g_Votes);
 
-    g_Percent[VOTE_HEAD] = head;
-    g_Percent[VOTE_ANY] = any;
-    new label[80];
-    formatex(label, charsmax(label), "Только в голову \d[\r%d%%\d]", head);
-    menu_item_setname(g_Menu, 0, label);
-    formatex(label, charsmax(label), "Без ограничений \d[\r%d%%\d]", any);
-    menu_item_setname(g_Menu, 1, label);
+    switch (ballot)
+    {
+        case BALLOT_MODE: g_Menu = menu_create("TeamDM: выберите режим", "SubmitVote");
+        case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
+        case BALLOT_SHOOTING: g_Menu = menu_create("TeamDM: как стреляем?", "SubmitVote");
+    }
+    menu_setprop(g_Menu, MPROP_EXIT, MEXIT_NEVER);
+    for (new i; i < ChoiceCount(); i++)
+        menu_additem(g_Menu, "-", "", 0, g_MenuCallback);
 
-    new oldMenu, menu;
+    new votes[4];
+    RefreshBallot(votes, 0);
+}
+
+ChoiceCount()
+{
+    switch (g_Ballot)
+    {
+        case BALLOT_MODE: return sizeof MODE_NAMES;
+        case BALLOT_FLAGS: return sizeof FLAG_GOALS;
+    }
+    return sizeof SHOOTING_NAMES;
+}
+
+RefreshBallot(const votes[4], total)
+{
+    g_NextMenu = get_gametime() + 1.0;
+    new choice[80], label[104];
+    for (new i; i < ChoiceCount(); i++)
+    {
+        switch (g_Ballot)
+        {
+            case BALLOT_MODE: copy(choice, charsmax(choice), MODE_NAMES[i]);
+            case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
+            case BALLOT_SHOOTING: copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
+        }
+        formatex(label, charsmax(label), "%s d[%d%%]", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
+        menu_item_setname(g_Menu, i, label);
+    }
+
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (g_Presented[id] && g_Votes[id] == NO_VOTE && is_user_connected(id)
-            && player_menu_info(id, oldMenu, menu) && menu == g_Menu)
+        if (IsHuman(id) && !g_VoteDarkened[id])
+            SetVoteScreen(id, true);
+        if (IsVoter(id))
             menu_display(id, g_Menu);
     }
 }
 
-public SelectShootingVote(id, menu, item)
+public AllowVoteItem(id, menu, item)
 {
-    if (menu != g_Menu || !g_Presented[id])
-        return PLUGIN_HANDLED;
+    return menu == g_Menu && g_Votes[id] < 0 ? ITEM_ENABLED : ITEM_DISABLED;
+}
 
-    new Float:now = get_gametime();
-    if (item < 0 || !IsEligiblePlayer(id) || g_Votes[id] != NO_VOTE || now >= g_Deadline)
-        return PLUGIN_HANDLED;
-
-    new access, info[4];
-    if (menu_item_getinfo(menu, item, access, info, charsmax(info)))
+public SubmitVote(id, menu, item)
+{
+    if (menu == g_Menu && 0 <= item < ChoiceCount() && IsVoter(id) && g_Votes[id] < 0
+        && get_gametime() < g_Deadline)
     {
-        g_Votes[id] = str_to_num(info);
-        FinishVoteIfReady(now);
+        g_Votes[id] = item;
+        g_NextMenu = 0.0;
+        UpdateMatch();
     }
     return PLUGIN_HANDLED;
 }
 
-CloseShootingVote()
+FinishBallot(const votes[4], total)
 {
-    if (!IsShootingVoteActive())
-        return;
+    new winner, highest, tied;
+    if (total)
+    {
+        for (new i; i < ChoiceCount(); i++)
+        {
+            if (votes[i] > highest)
+            {
+                highest = votes[i];
+                winner = i;
+                tied = 1;
+            }
+            else if (votes[i] == highest && highest && random_num(1, ++tied) == 1)
+                winner = i;
+        }
+    }
 
-    g_PrepareUntil = 0.0;
-    for (new id = 1; id <= MaxClients; id++)
-        if (g_Presented[id] || g_Darkened[id])
-            ResetVoter(id);
-    if (g_Menu != -1)
-        menu_destroy(g_Menu);
-    g_Menu = -1;
+    new ballot = g_Ballot;
+    CloseBallot();
+    switch (ballot)
+    {
+        case BALLOT_MODE:
+        {
+            g_SelectedMode = TEAMDM_MODE_PLAIN + winner;
+            StartBallot(g_SelectedMode == TEAMDM_MODE_FLAG ? BALLOT_FLAGS : BALLOT_SHOOTING);
+        }
+        case BALLOT_FLAGS:
+        {
+            g_FlagGoal = FLAG_GOALS[winner];
+            StartBallot(BALLOT_SHOOTING);
+        }
+        case BALLOT_SHOOTING:
+        {
+            ClearVoteScreens();
+            g_PendingHeads = winner == 1;
+            g_AwaitingRestart = true;
+            client_print_color(0, print_team_default, "^4[TeamDM]^1 %s. %s.",
+                MODE_NAMES[g_SelectedMode - TEAMDM_MODE_PLAIN], SHOOTING_NAMES[winner]);
+            server_cmd("sv_restart 1");
+        }
+    }
 }
 
-ResetVoter(id)
+CloseBallot()
 {
-    g_Presented[id] = false;
-    g_Votes[id] = NO_VOTE;
-    new bool:wasDarkened = g_Darkened[id];
-    g_Darkened[id] = false;
-    if (!is_user_connected(id))
+    if (g_Menu == -1)
         return;
-    if (wasDarkened)
-        SetVoteFade(id, false);
 
-    new oldMenu, menu;
-    player_menu_info(id, oldMenu, menu);
-    if (g_Menu != -1 && menu == g_Menu)
-        menu_cancel(id);
+    new menu = g_Menu, oldMenu, currentMenu;
+    g_Menu = -1;
+    g_Ballot = BALLOT_NONE;
+    for (new id = 1; id <= MaxClients; id++)
+        if (is_user_connected(id) && player_menu_info(id, oldMenu, currentMenu) && currentMenu == menu)
+        {
+            menu_cancel(id);
+            show_menu(id, 0, "^n", 1);
+        }
+    menu_destroy(menu);
+}
+
+AbortBallot()
+{
+    CloseBallot();
+    ClearVoteScreens();
+    g_ReadyAt = 0.0;
+}
+
+SetVoteScreen(id, bool:dark)
+{
+    g_VoteDarkened[id] = dark;
+    g_SendingVoteFade = true;
+    message_begin(MSG_ONE, g_ScreenFade, .player = id);
+    write_short(1);
+    write_short(1);
+    write_short(dark ? FADE_STAY_OUT : 0);
+    write_byte(0);
+    write_byte(0);
+    write_byte(0);
+    write_byte(dark ? 255 : 0);
+    message_end();
+    g_SendingVoteFade = false;
+}
+
+ClearVoteScreens()
+{
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_VoteDarkened[id] && is_user_connected(id))
+            SetVoteScreen(id, false);
+}
+
+public KeepVoteScreenDark(message, destination, id)
+{
+    // Do not turn unrelated broadcasts into a persistent fade for untracked clients.
+    if (g_Menu != -1 && !g_SendingVoteFade && (!id || g_VoteDarkened[id]))
+        return PLUGIN_HANDLED;
+    return PLUGIN_CONTINUE;
+}
+
+bool:IsGameplayLocked()
+{
+    return g_Menu != -1 || g_MatchWon;
+}
+
+public OnRoundRestart()
+{
+    if (!g_AwaitingRestart)
+        return;
+    g_AwaitingRestart = false;
+    if (!TeamDmEnabled() || is_vote_started() || is_vote_finished())
+    {
+        g_ReadyAt = 0.0;
+        return;
+    }
+    g_Mode = g_SelectedMode;
+    g_HeadsOnly = g_PendingHeads;
+}
+
+public mapm_prepare_votelist(type)
+{
+    if (g_AwaitingRestart)
+    {
+        g_AwaitingRestart = false;
+        set_cvar_num("sv_restart", 0);
+    }
+    AbortBallot();
 }
 
 public client_disconnected(id)
 {
-    g_FirstVotePlayers &= ~(1 << (id - 1));
-    g_Presented[id] = false;
-    g_Darkened[id] = false;
-    g_Votes[id] = NO_VOTE;
+    g_VoteDarkened[id] = false;
+    g_Votes[id] = -1;
+    g_Stages[id] = g_Kills[id] = 0;
+    g_Granting[id] = false;
+}
+
+public client_putinserver(id)
+{
+    if (g_MatchWon && IsHuman(id))
+        show_motd(id, g_WinnerMotd, "Итоги TeamDM");
 }
 
 public OnPlayerSpawn(id)
 {
-    if (IsShootingVoteActive() && g_Darkened[id])
-        SetVoteFade(id, true);
+    if (g_Menu != -1 && IsHuman(id))
+        SetVoteScreen(id, true);
+    if (ArmsActive() && is_user_alive(id))
+        GiveArmsWeapon(id, true);
 }
 
-bool:IsShootingVoteActive()
+GiveArmsWeapon(id, bool:onSpawn)
 {
-    return g_PrepareUntil > 0.0 || g_Menu != -1;
+    new stage = g_Stages[id];
+    rg_remove_all_items(id, false);
+    g_Granting[id] = true;
+    rg_give_item(id, ARMS_WEAPONS[stage]);
+    if (stage == KNIFE_STAGE)
+    {
+        if (onSpawn)
+            rg_give_item(id, "weapon_flashbang");
+    }
+    else
+        rg_set_user_bpammo(id, g_WeaponIds[stage], 210);
+    g_Granting[id] = false;
+    engclient_cmd(id, ARMS_WEAPONS[stage]);
+}
+
+public OnAcquireItem(id, item)
+{
+    if (!ArmsActive() || g_Granting[id])
+        return HC_CONTINUE;
+    SetHookChainReturn(ATYPE_INTEGER, 0);
+    return HC_SUPERCEDE;
+}
+
+public OnGiveAmmo(id, amount, const name[], maxAmmo)
+{
+    if (!ArmsActive() || g_Granting[id])
+        return HC_CONTINUE;
+    SetHookChainReturn(ATYPE_INTEGER, -1);
+    return HC_SUPERCEDE;
+}
+
+public OnBuyWeapon(id, WeaponIdType:weapon)
+{
+    if (!ArmsActive() && !IsGameplayLocked())
+        return HC_CONTINUE;
+    SetHookChainReturn(ATYPE_INTEGER, 0);
+    return HC_SUPERCEDE;
+}
+
+public OnBuyEquipment(id, slot)
+{
+    return ArmsActive() || IsGameplayLocked() ? HC_SUPERCEDE : HC_CONTINUE;
+}
+
+public OnGiveShield(id, bool:deploy)
+{
+    return ArmsActive() && !g_Granting[id] ? HC_SUPERCEDE : HC_CONTINUE;
+}
+
+public OnDropItem(id, const name[])
+{
+    if (!ArmsActive() && !IsGameplayLocked())
+        return HC_CONTINUE;
+    SetHookChainReturn(ATYPE_INTEGER, 0);
+    return HC_SUPERCEDE;
+}
+
+public OnDropCommand(id)
+{
+    return ArmsActive() || IsGameplayLocked() ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
+
+public OnDeathMessage()
+{
+    if (!ArmsActive())
+        return;
+
+    new attacker = read_data(1), victim = read_data(2);
+    if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim)
+        || get_member(attacker, m_iTeam) == get_member(victim, m_iTeam))
+        return;
+
+    new stage = g_Stages[attacker], name[24], classname[32];
+    read_data(4, name, charsmax(name));
+    formatex(classname, charsmax(classname), "weapon_%s", name);
+    if (get_weaponid(classname) != _:g_WeaponIds[stage])
+        return;
+
+    if (stage == KNIFE_STAGE)
+    {
+        new winner[MAX_NAME_LENGTH];
+        get_user_name(attacker, winner, charsmax(winner));
+        FinishMatch(winner, "Гонка вооружений<br>Финальное убийство ножом");
+    }
+    else if (++g_Kills[attacker] == KILLS_PER_WEAPON)
+    {
+        g_Kills[attacker] = 0;
+        g_Stages[attacker]++;
+        RequestFrame("EquipAfterKill", get_user_userid(attacker));
+    }
+    g_NextHud = 0.0;
+}
+
+public EquipAfterKill(userId)
+{
+    new id = find_player("k", userId);
+    if (ArmsActive() && id && is_user_alive(id))
+        GiveArmsWeapon(id, false);
+}
+
+FinishMatch(const winner[], const details[])
+{
+    g_MatchWon = true;
+    new ignored;
+    ExecuteForward(g_ResultForward, ignored);
+    new name[192];
+    copy(name, charsmax(name), winner);
+    replace_all(name, charsmax(name), "&", "&amp;");
+    replace_all(name, charsmax(name), "<", "&lt;");
+    replace_all(name, charsmax(name), ">", "&gt;");
+    formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
+        "<html><head><meta charset=utf-8></head><body bgcolor=#17243a text=#dceafa><center><br><br><h2>Победитель TeamDM</h2><h1><font color=#ffd378>%s</font></h1><hr><p>%s</p></center></body></html>",
+        name, details);
+    for (new id = 1; id <= MaxClients; id++)
+        if (IsHuman(id))
+        {
+            ClearSyncHud(id, g_Hud);
+            show_motd(id, g_WinnerMotd, "Итоги TeamDM");
+        }
+    set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
+}
+
+public AdvanceAfterResult()
+{
+    if (g_NextMap[0] && is_map_valid(g_NextMap))
+    {
+        server_cmd("changelevel ^"%s^"", g_NextMap);
+        return;
+    }
+    if (!is_vote_started())
+        mapm_start_vote(VOTE_BY_CMD);
+}
+
+public mapm_can_be_extended(type)
+{
+    return g_MatchWon ? EXTEND_BLOCKED : EXTEND_ALLOWED;
+}
+
+public mapm_vote_canceled(type)
+{
+    if (!g_MatchWon || task_exists(TASK_NEXT_MAP))
+        return;
+
+    new current[32], fallback[32];
+    get_mapname(current, charsmax(current));
+    get_cvar_string("amx_nextmap", fallback, charsmax(fallback));
+    if (is_map_valid(fallback) && !equali(current, fallback))
+    {
+        copy(g_NextMap, charsmax(g_NextMap), fallback);
+        set_task(1.0, "AdvanceAfterResult", TASK_NEXT_MAP);
+    }
+}
+
+public mapm_vote_finished(const map[], type, totalVotes)
+{
+    new current[32];
+    get_mapname(current, charsmax(current));
+    if (equali(current, map) || !is_map_valid(map))
+    {
+        g_NextMap[0] = 0;
+        if (g_MatchWon && !task_exists(TASK_NEXT_MAP))
+            set_task(1.0, "AdvanceAfterResult", TASK_NEXT_MAP);
+        return;
+    }
+    copy(g_NextMap, charsmax(g_NextMap), map);
+    if (g_MatchWon && !task_exists(TASK_NEXT_MAP))
+        set_task(1.0, "AdvanceAfterResult", TASK_NEXT_MAP);
 }
 
 public OnPlayerCommand(id, command, seed)
 {
-    if (!IsShootingVoteActive() || !is_user_alive(id) || !IsPlayingTeam(id))
+    if (!IsGameplayLocked() || !is_user_alive(id))
         return FMRES_IGNORED;
 
-    // Suppress gameplay input without taking ownership of another plugin's freeze flags.
     set_uc(command, UC_ForwardMove, 0.0);
     set_uc(command, UC_SideMove, 0.0);
     set_uc(command, UC_UpMove, 0.0);
     set_uc(command, UC_Buttons, 0);
     set_uc(command, UC_Impulse, 0);
-
     new Float:velocity[3];
-    get_entvar(id, var_velocity, velocity);
-    velocity[0] = 0.0;
-    velocity[1] = 0.0;
     set_entvar(id, var_velocity, velocity);
     return FMRES_HANDLED;
 }
 
-bool:IsEligiblePlayer(id)
+public OnPlayerTakeDamage()
 {
-    return is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id)
-        && get_member(id, m_iJoiningState) == JOINED && IsPlayingTeam(id);
-}
-
-bool:IsPlayingTeam(id)
-{
-    new TeamName:team = get_member(id, m_iTeam);
-    return team == TEAM_TERRORIST || team == TEAM_CT;
-}
-
-CountEligiblePlayers(&eligiblePlayers)
-{
-    new count;
-    eligiblePlayers = 0;
-    for (new id = 1; id <= MaxClients; id++)
-    {
-        if (IsEligiblePlayer(id))
-        {
-            eligiblePlayers |= 1 << (id - 1);
-            count++;
-        }
-    }
-    return count;
-}
-
-SetVoteFade(id, bool:darken)
-{
-    message_begin(MSG_ONE, g_ScreenFade, .player = id);
-    // Match Map Manager's persistent fade until the vote explicitly clears it.
-    write_short(1);
-    write_short(1);
-    write_short(darken ? FADE_STAY_OUT : 0);
-    write_byte(0);
-    write_byte(0);
-    write_byte(0);
-    write_byte(darken ? 255 : 0);
-    message_end();
+    if (!IsGameplayLocked())
+        return HC_CONTINUE;
+    SetHookChainReturn(ATYPE_INTEGER, 0);
+    return HC_SUPERCEDE;
 }
 
 public OnPlayerTraceAttack(victim, attacker, Float:damage, Float:direction[3], trace, damageType)
 {
-    if (g_MapBlocked || !g_HeadsOnly || !g_TeamDm || !get_pcvar_num(g_TeamDm) || !(damageType & DMG_BULLET)
+    if (!g_HeadsOnly || !TeamDmEnabled() || !(damageType & DMG_BULLET)
         || attacker < 1 || attacker > MaxClients || !is_user_connected(attacker)
         || get_tr2(trace, TR_iHitgroup) == HIT_HEAD)
         return HC_CONTINUE;

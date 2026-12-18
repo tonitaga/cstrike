@@ -8,6 +8,7 @@
 #include <nvault>
 #include <parse_color>
 #include <reapi>
+#include <incom_teamdm_shooting>
 #include <string>
 
 #define PLUGIN  "Incomsystem Respawn"
@@ -150,7 +151,9 @@ public NativeSetGloryOverride(plugin, params)
 
 bool:GloryAllowed()
 {
-    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0;
+    new mode = incom_teamdm_match_mode();
+    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0
+        && (mode == TEAMDM_MODE_FLAG || mode == TEAMDM_MODE_PLAIN);
 }
 
 ShowGloryWeaponsMessage(id)
@@ -667,6 +670,11 @@ bool:CanChooseLoadout(id)
 {
     if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
         return false;
+    if (incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
+    {
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 В гонке вооружений оружие выдаётся автоматически.");
+        return false;
+    }
     if (g_GloryOverride)
     {
         ShowGloryWeaponsMessage(id);
@@ -933,7 +941,7 @@ SetActiveLoadout(id, selection)
 
 stock GiveWeapons(playerId)
 {
-    if (g_GloryOverride)
+    if (g_GloryOverride || incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
         return PLUGIN_HANDLED;
 
     new selectedType = g_SelectedWeaponsStorage[playerId];

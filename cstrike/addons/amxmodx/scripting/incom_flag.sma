@@ -3,6 +3,7 @@
 #include <fakemeta>
 #include <reapi>
 #include <incom_tokens>
+#include <incom_teamdm_shooting>
 #include <incom_newyear_gifts>
 
 new const FLAG_MODEL[] = "models/incom/teamdm_flag_72.mdl";
@@ -154,7 +155,7 @@ bool:IsParticipant(id)
 
 bool:CanPlay()
 {
-    if (!g_MapReady || !get_pcvar_num(g_Respawn))
+    if (!g_MapReady || !get_pcvar_num(g_Respawn) || !incom_teamdm_flag_goal())
         return false;
     new count;
     for (new id = 1; id <= MaxClients; id++)
@@ -178,7 +179,7 @@ public UpdateFlag()
         set_hudmessage(247, 215, 150, 0.03, 0.14, 0, 0.0, 0.6, 0.0, 0.0, -1);
         for (new id = 1; id <= MaxClients; id++)
             if (IsParticipant(id))
-                ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ", g_Score[1], g_Score[2]);
+                ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d", g_Score[1], g_Score[2], incom_teamdm_flag_goal());
     }
     if (now < g_FlagReady)
         return;
@@ -451,6 +452,8 @@ DeliverFlag()
     }
     client_print_color(0, print_team_default, "^4[Флаг]^1 ^3%s^1 доставил флаг за команду «%s». Счёт %d:%d.",
         name, TEAM_NAME[team], g_Score[1], g_Score[2]);
+    if (g_Score[team] >= incom_teamdm_flag_goal())
+        incom_teamdm_flag_win(team, g_Score[1], g_Score[2]);
 }
 
 public OnPlayerKilled(id, attacker, gibType)
