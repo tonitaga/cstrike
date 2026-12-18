@@ -4,6 +4,7 @@
 #include <reapi>
 #include <incom_tokens>
 #include <incom_teamdm_shooting>
+#include <incom_teamdm_layout>
 #include <incom_newyear_gifts>
 
 new const FLAG_MODEL[] = "models/incom/teamdm_flag_72.mdl";
@@ -109,6 +110,14 @@ CopyFlagPoint(const Float:source[3], Float:destination[3])
 
 bool:FindCenter()
 {
+    new Float:layout[TEAMDM_POINT_COUNT][3];
+    if (LoadTeamDmLayout(layout))
+    {
+        CopyFlagPoint(layout[1], g_Center);
+        g_Center[2] += FLAG_BASE_OFFSET;
+        return true;
+    }
+
     new Float:mid[3], Float:start[3], Float:end[3], Float:point[3], Float:normal[3], Float:fraction;
     new trace = create_tr2();
     for (new axis; axis < 3; axis++)

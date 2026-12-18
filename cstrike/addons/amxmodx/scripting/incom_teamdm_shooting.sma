@@ -3,12 +3,14 @@
 #include <map_manager>
 #include <reapi>
 #include <incom_teamdm_shooting>
+#include <incom_teamdm_layout>
 
 enum _:Ballot
 {
     BALLOT_NONE,
     BALLOT_MODE,
     BALLOT_FLAGS,
+    BALLOT_POINTS,
     BALLOT_SHOOTING
 };
 
@@ -18,8 +20,9 @@ new const COUNTDOWN_SOUNDS[][] =
     "sound/fvox/four.wav", "sound/fvox/five.wav"
 };
 
-new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений"};
+new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений", "Захват точек"};
 new const FLAG_GOALS[] = {10, 15, 20, 30};
+new const POINT_GOALS[] = {300, 400, 500};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
 new const ARMS_WEAPONS[][] =
 {
@@ -46,9 +49,11 @@ const FADE_STAY_OUT = 4;
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_Hud, g_ResultForward;
 new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
-new g_Mode, g_SelectedMode, g_FlagGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
+new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
 new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
+new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
+new bool:g_RestrictedMap, bool:g_HasLayout;
 new bool:g_SupportedMap, bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
 new g_WinnerMotd[768], g_NextMap[32];
@@ -60,6 +65,8 @@ public plugin_natives()
     register_native("incom_teamdm_match_mode", "NativeMatchMode");
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
     register_native("incom_teamdm_flag_win", "NativeFlagWin");
+    register_native("incom_teamdm_points_goal", "NativePointsGoal");
+    register_native("incom_teamdm_points_win", "NativePointsWin");
 }
 
 public plugin_precache()
@@ -108,6 +115,11 @@ public plugin_cfg()
     if (!g_SupportedMap || !g_TeamDm)
         return;
 
+    new Float:layout[TEAMDM_POINT_COUNT][3];
+    g_HasLayout = LoadTeamDmLayout(layout);
+    if (g_RestrictedMap && !g_HasLayout)
+        return;
+
     for (new i; i < sizeof ARMS_WEAPONS; i++)
         g_WeaponIds[i] = WeaponIdType:get_weaponid(ARMS_WEAPONS[i]);
     set_task(0.2, "UpdateMatch", .flags = "b");
@@ -120,10 +132,7 @@ public BlockVoteMap()
     trim(part);
     get_mapname(map, charsmax(map));
     if (part[0] && containi(map, part) >= 0)
-    {
-        g_SupportedMap = false;
-        AbortBallot();
-    }
+        g_RestrictedMap = true;
 }
 
 public NativeVoteActive()
@@ -135,7 +144,7 @@ public NativeMatchMode()
 {
     if (!TeamDmEnabled() || g_MatchWon)
         return TEAMDM_MODE_PENDING;
-    return g_SupportedMap ? g_Mode : TEAMDM_MODE_PLAIN;
+    return g_SupportedMap && (!g_RestrictedMap || g_HasLayout) ? g_Mode : TEAMDM_MODE_PLAIN;
 }
 
 public NativeFlagGoal()
@@ -151,6 +160,24 @@ public NativeFlagWin()
     new team = get_param(1), terrorists = get_param(2), counterTerrorists = get_param(3);
     new details[128];
     formatex(details, charsmax(details), "Захват флага<br>Террористы %d : %d Спецназ",
+        terrorists, counterTerrorists);
+    FinishMatch(team == 1 ? "Террористы" : "Спецназ", details);
+    return 1;
+}
+
+public NativePointsGoal()
+{
+    return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_POINTS ? g_PointsGoal : 0;
+}
+
+public NativePointsWin()
+{
+    if (!TeamDmEnabled() || g_Mode != TEAMDM_MODE_POINTS || g_MatchWon)
+        return 0;
+
+    new team = get_param(1), terrorists = get_param(2), counterTerrorists = get_param(3);
+    new details[128];
+    formatex(details, charsmax(details), "Захват точек<br>Террористы %d : %d Спецназ",
         terrorists, counterTerrorists);
     FinishMatch(team == 1 ? "Террористы" : "Спецназ", details);
     return 1;
@@ -289,8 +316,19 @@ StartBallot(ballot)
 
     switch (ballot)
     {
-        case BALLOT_MODE: g_Menu = menu_create("TeamDM: выберите режим", "SubmitVote");
+        case BALLOT_MODE:
+        {
+            g_ModeChoiceCount = 0;
+            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
+            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
+            if (!g_RestrictedMap)
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
+            if (g_HasLayout)
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
+            g_Menu = menu_create("TeamDM: выберите режим", "SubmitVote");
+        }
         case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
+        case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
         case BALLOT_SHOOTING: g_Menu = menu_create("TeamDM: как стреляем?", "SubmitVote");
     }
     menu_setprop(g_Menu, MPROP_EXIT, MEXIT_NEVER);
@@ -305,8 +343,9 @@ ChoiceCount()
 {
     switch (g_Ballot)
     {
-        case BALLOT_MODE: return sizeof MODE_NAMES;
+        case BALLOT_MODE: return g_ModeChoiceCount;
         case BALLOT_FLAGS: return sizeof FLAG_GOALS;
+        case BALLOT_POINTS: return sizeof POINT_GOALS;
     }
     return sizeof SHOOTING_NAMES;
 }
@@ -321,8 +360,9 @@ RefreshBallot(const votes[4], total)
     {
         switch (g_Ballot)
         {
-            case BALLOT_MODE: copy(choice, charsmax(choice), MODE_NAMES[i]);
+            case BALLOT_MODE: copy(choice, charsmax(choice), MODE_NAMES[g_ModeChoices[i] - TEAMDM_MODE_PLAIN]);
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
+            case BALLOT_POINTS: formatex(choice, charsmax(choice), "%d очков", POINT_GOALS[i]);
             case BALLOT_SHOOTING: copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
         }
         formatex(label, charsmax(label), "%s (%d%%)", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
@@ -386,24 +426,44 @@ FinishBallot(const votes[4], total)
     {
         case BALLOT_MODE:
         {
-            g_SelectedMode = TEAMDM_MODE_PLAIN + winner;
-            StartBallot(g_SelectedMode == TEAMDM_MODE_FLAG ? BALLOT_FLAGS : BALLOT_SHOOTING);
+            g_SelectedMode = g_ModeChoices[winner];
+            switch (g_SelectedMode)
+            {
+                case TEAMDM_MODE_FLAG: StartBallot(BALLOT_FLAGS);
+                case TEAMDM_MODE_POINTS: StartBallot(BALLOT_POINTS);
+                default: StartShootingOrApply();
+            }
         }
         case BALLOT_FLAGS:
         {
             g_FlagGoal = FLAG_GOALS[winner];
-            StartBallot(BALLOT_SHOOTING);
+            StartShootingOrApply();
         }
-        case BALLOT_SHOOTING:
+        case BALLOT_POINTS:
         {
-            ClearVoteScreens();
-            g_PendingHeads = winner == 1;
-            g_AwaitingRestart = true;
-            client_print_color(0, print_team_default, "^4[TeamDM]^1 %s. %s.",
-                MODE_NAMES[g_SelectedMode - TEAMDM_MODE_PLAIN], SHOOTING_NAMES[winner]);
-            server_cmd("sv_restart 1");
+            g_PointsGoal = POINT_GOALS[winner];
+            StartShootingOrApply();
         }
+        case BALLOT_SHOOTING: ApplyVoteResult(winner);
     }
+}
+
+StartShootingOrApply()
+{
+    if (g_RestrictedMap)
+        ApplyVoteResult(0);
+    else
+        StartBallot(BALLOT_SHOOTING);
+}
+
+ApplyVoteResult(shooting)
+{
+    ClearVoteScreens();
+    g_PendingHeads = shooting == 1;
+    g_AwaitingRestart = true;
+    client_print_color(0, print_team_default, "^4[TeamDM]^1 %s. %s.",
+        MODE_NAMES[g_SelectedMode - TEAMDM_MODE_PLAIN], SHOOTING_NAMES[shooting]);
+    server_cmd("sv_restart 1");
 }
 
 CloseBallot()
