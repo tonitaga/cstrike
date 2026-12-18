@@ -91,7 +91,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
 | `better_smoke.amxx` | Улучшенный дым | `amx_smokegren_*` (цвет, время жизни) |
 | `team_grenade_trail.amxx` | Трассеры гранат по командам | `amx_grentrail_*` |
-| `advanced_vampire.amxx` | Вампиризм за убийство соперника-человека | `configs/advanced_vampire_access.ini` |
+| `advanced_vampire.amxx` | Вампиризм за убийство соперника-человека. На картах с `35hp` в названии отключён | `configs/advanced_vampire_access.ini` |
 | `e6a_knife.amxx`, `e6a_bhop.amxx` | Сильные удары ножом / Bhop-режим на 60 секунд по настройке сервера. Длительность задаёт `amx_e6a_bhop_timer` и переход между раундами её не сбрасывает. Во время музыкальной волны запуск проверяется каждые 5 секунд | `amx_e6a_*` |
 | `reapi_parachute.amxx` | Парашют | — |
 | `amx_damager.amxx` | Показ урона | `amx_damager_*` |
@@ -109,7 +109,7 @@ BarTime как при разминировании; рядом в HUD вывод
 
 На картах `de_*` и `cs_*` TeamDM стартует выключенным, на остальных включается
 автоматически. Во время карты режим можно переключить через
-`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`. Защита после возрождения снимается при выстреле, взмахе ножом или броске гранаты.
+`amx_incom_respawn_enable 1` или `amx_incom_respawn_enable 0`. Защита после возрождения снимается при выстреле, взмахе ножом или броске гранаты. Во время защиты световые гранаты ослепляют как обычно.
 
 При включении TeamDM плагин добавляет флаг `f` к `mp_round_infinite`.
 Раунд продолжается после гибели последнего игрока команды, и игрок может

@@ -99,6 +99,7 @@ new Trie:g_MenuCommandsValid;
 
 new g_SpawnBonusCount;
 new g_PointsBonusCount;
+new g_BlockedPurchasePlugin = INVALID_PLUGIN_ID;
 
 // some random stuff
 new bool:isLocked,iaNewForward;
@@ -151,6 +152,11 @@ public plugin_init()
 // слишком мощный код
 public plugin_cfg()
 {
+	new map[64];
+	get_mapname(map, charsmax(map));
+	if (containi(map, "35hp") >= 0)
+		g_BlockedPurchasePlugin = find_plugin_byfile("healthnade_aes_layer.amxx");
+
 	items_CB = menu_makecallback("Format_ItemsCallback");
 
 	new fPath[256],len;
@@ -615,6 +621,8 @@ public Format_BonusMenu(id,cmdId)
 		for(new i ; i < g_PointsBonusCount ; i++)
 		{
 			ArrayGetArray(g_PointsBonusItems,i,itemData);
+			if (IsMapPurchaseBlocked(itemData))
+				continue;
 
 			num_to_str(i,itemInfo,charsmax(itemInfo));
 			aes_get_item_name(itemData[IB_NAME],itemName,charsmax(itemName),id);
@@ -659,6 +667,8 @@ public Format_BonusMenu(id,cmdId)
 			}
 
 			ArrayGetArray(g_PointsBonusItems,itemIndex,itemData);
+			if (IsMapPurchaseBlocked(itemData))
+				continue;
 			num_to_str(itemIndex,itemInfo,charsmax(itemInfo));
 			len = aes_get_item_name(itemData[IB_NAME],itemName,charsmax(itemName),id);
 			formatex(itemName[len],charsmax(itemName) - len," \r[\y%d\r]", itemData[IB_POINTS]);
@@ -709,6 +719,12 @@ AddBonusMenuLink(menu, const title[], target)
 //
 // Хандлер итемов в меню
 //
+bool:IsMapPurchaseBlocked(const itemData[itemFieldsStruct])
+{
+	return g_BlockedPurchasePlugin != INVALID_PLUGIN_ID && itemData[IB_TYPE] == ITEM_CALL
+		&& itemData[IB_PLUGIN_ID] == g_BlockedPurchasePlugin;
+}
+
 public Format_ItemsCallback(id,menu,item)
 {
 	new info[10],item_name[256],dummy;
@@ -716,6 +732,8 @@ public Format_ItemsCallback(id,menu,item)
 
 	new itemData[itemFieldsStruct];
 	ArrayGetArray(g_PointsBonusItems,str_to_num(info),itemData);
+	if (IsMapPurchaseBlocked(itemData))
+		return ITEM_DISABLED;
 
 	new limit_fields = Bonus_CheckLimits(id,itemData);
 

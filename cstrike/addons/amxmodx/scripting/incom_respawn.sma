@@ -176,7 +176,7 @@ public plugin_init()
 	register_clcmd("say_team /weapons2", "UseFavoriteTwo");
 
 
-	RegisterHam(Ham_TakeDamage, "player", "OnPlayerTakeDamage");
+	RegisterHamPlayer(Ham_TakeDamage, "OnPlayerTakeDamage");
 	g_ProtectionHud = CreateHudSyncObj();
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeAttack");
 	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeSecondaryAttack");
@@ -489,7 +489,6 @@ public RespawnPlayerTask(playerData[])
 			return;
 
 		remove_task(g_GodmodeTaskOffset + playerId);
-		SetGodmode(playerId, true);
 
 		new godmodeData[1];
 		godmodeData[0] = playerId;
@@ -576,7 +575,6 @@ CancelProtectionOnAttack(playerId)
 
 RemoveProtection(playerId)
 {
-    SetGodmode(playerId, false);
     StopGodmodeEffects(playerId);
     ClearSyncHud(playerId, g_ProtectionHud);
 }
@@ -588,8 +586,8 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 
 	if (task_exists(g_GodmodeTaskOffset + victim))
 	{
-		// Блокируем урон
-		SetHamParamFloat(4, 0.0); // Устанавливаем урон в 0
+		// Keep takedamage enabled so the game still applies flashbang blindness.
+		SetHamReturnInteger(0);
 		return HAM_SUPERCEDE;
 	}
 	
@@ -613,18 +611,6 @@ stock ShowHudMessage(id, const message[], Float:durationOnScreen)
 	);
 
 	ShowSyncHudMsg(id, g_ProtectionHud, message);
-}
-
-stock SetGodmode(playerId, bool:godmodeEnabled)
-{
-	if (godmodeEnabled)
-	{
-		set_pev(playerId, pev_takedamage, DAMAGE_NO);
-	}
-	else
-	{
-		set_pev(playerId, pev_takedamage, DAMAGE_AIM);
-	}
 }
 
 stock StartGodmodeEffects(playerId)
