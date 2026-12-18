@@ -102,6 +102,7 @@ public plugin_init()
 public plugin_cfg()
 {
     g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
+    register_srvcmd("amx_incom_teamdm_vote_block_map", "BlockVoteMap");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
     if (!g_SupportedMap || !g_TeamDm)
@@ -110,6 +111,19 @@ public plugin_cfg()
     for (new i; i < sizeof ARMS_WEAPONS; i++)
         g_WeaponIds[i] = WeaponIdType:get_weaponid(ARMS_WEAPONS[i]);
     set_task(0.2, "UpdateMatch", .flags = "b");
+}
+
+public BlockVoteMap()
+{
+    new part[64], map[32];
+    read_argv(1, part, charsmax(part));
+    trim(part);
+    get_mapname(map, charsmax(map));
+    if (part[0] && containi(map, part) >= 0)
+    {
+        g_SupportedMap = false;
+        AbortBallot();
+    }
 }
 
 public NativeVoteActive()
@@ -185,7 +199,7 @@ public UpdateMatch()
 
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
         return;
-    if (!TeamDmEnabled() || is_vote_started() || is_vote_finished())
+    if (!g_SupportedMap || !TeamDmEnabled() || is_vote_started() || is_vote_finished())
     {
         AbortBallot();
         return;
