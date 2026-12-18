@@ -12,6 +12,7 @@ enum _:Ballot
     BALLOT_MODE,
     BALLOT_FLAGS,
     BALLOT_POINTS,
+    BALLOT_ARMS,
     BALLOT_SHOOTING
 };
 
@@ -26,20 +27,27 @@ new const DE_PLAIN_NAME[] = "Обычный режим";
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const POINT_GOALS[] = {300, 400, 500};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
+new const ARMS_MODE_NAMES[][] = {"Командный бой", "Мясорубка"};
+// Arms race order: rifles, snipers, SMGs, shotguns, machine gun, pistols, knife.
 new const ARMS_WEAPONS[][] =
 {
-    "weapon_glock18", "weapon_usp", "weapon_p228", "weapon_deagle", "weapon_fiveseven", "weapon_elite",
+    "weapon_galil", "weapon_famas", "weapon_ak47", "weapon_m4a1", "weapon_sg552", "weapon_aug",
+    "weapon_scout", "weapon_sg550", "weapon_g3sg1", "weapon_awp",
     "weapon_mac10", "weapon_tmp", "weapon_mp5navy", "weapon_ump45", "weapon_p90",
     "weapon_m3", "weapon_xm1014",
-    "weapon_galil", "weapon_famas", "weapon_ak47", "weapon_m4a1", "weapon_sg552", "weapon_aug",
-    "weapon_m249", "weapon_scout", "weapon_sg550", "weapon_g3sg1", "weapon_awp", "weapon_knife"
+    "weapon_m249",
+    "weapon_glock18", "weapon_usp", "weapon_p228", "weapon_fiveseven", "weapon_deagle", "weapon_elite",
+    "weapon_knife"
 };
 new const ARMS_LABELS[][] =
 {
-    "Glock", "USP", "P228", "Desert Eagle", "Five-SeveN", "Dual Elites",
-    "MAC-10", "TMP", "MP5", "UMP45", "P90", "M3", "XM1014",
-    "Galil", "FAMAS", "AK-47", "M4A1", "SG 552", "AUG", "M249",
-    "Scout", "SG 550", "G3SG1", "AWP", "Нож"
+    "Galil", "FAMAS", "AK-47", "M4A1", "SG 552", "AUG",
+    "Scout", "SG 550", "G3SG1", "AWP",
+    "MAC-10", "TMP", "MP5", "UMP45", "P90",
+    "M3", "XM1014",
+    "M249",
+    "Glock", "USP", "P228", "Five-SeveN", "Desert Eagle", "Dual Elites",
+    "Нож"
 };
 
 const KILLS_PER_WEAPON = 2;
@@ -300,8 +308,8 @@ public UpdateMatch()
             if (!IsVoter(id))
                 continue;
             new stage = g_Stages[id];
-            ShowSyncHudMsg(id, g_Hud, "Гонка вооружений  %d/%d^n%s  %d/%d",
-                stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
+            ShowSyncHudMsg(id, g_Hud, "Гонка вооружений%s  %d/%d^n%s  %d/%d",
+                g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
                 stage == KNIFE_STAGE ? 1 : KILLS_PER_WEAPON);
         }
     }
@@ -422,6 +430,7 @@ StartBallot(ballot)
         }
         case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
         case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
+        case BALLOT_ARMS: g_Menu = menu_create("Гонка вооружений: как играем?", "SubmitVote");
         case BALLOT_SHOOTING: g_Menu = menu_create("Как стреляем?", "SubmitVote");
     }
     // A nonzero key mask keeps the menu visible after all vote choices are disabled.
@@ -441,6 +450,7 @@ ChoiceCount()
         case BALLOT_MODE: return g_ModeChoiceCount;
         case BALLOT_FLAGS: return sizeof FLAG_GOALS;
         case BALLOT_POINTS: return sizeof POINT_GOALS;
+        case BALLOT_ARMS: return sizeof ARMS_MODE_NAMES;
     }
     return sizeof SHOOTING_NAMES;
 }
@@ -458,6 +468,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
             case BALLOT_MODE: GetModeName(g_ModeChoices[i], choice, charsmax(choice));
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
             case BALLOT_POINTS: formatex(choice, charsmax(choice), "%d очков", POINT_GOALS[i]);
+            case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
             case BALLOT_SHOOTING: copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
         }
         formatex(label, charsmax(label), "%s (%d%%)", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
@@ -535,6 +546,14 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
             {
                 case TEAMDM_MODE_FLAG: StartBallot(BALLOT_FLAGS);
                 case TEAMDM_MODE_POINTS: StartBallot(BALLOT_POINTS);
+                case TEAMDM_MODE_ARMS:
+                {
+                    // The arms race second vote needs the custom spawn points.
+                    if (g_HasSpawns)
+                        StartBallot(BALLOT_ARMS);
+                    else
+                        StartShootingOrApply();
+                }
                 default: StartShootingOrApply();
             }
         }
@@ -546,6 +565,12 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
         case BALLOT_POINTS:
         {
             g_PointsGoal = POINT_GOALS[winner];
+            StartShootingOrApply();
+        }
+        case BALLOT_ARMS:
+        {
+            // Without votes the arms race stays a team game.
+            g_ArmsFfa = winner == 1;
             StartShootingOrApply();
         }
         case BALLOT_SHOOTING: ApplyVoteResult(winner);
@@ -565,6 +590,8 @@ ApplyVoteResult(shooting)
     new title[20];
     GetModeName(g_SelectedMode, title, charsmax(title));
     client_print_color(0, print_team_default, "^4[Режим]^1 %s. %s.", title, SHOOTING_NAMES[shooting]);
+    if (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa)
+        client_print_color(0, print_team_default, "^4[Режим]^1 Гонка вооружений: каждый сам за себя.");
     if (g_SelectedMode == TEAMDM_MODE_MEAT)
         ActivateMeat();
     server_cmd("sv_restart 1");
@@ -865,10 +892,13 @@ BuildWinnerMotd(const winner[], const details[], winnerId)
     new displayed, rawName[MAX_NAME_LENGTH], name[75], metric[32], pointsCell[48];
     EscapeMotdName(winner, name, charsmax(name));
     new len = formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
-        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th><th>%s</th>%s</tr>",
-        name, details, arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
+        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1%s>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th><th>%s</th>%s</tr>",
+        arms ? " style=font-size:44px" : "", name, details,
+        arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
 
-    for (new place = 1; place <= RESULT_LIMIT; place++)
+    // The arms race highlights the champion above a short podium of three.
+    new limit = arms ? 3 : RESULT_LIMIT;
+    for (new place = 1; place <= limit; place++)
     {
         new id = FindResultPlayer(displayed, winnerId);
         if (!id)
