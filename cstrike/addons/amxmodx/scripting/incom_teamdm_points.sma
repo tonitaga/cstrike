@@ -34,7 +34,7 @@ new Float:g_Point[TEAMDM_POINT_COUNT][3], Float:g_Active[TEAMDM_POINT_COUNT][3];
 new Float:g_Ring[TEAMDM_POINT_COUNT][SEGMENTS][3];
 new Float:g_Progress[TEAMDM_POINT_COUNT], Float:g_NextPassive[TEAMDM_POINT_COUNT];
 new Float:g_NextPlayerAward[TEAMDM_POINT_COUNT][MAX_PLAYERS + 1];
-new Float:g_NextHud, Float:g_LastTick, Float:g_RingRadius;
+new Float:g_NextHud, Float:g_LastTick, Float:g_RingRadius, Float:g_NextReload;
 new g_PointDir[160], g_PointFile[224];
 
 public plugin_precache()
@@ -114,7 +114,19 @@ public UpdatePoints()
         return;
     }
 
+    // Points added with amx_point_add mid-map become playable without a map change.
     new Float:now = get_gametime();
+    if (g_PointCount < 2)
+    {
+        if (now >= g_NextReload)
+        {
+            g_NextReload = now + 2.0;
+            LoadCapturePoints();
+        }
+        if (g_PointCount < 2)
+            return;
+    }
+
     if (!g_ActiveGoal)
     {
         g_ActiveGoal = goal;
@@ -198,6 +210,9 @@ SelectActivePoints()
     new wanted = players <= clamp(get_pcvar_num(g_SplitPlayers), 1, 32)
         ? 2 : TEAMDM_POINT_COUNT;
     g_ActiveCount = min(wanted, g_PointCount);
+    // Force a ring rebuild and restart the draw cycle for the new point set.
+    g_RingRadius = 0.0;
+    g_RenderPoint = 0;
     if (g_ActiveCount >= TEAMDM_POINT_COUNT || g_PointCount < TEAMDM_POINT_COUNT)
     {
         for (new i; i < g_ActiveCount; i++)

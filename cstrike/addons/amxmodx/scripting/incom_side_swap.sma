@@ -289,6 +289,13 @@ public mapm_vote_finished(const map[], type, totalVotes)
         set_task(1.0, "AdvanceAfterResult", TASK_NEXT_MAP);
 }
 
+public client_putinserver(id)
+{
+    // Late joiners during the result screen still see the match statistics.
+    if (g_MatchWon && !is_user_bot(id) && !is_user_hltv(id))
+        show_motd(id, g_Motd, "Итоги матча");
+}
+
 public OnPlayerCommand(id, command, seed)
 {
     if (!g_MatchWon || !is_user_alive(id))

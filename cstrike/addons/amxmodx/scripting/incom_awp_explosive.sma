@@ -15,6 +15,7 @@
 #define ATTRIBUTION_WINDOW 0.5
 
 new g_Enable, g_DeathMsg;
+new g_AwpHitBy[MAX_PLAYERS + 1];
 new Float:g_AwpHitAt[MAX_PLAYERS + 1];
 new bool:g_AwpMap;
 
@@ -63,6 +64,7 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
     if (weapon <= 0 || WeaponIdType:get_member(weapon, m_iId) != WEAPON_AWP)
         return HC_CONTINUE;
 
+    g_AwpHitBy[victim] = attacker;
     g_AwpHitAt[victim] = get_gametime();
     emit_sound(victim, CHAN_ITEM, EXPLOSION_SOUND, VOL_NORM, ATTN_NORM, 0, PITCH_NORM);
     new taken = ExecuteHamB(Ham_TakeDamage, victim, inflictor, attacker, LETHAL_DAMAGE, DMG_GRENADE);
@@ -89,8 +91,8 @@ public OnDeathMessage(msgId, destination, receiver)
     if (victim < 1 || victim > MaxClients
         || get_gametime() - g_AwpHitAt[victim] > ATTRIBUTION_WINDOW)
         return PLUGIN_CONTINUE;
-    new killer = get_msg_arg_int(1);
-    if (killer < 1 || killer > MaxClients)
+    // Only the shooter of the explosive round may appear as the AWP killer.
+    if (get_msg_arg_int(1) != g_AwpHitBy[victim])
         return PLUGIN_CONTINUE;
     set_msg_arg_int(3, ARG_BYTE, _:WEAPON_AWP);
     return PLUGIN_CONTINUE;

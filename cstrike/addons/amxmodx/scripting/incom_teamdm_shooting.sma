@@ -67,11 +67,13 @@ new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPO
 new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
 new bool:g_HasLayout;
 new bool:g_DeMap, bool:g_CsMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
+new bool:g_AwpMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire;
 new bool:g_FriendlyFireChanged, bool:g_DePlainDone;
 new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_FragsBefore[MAX_PLAYERS + 1];
 new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
+new Float:g_NextAvailability;
 const RESULT_LIMIT = 5;
 new g_Objectives[MAX_PLAYERS + 1], g_ContributedPoints[MAX_PLAYERS + 1];
 new g_WinnerMotd[MAX_MOTD_LENGTH], g_NextMap[32];
@@ -96,6 +98,7 @@ public plugin_precache()
     get_mapname(map, charsmax(map));
     g_DeMap = equali(map, "de_", 3) != 0;
     g_CsMap = equali(map, "cs_", 3) != 0;
+    g_AwpMap = containi(map, "awp") >= 0;
     // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
     if (!g_CsMap)
         for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
@@ -144,14 +147,20 @@ public plugin_cfg()
     for (new i; i < sizeof ARMS_WEAPONS; i++)
         g_WeaponIds[i] = WeaponIdType:get_weaponid(ARMS_WEAPONS[i]);
 
+    RefreshAvailability();
+    set_task(0.2, "UpdateMatch", .flags = "b");
+}
+
+// Admins can add spawn or capture points mid-map; refresh their availability
+// before the next vote so the new points show up without a map change.
+RefreshAvailability()
+{
     g_SpawnCount = LibraryExists("incom_spawn_points", LibType_Library) ? incom_spawn_count() : 0;
     g_HasSpawns = g_SpawnCount >= clamp(get_pcvar_num(g_MeatMinSpawns), 1, 64);
-
     // Points mode requires at least two configured capture points.
     new Float:capture[TEAMDM_POINT_COUNT][3], captureCount;
     g_HasLayout = LoadTeamDmCapturePoints(capture, captureCount) && captureCount >= 2
         || LoadTeamDmLayout(capture);
-    set_task(0.2, "UpdateMatch", .flags = "b");
 }
 
 public plugin_end()
@@ -255,11 +264,6 @@ bool:FfaMode()
     return g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa;
 }
 
-bool:MeatActive()
-{
-    return TeamDmEnabled() && g_Mode == TEAMDM_MODE_MEAT && !g_MatchWon;
-}
-
 // Voting happens on TeamDM maps and on de_* maps with enough meat spawn points.
 bool:VoteAllowed()
 {
@@ -316,6 +320,11 @@ public UpdateMatch()
 
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
         return;
+    if (g_Ballot == BALLOT_NONE && now >= g_NextAvailability)
+    {
+        g_NextAvailability = now + 3.0;
+        RefreshAvailability();
+    }
     if (!VoteAllowed() || is_vote_started() || is_vote_finished())
     {
         AbortBallot();
@@ -592,13 +601,14 @@ ApplyVoteResult(shooting)
     client_print_color(0, print_team_default, "^4[Режим]^1 %s. %s.", title, SHOOTING_NAMES[shooting]);
     if (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa)
         client_print_color(0, print_team_default, "^4[Режим]^1 Гонка вооружений: каждый сам за себя.");
-    if (g_SelectedMode == TEAMDM_MODE_MEAT)
-        ActivateMeat();
+    // Both FFA formats (meat and arms race) need friendly fire to work.
+    if (g_SelectedMode == TEAMDM_MODE_MEAT || (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa))
+        ActivateFfa();
     server_cmd("sv_restart 1");
 }
 
 // The meat mode needs respawn, friendly fire and no bomb for the rest of the map.
-ActivateMeat()
+ActivateFfa()
 {
     if (g_TeamDm && !get_pcvar_num(g_TeamDm))
         set_pcvar_num(g_TeamDm, 1);
@@ -792,7 +802,7 @@ public OnDropCommand(id)
 // The meat mode hands out no bomb at all.
 public OnGiveC4()
 {
-    return MeatActive() ? HC_SUPERCEDE : HC_CONTINUE;
+    return FfaMode() ? HC_SUPERCEDE : HC_CONTINUE;
 }
 
 public OnDeathMessage()
@@ -853,17 +863,17 @@ public EquipAfterKill(userId)
         GiveArmsWeapon(id, false);
 }
 
-// CS takes a frag away for team kills; the meat mode counts every kill.
+// CS takes a frag away for team kills; every FFA mode counts each kill.
 public OnMeatKilledPre(victim, attacker, gib)
 {
-    if (!MeatActive() || attacker < 1 || attacker > MaxClients || !is_user_connected(attacker))
+    if (!FfaMode() || attacker < 1 || attacker > MaxClients || !is_user_connected(attacker))
         return;
     g_FragsBefore[attacker] = get_entvar(attacker, var_frags);
 }
 
 public OnMeatKilled(victim, attacker, gib)
 {
-    if (!MeatActive() || attacker < 1 || attacker > MaxClients || attacker == victim
+    if (!FfaMode() || attacker < 1 || attacker > MaxClients || attacker == victim
         || !is_user_connected(attacker) || !is_user_connected(victim))
         return;
     if (get_member(attacker, m_iTeam) != get_member(victim, m_iTeam))
@@ -1057,6 +1067,9 @@ public OnPlayerTraceAttack(victim, attacker, Float:damage, Float:direction[3], t
 
     new item = get_member(attacker, m_pActiveItem);
     if (item <= 0)
+        return HC_CONTINUE;
+    // Explosive AWP rounds kill from any hitbox, even in heads-only rounds.
+    if (g_AwpMap && WeaponIdType:get_member(item, m_iId) == WEAPON_AWP)
         return HC_CONTINUE;
     new InventorySlotType:slot = rg_get_weapon_info(WeaponIdType:get_member(item, m_iId), WI_SLOT);
     return slot == PRIMARY_WEAPON_SLOT || slot == PISTOL_SLOT ? HC_SUPERCEDE : HC_CONTINUE;
