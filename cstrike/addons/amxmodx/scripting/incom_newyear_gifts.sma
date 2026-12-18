@@ -2087,14 +2087,35 @@ CasePrice(type)
     return clamp(get_pcvar_num(price), 1, GIFT_MAX_BALANCE);
 }
 
-// Skins inherit the value of their case: the pricier the case, the pricier
-// every skin in it. CASE_PRICE_REFERENCE is the base price the raw formulas
-// assume; round up in the player's favour.
-#define CASE_PRICE_REFERENCE 60
+// Skin prices are a fixed ladder per rarity scaled by the case price and the
+// quality multiplier: Цена = Ступень × Множитель × ЦенаКейса / 120. The number
+// of sibling skins of the same rarity no longer affects the price, and rounding
+// stays in the player's favour. The steps calibrate to the reference case:
+// обычный 10, редкий 37, эпический 266, легендарный 2400, нож 15 000 за кейс 60.
+new const PRICE_STEPS[CASE_RARITY_COUNT + 1] = {10, 37, 133, 800, 3000};
 
-stock ScaleSkinValueToCase(rawValue, type)
+// Quality multipliers keep their cvars: обычное/редкое ×2, эпическое ×4,
+// легендарное ×6, нож ×10. Multipliers are converted to hundredths for the math.
+stock DuplicateMultiplierHundredth(group)
 {
-    return ScaleRewardRoundedUp(rawValue, CasePrice(type), CASE_PRICE_REFERENCE);
+    new cvar = g_DuplicateMultiplierOther;
+    if (group == CASE_RARITY_COUNT)
+        cvar = g_DuplicateMultiplierKnife;
+    else if (group == CASE_RARITY_LEGENDARY)
+        cvar = g_DuplicateMultiplierLegendary;
+    else if (group == CASE_RARITY_EPIC)
+        cvar = g_DuplicateMultiplierEpic;
+    return floatround(floatclamp(get_pcvar_float(cvar), 0.0, 100.0) * 100.0);
+}
+
+stock SkinValue(type, skin)
+{
+    new group = CaseRewardGroup(skin);
+    new head = PRICE_STEPS[group] * DuplicateMultiplierHundredth(group);
+    new price = CasePrice(type);
+    if (head > cellmax / price)
+        return cellmax;
+    return (head * price + 11999) / 12000;
 }
 
 ScaleRewardRoundedUp(amount, multiplier, divisor)
@@ -2584,26 +2605,6 @@ TokenCaseRoll(type, roll)
     return -1;
 }
 
-TokenDuplicateValue(type, skin)
-{
-    new group = CaseRewardGroup(skin), skins[5], count = TokenGroupSkins(type, group, skins);
-    return DuplicateMultiplierScaled(GiftSkinWeapon(skin), GiftSkinRarity(skin))
-        * count / TokenGroupWeight(type, group);
-}
-
-DuplicateMultiplierScaled(weapon, rarity)
-{
-    new cvar = g_DuplicateMultiplierOther;
-    if (weapon == CASE_WEAPON_BUTTERFLY)
-        cvar = g_DuplicateMultiplierKnife;
-    else if (rarity == CASE_RARITY_LEGENDARY)
-        cvar = g_DuplicateMultiplierLegendary;
-    else if (rarity == CASE_RARITY_EPIC)
-        cvar = g_DuplicateMultiplierEpic;
-
-    return floatround(floatclamp(get_pcvar_float(cvar), 0.0, 100.0) * 10000.0);
-}
-
 bool:QueueCaseRewards(type, count, queue[CASE_STOCK_MAX + 1], stored)
 {
     for (new i = 0; i < count; i++)
@@ -2728,13 +2729,7 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         g_RevealCredit[id][i] = 0;
         if (inventory[reward] && (autoSellMask & (1 << CaseRewardGroup(reward))))
         {
-            new weapon = GiftSkinWeapon(reward), rarity = GiftSkinRarity(reward);
-            new skins[GIFT_KNIFE_VARIANTS], skinCount = GiftRaritySkins(weapon, rarity, skins);
-            if (!skinCount)
-                skinCount = 1;
-            new sale = tokens ? TokenDuplicateValue(type, reward)
-                : CaseDuplicateValue(type, weapon, rarity, skinCount, DuplicateMultiplierScaled(weapon, rarity));
-            sale = ScaleSkinValueToCase(sale, type);
+            new sale = SkinValue(type, reward);
             new limit = tokens ? incom_tokens_limit() : GIFT_MAX_BALANCE;
             new credit = min(sale, max(0, limit - balance));
             if (credit > 0)
@@ -4064,21 +4059,18 @@ public Float:NativeInventoryValue(plugin, params)
 
 InventorySaleValue(skin)
 {
-    new weapon = GiftSkinWeapon(skin), rarity = GiftSkinRarity(skin);
+    new weapon = GiftSkinWeapon(skin);
     if (skin >= GIFT_WINTER_SKINS)
     {
         new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        return ScaleSkinValueToCase(TokenDuplicateValue(type, skin), type);
+        return SkinValue(type, skin);
     }
     new caseId = CASE_TYPE_CT;
     if (weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
         caseId = CASE_TYPE_T;
     else if (weapon == CASE_WEAPON_AWP || weapon == CASE_WEAPON_DEAGLE)
         caseId = CASE_TYPE_SNIPER;
-    new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
-    return ScaleSkinValueToCase(
-        CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity)),
-        caseId);
+    return SkinValue(caseId, skin);
 }
 
 FindConnectedUserId(userId)
