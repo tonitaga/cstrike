@@ -12,6 +12,8 @@ new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
 new const SPAWN_CLASS[][] = {"", "info_player_deathmatch", "info_player_start"};
 new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
 const DEPOT_SEGMENTS = 16;
+new const DEPOT_BORDER_COLOR[] = {155, 195, 235};
+new const DEPOT_WALL_COLOR[] = {35, 75, 145};
 new const Float:FLAG_BASE_OFFSET = 26.0;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
@@ -300,14 +302,14 @@ DrawDepotCylinder(id, team, Float:radius)
     for (new i; i < DEPOT_SEGMENTS; i++)
     {
         new next = (i + 1) % DEPOT_SEGMENTS;
-        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, 255);
-        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], height, height, 220);
+        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, DEPOT_BORDER_COLOR, 175);
+        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], height, height, DEPOT_BORDER_COLOR, 145);
         if (i % 2 == 0)
-            DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][i], 0.0, height, 180);
+            DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][i], 0.0, height, DEPOT_WALL_COLOR, 190);
     }
 }
 
-DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, brightness)
+DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[3], brightness)
 {
     message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
     write_byte(TE_BEAMPOINTS);
@@ -323,9 +325,9 @@ DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, F
     write_byte(6);
     write_byte(16);
     write_byte(0);
-    write_byte(0);
-    write_byte(245);
-    write_byte(255);
+    write_byte(color[0]);
+    write_byte(color[1]);
+    write_byte(color[2]);
     write_byte(brightness);
     write_byte(0);
     message_end();
@@ -370,7 +372,7 @@ UpdateCarrier(Float:now, bool:refresh)
         return;
     set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
-        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в бирюзовую зону на своём спавне");
+        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в синюю зону на своём спавне");
     else
         ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы доставить флаг");
 }

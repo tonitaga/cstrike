@@ -140,7 +140,7 @@ public plugin_cfg()
     );
 
     g_MusicPrice = register_cvar("amx_incom_music_catalog_price", "10");
-    g_WaveInterval = register_cvar("amx_incom_music_wave_minutes", "10");
+    g_WaveInterval = register_cvar("amx_incom_music_wave_minutes", "20");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_music.cfg^"");
     server_exec();
 
