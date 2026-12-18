@@ -12,6 +12,12 @@ enum _:Ballot
     BALLOT_SHOOTING
 };
 
+new const COUNTDOWN_SOUNDS[][] =
+{
+    "sound/fvox/one.wav", "sound/fvox/two.wav", "sound/fvox/three.wav",
+    "sound/fvox/four.wav", "sound/fvox/five.wav"
+};
+
 new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений"};
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
@@ -38,13 +44,13 @@ const TASK_NEXT_MAP = 28160;
 const FADE_STAY_OUT = 4;
 
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_Hud, g_ResultForward;
-new g_ScreenFade;
+new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_Mode, g_SelectedMode, g_FlagGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
 new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
 new bool:g_SupportedMap, bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
-new Float:g_ReadyAt, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
+new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
 new g_WinnerMotd[768], g_NextMap[32];
 
 public plugin_natives()
@@ -54,6 +60,16 @@ public plugin_natives()
     register_native("incom_teamdm_match_mode", "NativeMatchMode");
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
     register_native("incom_teamdm_flag_win", "NativeFlagWin");
+}
+
+public plugin_precache()
+{
+    new map[32];
+    get_mapname(map, charsmax(map));
+    g_SupportedMap = !equali(map, "de_", 3) && !equali(map, "cs_", 3);
+    if (g_SupportedMap)
+        for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
+            precache_generic(COUNTDOWN_SOUNDS[i]);
 }
 
 public plugin_init()
@@ -85,9 +101,6 @@ public plugin_init()
 
 public plugin_cfg()
 {
-    new map[32];
-    get_mapname(map, charsmax(map));
-    g_SupportedMap = !equali(map, "de_", 3) && !equali(map, "cs_", 3);
     g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
@@ -101,7 +114,7 @@ public plugin_cfg()
 
 public NativeVoteActive()
 {
-    return g_Menu != -1;
+    return IsVoteActive();
 }
 
 public NativeMatchMode()
@@ -198,13 +211,13 @@ public UpdateMatch()
     {
         if (players < clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients))
         {
-            g_ReadyAt = 0.0;
+            AbortBallot();
             return;
         }
         if (g_ReadyAt == 0.0)
             g_ReadyAt = now + float(clamp(get_pcvar_num(g_VoteDelay), 0, 300));
         if (now >= g_ReadyAt)
-            StartBallot(BALLOT_MODE);
+            UpdateVotePreparation(now);
         return;
     }
 
@@ -218,6 +231,40 @@ public UpdateMatch()
         FinishBallot(votes, total);
     else if (now >= g_NextMenu)
         RefreshBallot(votes, total);
+}
+
+UpdateVotePreparation(Float:now)
+{
+    if (g_PrepareUntil == 0.0)
+    {
+        g_PrepareUntil = now + float(sizeof COUNTDOWN_SOUNDS);
+        g_LastCountdown = 0;
+    }
+    if (now >= g_PrepareUntil)
+    {
+        g_PrepareUntil = 0.0;
+        StartBallot(BALLOT_MODE);
+        return;
+    }
+
+    new remaining = clamp(floatround(g_PrepareUntil - now, floatround_ceil), 1, sizeof COUNTDOWN_SOUNDS);
+    new bool:announce = remaining != g_LastCountdown;
+    g_LastCountdown = remaining;
+    set_hudmessage(90, 245, 100, -1.0, 0.30, 0, 0.0, 1.05, 0.0, 0.0, -1);
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!IsHuman(id))
+            continue;
+
+        new bool:justJoined = !g_VoteDarkened[id];
+        if (justJoined)
+            SetVoteScreen(id, true);
+        if (announce || justJoined)
+        {
+            ShowSyncHudMsg(id, g_Hud, "Голосование TeamDM через %d", remaining);
+            rg_send_audio(id, COUNTDOWN_SOUNDS[remaining - 1]);
+        }
+    }
 }
 
 StartBallot(ballot)
@@ -356,6 +403,7 @@ CloseBallot()
 AbortBallot()
 {
     CloseBallot();
+    g_PrepareUntil = 0.0;
     ClearVoteScreens();
     g_ReadyAt = 0.0;
 }
@@ -380,20 +428,28 @@ ClearVoteScreens()
 {
     for (new id = 1; id <= MaxClients; id++)
         if (g_VoteDarkened[id] && is_user_connected(id))
+        {
+            ClearSyncHud(id, g_Hud);
             SetVoteScreen(id, false);
+        }
 }
 
 public KeepVoteScreenDark(message, destination, id)
 {
     // Do not turn unrelated broadcasts into a persistent fade for untracked clients.
-    if (g_Menu != -1 && !g_SendingVoteFade && (!id || g_VoteDarkened[id]))
+    if (IsVoteActive() && !g_SendingVoteFade && (!id || g_VoteDarkened[id]))
         return PLUGIN_HANDLED;
     return PLUGIN_CONTINUE;
 }
 
+bool:IsVoteActive()
+{
+    return g_PrepareUntil > 0.0 || g_Menu != -1;
+}
+
 bool:IsGameplayLocked()
 {
-    return g_Menu != -1 || g_MatchWon;
+    return IsVoteActive() || g_MatchWon;
 }
 
 public OnRoundRestart()
@@ -436,7 +492,7 @@ public client_putinserver(id)
 
 public OnPlayerSpawn(id)
 {
-    if (g_Menu != -1 && IsHuman(id))
+    if (IsVoteActive() && IsHuman(id))
         SetVoteScreen(id, true);
     if (ArmsActive() && is_user_alive(id))
         GiveArmsWeapon(id, true);
