@@ -28,6 +28,11 @@
 // Спавн-классы: [0] — CT (info_player_start), [1] — T (info_player_deathmatch)
 new const TREE_SPAWN_CLASSES[TREE_COUNT][] = {"info_player_start", "info_player_deathmatch"};
 
+// Centers between the main CT and T spawn rows, above the floor trace.
+new const XMAS_TREE_MAP[] = "$2000$_xmas";
+new const Float:XMAS_TREE_SPOTS[TREE_COUNT][3] = {{92.0, 670.0, -64.0}, {92.0, -478.0, -64.0}};
+new bool:g_UseXmasTreeSpots;
+
 new g_TreeEntities[TREE_COUNT];
 new bool:g_TreeSpawned[TREE_COUNT];
 new g_TreeVault = INVALID_HANDLE;
@@ -50,6 +55,10 @@ public plugin_precache()
 public plugin_init()
 {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
+
+	new map[32];
+	get_mapname(map, charsmax(map));
+	g_UseXmasTreeSpots = equali(map, XMAS_TREE_MAP) != 0;
 
 	bind_pcvar_num(
 		create_cvar("incom_tree_enabled", "1",
@@ -205,6 +214,13 @@ SpawnTrees()
 
 bool:FindTreeSpot(side, Float:origin[3])
 {
+    if (g_UseXmasTreeSpots)
+    {
+        origin = XMAS_TREE_SPOTS[side];
+        if (IsGroundSpot(origin) && HasTreeSpawnClearance(origin))
+            return true;
+    }
+
     new const Float:offsets[][] = {
         {72.0, 0.0}, {-72.0, 0.0}, {0.0, 72.0}, {0.0, -72.0},
         {96.0, 96.0}, {-96.0, 96.0}, {96.0, -96.0}, {-96.0, -96.0}

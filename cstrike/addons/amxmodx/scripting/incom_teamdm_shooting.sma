@@ -299,7 +299,9 @@ ChoiceCount()
 
 RefreshBallot(const votes[4], total)
 {
-    g_NextMenu = get_gametime() + 1.0;
+    new Float:now = get_gametime();
+    new remaining = max(1, floatround(g_Deadline - now, floatround_ceil));
+    g_NextMenu = g_Deadline - float(remaining - 1);
     new choice[80], label[104];
     for (new i; i < ChoiceCount(); i++)
     {
@@ -315,10 +317,17 @@ RefreshBallot(const votes[4], total)
 
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (IsHuman(id) && !g_VoteDarkened[id])
+        if (!IsHuman(id))
+            continue;
+
+        if (!g_VoteDarkened[id])
             SetVoteScreen(id, true);
         if (IsVoter(id))
+        {
             menu_display(id, g_Menu);
+            set_hudmessage(90, 245, 100, -1.0, 0.30, 0, 0.0, 1.25, 0.0, 0.0, -1);
+            ShowSyncHudMsg(id, g_Hud, "До конца голосования: %d с", remaining);
+        }
     }
 }
 
