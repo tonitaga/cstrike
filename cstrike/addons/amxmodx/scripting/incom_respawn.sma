@@ -9,6 +9,7 @@
 #include <parse_color>
 #include <reapi>
 #include <incom_teamdm_shooting>
+#include <incom_spawn_points>
 #include <string>
 
 #define PLUGIN  "Incomsystem Respawn"
@@ -186,6 +187,7 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayer_ThrowGrenade, "OnThrowGrenade");
 	RegisterHookChain(RG_CBasePlayer_OnSpawnEquip, "CBasePlayer_OnSpawnEquip_Post", true);
 	RegisterHookChain(RG_CBasePlayer_Killed, "CBasePlayer_Killed_Post", true);
+	RegisterHookChain(RG_CBasePlayer_Spawn, "CBasePlayer_Spawn_Post", true);
 
 	register_dictionary("incom_respawn.txt");
 
@@ -454,6 +456,47 @@ public CBasePlayer_Killed_Post(playerId, attacker, gibType)
 {
 	if (get_pcvar_num(g_RespawnEnabled))
 		SchedulePlayerRespawn(playerId);
+}
+
+// The meat mode respawns everyone at the custom points spread over the map.
+public CBasePlayer_Spawn_Post(playerId)
+{
+	if (!get_pcvar_num(g_RespawnEnabled) || !is_user_alive(playerId))
+		return;
+	if (!incom_teamdm_ffa_mode())
+		return;
+	if (!LibraryExists("incom_spawn_points", LibType_Library))
+		return;
+
+	new count = incom_spawn_count();
+	if (count <= 0)
+		return;
+
+	new Float:origin[3];
+	for (new attempt; attempt < 8; attempt++)
+	{
+		incom_spawn_get(random_num(0, count - 1), origin);
+		if (!IsSpawnPointOccupied(origin))
+			break;
+	}
+
+	engfunc(EngFunc_SetOrigin, playerId, origin);
+	new Float:velocity[3];
+	set_entvar(playerId, var_velocity, velocity);
+}
+
+bool:IsSpawnPointOccupied(const Float:origin[3])
+{
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (!is_user_alive(id))
+			continue;
+		new Float:position[3];
+		get_entvar(id, var_origin, position);
+		if (get_distance_f(position, origin) < 72.0)
+			return true;
+	}
+	return false;
 }
 
 SchedulePlayerRespawn(playerId)

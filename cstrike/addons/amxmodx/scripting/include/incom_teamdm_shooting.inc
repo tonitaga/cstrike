@@ -9,11 +9,14 @@ enum _:TeamDmMode
     TEAMDM_MODE_PLAIN,
     TEAMDM_MODE_FLAG,
     TEAMDM_MODE_ARMS,
-    TEAMDM_MODE_POINTS
+    TEAMDM_MODE_POINTS,
+    TEAMDM_MODE_MEAT
 };
 
 native bool:incom_teamdm_shooting_vote_active();
 native incom_teamdm_match_mode();
+// True while every player is a valid target: «Мясорубка» or an FFA arms race.
+native bool:incom_teamdm_ffa_mode();
 native incom_teamdm_flag_goal();
 const TEAMDM_POINT_PRECISION = 100;
 
