@@ -24,7 +24,7 @@ new g_Flag, g_Carrier, g_CarrierTeam, g_Glow, g_ScoreHud, g_CarrierHud;
 new g_Score[3];
 new Float:g_Depot[3][3], Float:g_Center[3];
 new Float:g_HoldStarted, Float:g_NextHud, Float:g_PickupStarted[MAX_PLAYERS + 1];
-new Float:g_FlagReady, Float:g_RingRadius;
+new Float:g_FlagReady, Float:g_ReturnAt, Float:g_RingRadius;
 new Float:g_Ring[3][DEPOT_SEGMENTS][3];
 new g_CarrierRgb[3];
 new bool:g_MapReady;
@@ -194,13 +194,15 @@ public UpdateFlag()
         PlaceStandingFlag(g_Center);
         AnnounceFlagSpawn();
     }
+    else if (g_ReturnAt > 0.0 && now >= g_ReturnAt)
+        ReturnFlagToCenter();
 
     if (!g_Carrier)
         FindCarrier(now, refresh);
     else if (!IsParticipant(g_Carrier) || get_user_team(g_Carrier) != g_CarrierTeam)
         ScheduleFlagSpawn(g_ReturnDelay);
     else if (!is_user_alive(g_Carrier))
-        ScheduleFlagSpawn(g_ReturnDelay);
+        DropFlag(g_Carrier);
     else
         UpdateCarrier(now, refresh);
 }
@@ -226,6 +228,7 @@ FindCarrier(Float:now, bool:refresh)
         if (remaining <= 0.0)
         {
             ResetPickup();
+            g_ReturnAt = 0.0;
             g_Carrier = id;
             g_CarrierTeam = get_user_team(id);
             entity_set_int(g_Flag, EV_INT_effects, EF_NODRAW);
@@ -236,7 +239,10 @@ FindCarrier(Float:now, bool:refresh)
         if (refresh && !g_PickupStarted[id])
         {
             set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы подобрать флаг");
+            if (g_ReturnAt > 0.0)
+                ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы перехватить флаг (%.1f с)", g_ReturnAt - now);
+            else
+                ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы подобрать флаг");
         }
     }
     free_tr2(trace);
@@ -450,7 +456,7 @@ public OnPlayerKilled(id, attacker, gibType)
 {
     StopFlagHold(id, g_PickupStarted[id]);
     if (id == g_Carrier)
-        ScheduleFlagSpawn(g_ReturnDelay);
+        DropFlag(id);
 }
 
 public OnCarrierCommand(id, command, seed)
@@ -507,8 +513,57 @@ ScheduleFlagSpawn(delayCvar)
     g_FlagReady = get_gametime() + floatmax(0.0, get_pcvar_float(delayCvar));
 }
 
+DropFlag(id)
+{
+    new Float:delay = get_pcvar_float(g_ReturnDelay);
+    if (!g_Flag || !is_valid_ent(g_Flag))
+    {
+        ScheduleFlagSpawn(g_ReturnDelay);
+        return;
+    }
+
+    ClearCarrier();
+    if (delay <= 0.0)
+    {
+        ReturnFlagToCenter();
+        return;
+    }
+
+    new Float:start[3], Float:ground[3], Float:fraction, Float:normal[3];
+    entity_get_vector(id, EV_VEC_origin, start);
+    CopyFlagPoint(start, ground);
+    ground[2] -= 256.0;
+
+    new trace = create_tr2();
+    engfunc(EngFunc_TraceLine, start, ground, IGNORE_MONSTERS, id, trace);
+    get_tr2(trace, TR_flFraction, fraction);
+    get_tr2(trace, TR_vecPlaneNormal, normal);
+    get_tr2(trace, TR_vecEndPos, ground);
+    new bool:safeGround = fraction < 1.0 && normal[2] >= 0.7 && !get_tr2(trace, TR_StartSolid);
+    free_tr2(trace);
+
+    if (!safeGround)
+    {
+        ReturnFlagToCenter();
+        return;
+    }
+
+    ground[2] += FLAG_BASE_OFFSET;
+    PlaceStandingFlag(ground);
+    g_ReturnAt = get_gametime() + delay;
+}
+
+ReturnFlagToCenter()
+{
+    g_ReturnAt = 0.0;
+    ResetPickup();
+    PlaceStandingFlag(g_Center);
+    AnnounceFlagSpawn();
+}
+
 RemoveFlag()
 {
+    g_ReturnAt = 0.0;
     if (g_Flag && is_valid_ent(g_Flag))
         remove_entity(g_Flag);
     g_Flag = 0;
