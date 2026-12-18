@@ -108,6 +108,11 @@ public plugin_init() {
 
 	RegCvars()
 
+	new map[64]
+	get_mapname(map, charsmax(map))
+	if(containi(map, "35hp") >= 0)
+		return
+
 	g_tSteamIDs = TrieCreate()
 	g_aSteamIdAccessArray = ArrayCreate(SteamIdAccessStoreStruct)
 	g_aAmxxAccessArray = ArrayCreate(AmxxAccessStoreStruct)

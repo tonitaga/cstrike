@@ -332,19 +332,22 @@ QuestLabel(mask, mode, amount, kinds, label[], size)
 
 public ShowQuests(id)
 {
+    static const header[] = "<!doctype html><meta charset=utf-8><style>body{margin:12px;background:#121c26;color:#e5e9ef;font:13px Segoe UI,Tahoma,sans-serif}h2{margin:0 0 12px;border-left:3px solid #efbd66;padding-left:9px}table{width:100%;border-collapse:collapse;background:#17232e}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid #354454}th{background:#213241}td+td{color:#f7d99d}td:nth-child(3){width:28%}progress{width:100%;height:8px;accent-color:#efbd66}</style><h2>Задания</h2>";
+    static html[1536];
     new key[40];
+    new length = copy(html, charsmax(html), header);
     if (!QuestsEnabled())
     {
-        show_motd(id, "<meta charset=utf-8><h2>Задания</h2>Активных событий сейчас нет.", "Задания");
+        add(html, charsmax(html), "<p>Активных событий сейчас нет.</p>");
+        show_motd(id, html, "Задания");
         return PLUGIN_HANDLED;
     }
     if (!GetPlayerKey(id, key, charsmax(key)))
         return PLUGIN_HANDLED;
 
-    new questState[QUEST_PERIODS][QUEST_STATE], html[1536], label[60], prize[40];
+    new questState[QUEST_PERIODS][QUEST_STATE], label[60], prize[40];
     LoadQuests(key, questState);
-    new length = copy(html, charsmax(html),
-        "<meta charset=utf-8><style>body{margin:12px;background:#101824;color:#edf3fa;font:14px Arial}h3{color:#ffd279;margin:0 0 5px}table{width:100%;border-spacing:0 2px}th,td{padding:3px 7px;text-align:left}th{color:#a6c7f0}td{background:#1e2c40}td:nth-child(2){color:#ffd279}td:nth-child(3){width:32%}td:last-child{text-align:right}td+td{white-space:nowrap}progress{width:100%;height:9px;accent-color:#64d6b0}</style><h3>Новый год</h3><table>");
+    length += copy(html[length], charsmax(html) - length, "<table>");
     for (new period; period < QUEST_PERIODS; period++)
     {
         length += formatex(html[length], charsmax(html) - length, "<tr><th colspan=4>%s", QUEST_GROUPS[period]);

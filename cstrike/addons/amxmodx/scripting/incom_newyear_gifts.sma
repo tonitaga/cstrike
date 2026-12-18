@@ -450,6 +450,8 @@ public plugin_natives()
     register_native("incom_newyear_snowflakes_admin_adjust", "NativeAdminAdjustSnowflakes");
     register_native("incom_newyear_gift_case_credit", "NativeNewYearGiftCaseCredit");
     register_native("incom_newyear_gift_effect_random", "NativeNewYearGiftEffectRandom");
+    register_native("incom_inventory_prices", "NativeInventoryPrices");
+    register_native("incom_inventory_value", "NativeInventoryValue");
 }
 
 public FilterGiftHudVoteNatives(const name[], index, trap)
@@ -1615,7 +1617,7 @@ bool:IsCurrencyAuthKey(const key[])
     return colons == 2;
 }
 
-LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
+LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1], bool:saveMigrations = true)
 {
     new record[PROFILE_SIZE], offset;
     new bool:migratedSkins;
@@ -1668,12 +1670,12 @@ LoadProfile(const key[], &balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof
         cases[type][length] = 0;
     }
     for (new type = CASE_TYPE_PALETTE; type < sizeof CASE_TYPES; type++)
-        LoadTokenCaseProfile(key, type, cases[type], inventory);
-    if (migratedSkins)
+        LoadTokenCaseProfile(key, type, cases[type], inventory, saveMigrations);
+    if (migratedSkins && saveMigrations)
         SaveProfile(key, balance, inventory, cases);
 }
 
-LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE])
+LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE], bool:saveMigrations)
 {
     new counts[TOKEN_CASE_SLOTS], count = TokenCaseSkinCount(type);
     incom_tokens_case_load_counts(key, type - CASE_TYPE_PALETTE, queue, CASE_STOCK_MAX, counts);
@@ -1699,7 +1701,7 @@ LoadTokenCaseProfile(const key[], type, queue[], inventory[GIFT_COLLECTION_SIZE]
         counts[slot] = 0;
         migrated = true;
     }
-    if (migrated)
+    if (migrated && saveMigrations)
         incom_tokens_case_commit_counts(key, type - CASE_TYPE_PALETTE, 0, queue, counts);
     for (new slot; slot < count; slot++)
         inventory[TokenCaseSkin(type, slot)] = counts[slot];
@@ -2307,18 +2309,43 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
 
 ShowCaseContents(id, type)
 {
-    new url[256], packet[192], address[511];
+    new url[256], packet[192], address[511], owned[(sizeof CASE_ALPHABET + 3) / 5 + 1];
     if (!GetCaseMotdUrl(url, charsmax(url))
         || !BuildCaseContents(type, packet, charsmax(packet))
-        || strlen(url) + strlen(packet) + 48 > charsmax(address))
+        || strlen(url) + strlen(packet) + 48 + sizeof owned > charsmax(address))
     {
         client_print_color(id, print_team_red, "^4[Кейсы]^1 Содержимое кейса временно недоступно.");
         return PLUGIN_HANDLED;
     }
-    formatex(address, charsmax(address), "%s%ccontentview=3&view=%d#!contents;%d;%s",
-             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, type, packet);
+    BuildCaseOwnership(id, type, owned);
+    formatex(address, charsmax(address), "%s%ccontentview=4&view=%d#!contents;%d;%s%s%s",
+             url, contain(url, "?") >= 0 ? '&' : '?', ++g_CaseSceneSerial, type, packet,
+             owned[0] ? ";" : "", owned);
     show_motd(id, address, CASE_TYPES[type][CaseName]);
     return PLUGIN_HANDLED;
+}
+
+BuildCaseOwnership(id, type, owned[])
+{
+    new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    if (!GetPlayerKey(id, key, charsmax(key)))
+        return;
+    LoadProfile(key, balance, inventory, cases, false);
+
+    // Each URL-safe character describes ownership of five case slots.
+    new written;
+    for (new start; start < sizeof CASE_ALPHABET - 1; start += 5)
+    {
+        new mask;
+        for (new bit; bit < 5 && start + bit < sizeof CASE_ALPHABET - 1; bit++)
+        {
+            new skin = CaseStoredSkin(type, CASE_ALPHABET[start + bit]);
+            if (skin >= 0 && inventory[GiftSkinReplacement(skin)] > 0)
+                mask |= 1 << bit;
+        }
+        owned[written++] = CASE_ALPHABET[mask];
+    }
+    owned[written] = 0;
 }
 
 bool:BuildCaseContents(type, packet[], size)
@@ -3961,6 +3988,46 @@ public SelectTransferConfirmation(id, menu, item)
     client_print_color(target, WinterRarityColor(GiftSkinRarity(skin)), "^4[Скины]^1 Игрок ^3%s^1 передал тебе скин ^3[%s]^1 %s%s%s.",
                        senderName, RARITY_NAMES[GiftSkinRarity(skin)], label, label[0] ? " · " : "", g_SkinNames[skin]);
     return ShowInventorySkins(id, g_InventoryWeapon[id]);
+}
+
+public NativeInventoryPrices(plugin, params)
+{
+    if (g_Vault == INVALID_HANDLE || get_param(2) != GIFT_COLLECTION_SIZE)
+        return false;
+    new Float:prices[GIFT_COLLECTION_SIZE], Float:tokenPerSnowflake = 100.0 / float(ExchangeRateHundredth());
+    for (new skin; skin < sizeof prices; skin++)
+    {
+        prices[skin] = float(InventorySaleValue(skin));
+        if (skin < GIFT_WINTER_SKINS)
+            prices[skin] *= tokenPerSnowflake;
+    }
+    set_array_f(1, prices, sizeof prices);
+    return true;
+}
+
+public Float:NativeInventoryValue(plugin, params)
+{
+    new key[40], balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    new mostValuableSkin = -1;
+    if (params >= 4)
+        set_param_byref(4, mostValuableSkin);
+    if (g_Vault == INVALID_HANDLE || get_param(3) != GIFT_COLLECTION_SIZE)
+        return 0.0;
+    get_string(1, key, charsmax(key));
+    LoadProfile(key, balance, inventory, cases, false);
+
+    new Float:prices[GIFT_COLLECTION_SIZE], Float:total;
+    get_array_f(2, prices, sizeof prices);
+    for (new skin; skin < sizeof inventory; skin++)
+        if (inventory[skin])
+        {
+            total += float(inventory[skin]) * prices[skin];
+            if (mostValuableSkin < 0 || prices[skin] > prices[mostValuableSkin])
+                mostValuableSkin = skin;
+        }
+    if (params >= 4 && mostValuableSkin >= 0)
+        set_param_byref(4, mostValuableSkin);
+    return total;
 }
 
 InventorySaleValue(skin)

@@ -8,6 +8,7 @@
 #include <nvault>
 #include <parse_color>
 #include <reapi>
+#include <incom_teamdm_shooting>
 #include <string>
 
 #define PLUGIN  "Incomsystem Respawn"
@@ -84,7 +85,7 @@ new const AMMO_COUNT = 210
 
 #define DEFAULT_ENABLED                "0"
 #define DEFAULT_GODMODE_TIME           "3.0"
-#define DEFAULT_RESPAWN_TIME           "1.0"
+#define DEFAULT_RESPAWN_TIME           "2.0"
 #define DEFAULT_WEAPONS_CHOOSE_ENABLED "1"
 #define DEFAULT_GLOW_COLOR             "255215000"
 #define DEFAULT_HUD_COLOR              "000255255"
@@ -150,7 +151,9 @@ public NativeSetGloryOverride(plugin, params)
 
 bool:GloryAllowed()
 {
-    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0;
+    new mode = incom_teamdm_match_mode();
+    return g_RespawnEnabled != 0 && get_pcvar_num(g_RespawnEnabled) != 0
+        && (mode == TEAMDM_MODE_FLAG || mode == TEAMDM_MODE_PLAIN);
 }
 
 ShowGloryWeaponsMessage(id)
@@ -173,7 +176,7 @@ public plugin_init()
 	register_clcmd("say_team /weapons2", "UseFavoriteTwo");
 
 
-	RegisterHam(Ham_TakeDamage, "player", "OnPlayerTakeDamage");
+	RegisterHamPlayer(Ham_TakeDamage, "OnPlayerTakeDamage");
 	g_ProtectionHud = CreateHudSyncObj();
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeAttack");
 	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeSecondaryAttack");
@@ -375,7 +378,6 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 	if (oldVal == 0 && newVal == 1)
 	{
 		ApplyTeamDmCompanionSettings();
-		set_cvar_float("amx_incom_respawn_time", 1.0);
 
 		client_print(0, print_center, "%L", LANG_PLAYER, "TEAM_DM_ENABLE");
 		server_cmd("sv_restart 1");
@@ -487,7 +489,6 @@ public RespawnPlayerTask(playerData[])
 			return;
 
 		remove_task(g_GodmodeTaskOffset + playerId);
-		SetGodmode(playerId, true);
 
 		new godmodeData[1];
 		godmodeData[0] = playerId;
@@ -574,7 +575,6 @@ CancelProtectionOnAttack(playerId)
 
 RemoveProtection(playerId)
 {
-    SetGodmode(playerId, false);
     StopGodmodeEffects(playerId);
     ClearSyncHud(playerId, g_ProtectionHud);
 }
@@ -586,8 +586,8 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 
 	if (task_exists(g_GodmodeTaskOffset + victim))
 	{
-		// Блокируем урон
-		SetHamParamFloat(4, 0.0); // Устанавливаем урон в 0
+		// Keep takedamage enabled so the game still applies flashbang blindness.
+		SetHamReturnInteger(0);
 		return HAM_SUPERCEDE;
 	}
 	
@@ -611,18 +611,6 @@ stock ShowHudMessage(id, const message[], Float:durationOnScreen)
 	);
 
 	ShowSyncHudMsg(id, g_ProtectionHud, message);
-}
-
-stock SetGodmode(playerId, bool:godmodeEnabled)
-{
-	if (godmodeEnabled)
-	{
-		set_pev(playerId, pev_takedamage, DAMAGE_NO);
-	}
-	else
-	{
-		set_pev(playerId, pev_takedamage, DAMAGE_AIM);
-	}
 }
 
 stock StartGodmodeEffects(playerId)
@@ -668,6 +656,11 @@ bool:CanChooseLoadout(id)
 {
     if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
         return false;
+    if (incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
+    {
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 В гонке вооружений оружие выдаётся автоматически.");
+        return false;
+    }
     if (g_GloryOverride)
     {
         ShowGloryWeaponsMessage(id);
@@ -687,7 +680,7 @@ public ShowWeaponsMenu(playerId)
     if (selection == UNDEFINED_SET)
         selection = DefaultWeaponSet(playerId);
     FormatLoadoutName(selection, loadout, charsmax(loadout));
-    formatex(title, charsmax(title), "\yОружие TeamDM^n\wПри возрождении: \y%s", loadout);
+    formatex(title, charsmax(title), "\yОружие TeamDM^n\wВыбранный комплект: \y%s", loadout);
     new menu = menu_create(title, "WeaponCase");
     for (new slot; slot < sizeof g_FavoriteLoadouts[]; slot++)
     {
@@ -766,8 +759,6 @@ public SelectLoadoutPreset(id, menu, item)
         return SaveFavoriteLoadout(id, slot, selection);
 
     SetActiveLoadout(id, selection);
-    if (is_user_alive(id))
-        GiveWeapons(id);
     return ShowWeaponsMenu(id);
 }
 
@@ -920,7 +911,8 @@ bool:UseFavorite(id, slot)
     SetActiveLoadout(id, selection);
     new name[48];
     FormatLoadoutName(selection, name, charsmax(name));
-    client_print_color(id, print_team_default, "^4[TeamDM]^1 При возрождении: ^3%s^1.", name);
+    client_print_color(id, print_team_default, "^4[TeamDM]^1 %s: ^3%s^1.",
+        is_user_alive(id) ? "Комплект выдан" : "При возрождении", name);
     return true;
 }
 
@@ -929,11 +921,13 @@ SetActiveLoadout(id, selection)
     g_SelectedWeaponsStorage[id] = selection;
     g_LoadoutChanges[id] |= 1 << LOADOUT_ACTIVE;
     SaveWeaponsSelection(id);
+    if (is_user_alive(id))
+        GiveWeapons(id);
 }
 
 stock GiveWeapons(playerId)
 {
-    if (g_GloryOverride)
+    if (g_GloryOverride || incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
         return PLUGIN_HANDLED;
 
     new selectedType = g_SelectedWeaponsStorage[playerId];

@@ -2,7 +2,8 @@
     "use strict";
     var route = location.hash;
     if (route.indexOf("#!contents;") !== 0 && route.indexOf("#!inventory;") !== 0
-        && route.indexOf("#!stats;") !== 0 && route.indexOf("#!history;") !== 0) return;
+        && route.indexOf("#!stats;") !== 0 && route.indexOf("#!history;") !== 0
+        && route.indexOf("#!topinv;") !== 0) return;
 
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var tiers = [
@@ -73,8 +74,129 @@
         document.getElementById("reveal-scene").className += " hidden";
         document.body.className += " contents-mode";
         page.className = "case-contents";
+        document.getElementById("contents-kicker").className = "hidden";
         heading.textContent = title;
         document.title = title;
+    }
+
+    function decodeRankName(encoded) {
+        var symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        var escaped = "", bytes = [], bits = 0, value = 0;
+        for (var i = 0; i < encoded.length; i++) {
+            value = (value << 6) | symbols.indexOf(encoded.charAt(i));
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                var byte = (value >>> bits) & 255;
+                bytes.push(byte);
+                escaped += "%" + ("0" + byte.toString(16)).slice(-2);
+            }
+        }
+        try {
+            return decodeURIComponent(escaped);
+        } catch (error) {
+            return bytes.map(function (byte) {
+                if (byte >= 192) return String.fromCharCode(byte + 848);
+                if (byte === 168) return "Ё";
+                if (byte === 184) return "ё";
+                return String.fromCharCode(byte);
+            }).join("");
+        }
+    }
+
+    function rankNumber(value) {
+        return value.replace(".", ",").replace(/\B(?=(\d{3})+(?:,|$))/g, "\u00a0");
+    }
+
+    function rankSkin(id) {
+        var cell = element("td", "rank-skin");
+        if (id < 0) {
+            cell.textContent = "—";
+            return cell;
+        }
+        var card = caseCards[id] || archivedCard(id);
+        var label = card.weapon + " · " + card.name;
+        var frame = element("div", "rank-skin-frame " + (card.knife ? "history-knife" : card.tier));
+        var img = element("img", "rank-skin-image");
+        img.alt = "";
+        img.onerror = function () { this.style.display = "none"; };
+        img.src = card.image || "skins/" + id + ".png";
+        frame.appendChild(img);
+        frame.title = label + " — " + (card.knife ? "Легендарный нож" : card.rarity);
+        frame.appendChild(element("span", "rank-skin-name", label));
+        cell.appendChild(frame);
+        return cell;
+    }
+
+    if (route.indexOf("#!topinv;") === 0) {
+        showPage("Топ инвентарей");
+        page.className += " inventory-ranking";
+        nav.style.display = "none";
+        var records = route.slice("#!topinv;".length).split(";");
+        var personal = /^(\d+),(\d+),(\d+\.\d{2})$/.exec(records.shift());
+        var rowPattern = /^(\d+),([0-9a-f]+),(\d+\.\d{2}),([0-9a-f]+),([0-9a-f]+),(-?\d+),([\w-]*)$/i;
+        if (records.pop() !== "" || !personal || records.length > 15 || typeof caseCards === "undefined"
+            || !records.every(function (record) { return rowPattern.test(record); })) {
+            sections.appendChild(element("p", "contents-error", "Снова открой топ инвентарей из меню статистики."));
+            return;
+        }
+
+        var summary = element("div", "rank-summary");
+        var position = element("div", "rank-summary-item");
+        var personalRank = Number(personal[1]);
+        position.appendChild(element("span", "rank-label", "Ваше место"));
+        position.appendChild(element("strong", "rank-summary-value", personalRank ? "№ " + rankNumber(personal[1]) : "Вне рейтинга"));
+        if (personalRank) position.appendChild(element("span", "rank-caption", " из " + rankNumber(personal[2])));
+        var capital = element("div", "rank-summary-item");
+        capital.appendChild(element("span", "rank-label", "Ваш инвентарь"));
+        capital.appendChild(element("strong", "rank-summary-value", rankNumber(personal[3])));
+        capital.appendChild(element("span", "rank-caption", " жет."));
+        summary.appendChild(position);
+        summary.appendChild(capital);
+        sections.appendChild(summary);
+        if (!records.length) {
+            sections.appendChild(element("p", "contents-error", "В рейтинге пока нет игроков со скинами."));
+            return;
+        }
+
+        var tableWrap = element("div", "rank-table-wrap");
+        var table = element("table", "rank-table");
+        var head = element("thead", ""), headRow = element("tr", "");
+        var columns = ["#", "Игрок", "Кейсы", "Капитал, жет.", "Легендарки", "Ножи", "Самый дорогой скин"];
+        var classes = ["rank-place", "rank-player", "rank-cases", "rank-capital", "rank-legendary", "rank-knives", "rank-skin"];
+        for (var ci = 0; ci < columns.length; ci++) {
+            var th = element("th", classes[ci], columns[ci]);
+            th.scope = "col";
+            headRow.appendChild(th);
+        }
+        head.appendChild(headRow);
+        table.appendChild(head);
+
+        var body = element("tbody", "");
+        for (var ri = 0; ri < records.length; ri++) {
+            var entry = rowPattern.exec(records[ri]);
+            var place = Number(entry[1]);
+            var medal = place >= 1 && place <= 3 ? " rank-medal rank-" + place : "";
+            var tr = element("tr", (ri % 2 ? "rank-alt" : "") + medal);
+            var placeCell = element("td", "rank-place");
+            placeCell.appendChild(element("span", "rank-number", entry[1]));
+            tr.appendChild(placeCell);
+            var name = decodeRankName(entry[7]) || "Игрок";
+            var player = element("th", "rank-player", name);
+            player.scope = "row";
+            player.title = name;
+            tr.appendChild(player);
+            tr.appendChild(element("td", "rank-cases", rankNumber(String(parseInt(entry[2], 16)))));
+            tr.appendChild(element("td", "rank-capital", rankNumber(entry[3])));
+            tr.appendChild(element("td", "rank-legendary", rankNumber(String(parseInt(entry[4], 16)))));
+            tr.appendChild(element("td", "rank-knives", rankNumber(String(parseInt(entry[5], 16)))));
+            tr.appendChild(rankSkin(Number(entry[6])));
+            body.appendChild(tr);
+        }
+        table.appendChild(body);
+        tableWrap.appendChild(table);
+        sections.appendChild(tableWrap);
+        return;
     }
 
     if (route.indexOf("#!history;") === 0) {
@@ -119,10 +241,11 @@
             skin.appendChild(element("span", "history-name", card.weapon + " · " + card.name));
             skin.appendChild(element("span", "history-rarity " + rarityClass, card.rarity + (card.knife ? " нож" : "")));
             trHistory.appendChild(skin);
-            var result = Number(row[2]) > 0
-                ? "Автопродажа · +" + row[2] + (row[3] === "1" ? " жет." : " снеж.")
-                : "Добавлен в инвентарь";
-            trHistory.appendChild(element("td", "history-result", result));
+            var sold = Number(row[2]) > 0;
+            var resultCell = element("td", "history-result");
+            resultCell.appendChild(element("span", sold ? "history-status history-sold" : "history-status", sold ? "Автопродажа" : "В инвентаре"));
+            if (sold) resultCell.appendChild(element("strong", "history-credit", "+" + rankNumber(row[2]) + (row[3] === "1" ? " жет." : " снеж.")));
+            trHistory.appendChild(resultCell);
             historyBody.appendChild(trHistory);
         }
         historyTable.appendChild(historyBody);
@@ -135,21 +258,18 @@
         showPage("Ваша статистика");
         nav.style.display = "none";
         document.getElementById("contents-count").textContent = "За всё время";
-        sections.className = "stats-table-wrap";
+        sections.className = "case-stat-grid";
         if (!statsRequest) {
             fail();
             return;
         }
-        var statsTable = element("table", "stats-table"), statsBody = document.createElement("tbody");
         var labels = ["Открыто кейсов", "Получено снежинок", "Получено жетонов", "Выпало легендарных предметов", "Выпало ножей"];
         for (var si = 0; si < labels.length; si++) {
-            var tr = element("tr", si % 2 ? "stats-row-alt" : "");
-            tr.appendChild(element("th", "", labels[si]));
-            tr.appendChild(element("td", "stats-value", Number(statsRequest[si + 1]).toLocaleString("ru-RU")));
-            statsBody.appendChild(tr);
+            var stat = element("div", "case-stat" + (si === 0 ? " case-stat-total" : ""));
+            stat.appendChild(element("span", "case-stat-label", labels[si]));
+            stat.appendChild(element("strong", "case-stat-value", rankNumber(statsRequest[si + 1])));
+            sections.appendChild(stat);
         }
-        statsTable.appendChild(statsBody);
-        sections.appendChild(statsTable);
         return;
     }
 
@@ -222,7 +342,7 @@
         return;
     }
 
-    var request = /^#!contents;(\d+);(.+)$/.exec(route);
+    var request = /^#!contents;(\d+);([^;]+)(?:;([0-9a-v]{12}))?$/.exec(route);
     if (!request || typeof caseSkinIds === "undefined" || typeof caseCards === "undefined") {
         fail();
         return;
@@ -232,6 +352,7 @@
         fail();
         return;
     }
+    var ownership = request[3], ownedCount = 0;
     var rows = request[2].split(","), seen = {}, total = 0, count = 0, groups = {};
     for (var i = 0; i < rows.length; i++) {
         var bucket = /^(\d{1,5}):([0-9a-zA-V]+)$/.exec(rows[i]);
@@ -242,7 +363,8 @@
         var weight = Number(bucket[1]), codes = bucket[2];
         total += weight;
         for (var j = 0; j < codes.length; j++) {
-            var cardId = allowed[alphabet.indexOf(codes.charAt(j))], item = caseCards[cardId];
+            var slot = alphabet.indexOf(codes.charAt(j));
+            var cardId = allowed[slot], item = caseCards[cardId];
             if (!item) {
                 fail();
                 return;
@@ -252,10 +374,12 @@
             var odds = weight / codes.length / 100;
             groups[tier].chance += odds;
             var row = seen[cardId];
+            var owned = !!ownership && (alphabet.indexOf(ownership.charAt(Math.floor(slot / 5))) & (1 << slot % 5)) !== 0;
             if (row) {
                 row.odds += odds;
+                row.owned = row.owned || owned;
             } else {
-                row = {item: item, odds: odds};
+                row = {item: item, odds: odds, owned: owned};
                 seen[cardId] = row;
                 groups[tier].items.push(row);
                 count++;
@@ -271,13 +395,40 @@
     document.title = "Содержимое · " + heading.textContent;
     var ending = count % 100 >= 11 && count % 100 <= 14 ? "скинов"
         : count % 10 === 1 ? "скин" : count % 10 >= 2 && count % 10 <= 4 ? "скина" : "скинов";
-    document.getElementById("contents-count").textContent = count + " " + ending;
+    if (ownership) {
+        for (var id in seen) {
+            if (seen.hasOwnProperty(id) && seen[id].owned) ownedCount++;
+        }
+    }
+    document.getElementById("contents-count").textContent = ownership
+        ? "Собрано " + ownedCount + " из " + count : count + " " + ending;
+
+    var filters = [];
+    if (ownership) {
+        var toggle = element("button", "case-unowned-toggle", "Не собрано");
+        var complete = element("p", "contents-error hidden", "Все скины из этого кейса уже в коллекции.");
+        toggle.type = "button";
+        toggle.setAttribute("aria-pressed", "false");
+        toggle.onclick = function () {
+            var missingOnly = toggle.getAttribute("aria-pressed") !== "true";
+            toggle.setAttribute("aria-pressed", missingOnly ? "true" : "false");
+            sections.className = missingOnly ? "case-missing-only" : "";
+            complete.className = missingOnly && ownedCount === count ? "contents-error" : "contents-error hidden";
+            for (var f = 0; f < filters.length; f++) {
+                var hidden = missingOnly && !filters[f].hasMissing;
+                filters[f].section.style.display = hidden ? "none" : "";
+                filters[f].jump.style.display = hidden ? "none" : "";
+            }
+        };
+        nav.appendChild(toggle);
+        sections.appendChild(complete);
+    }
 
     function addSection(meta, group) {
         var section = element("section", "loot-group");
         var title = element("h2", "loot-group-title " + meta[2], meta[1]);
         var chance = formatPercent(group.chance);
-        title.appendChild(element("small", "", "Всего " + chance));
+        title.appendChild(element("small", "", "Шанс категории " + chance));
         section.appendChild(title);
         var strip = element("div", "loot-row");
         strip.tabIndex = 0;
@@ -290,9 +441,11 @@
         jump.appendChild(element("strong", "", chance));
         jump.onclick = function () { section.scrollIntoView(); };
         nav.appendChild(jump);
+        var hasMissing = false;
         for (var i = 0; i < group.items.length; i++) {
             var row = group.items[i], item = row.item;
-            var card = element("article", "loot-card");
+            var card = element("article", "loot-card" + (row.owned ? " case-owned" : ""));
+            if (!row.owned) hasMissing = true;
             var img = element("img", "loot-image");
             img.width = 146;
             img.height = 68;
@@ -302,6 +455,7 @@
             var detail = element("div", "loot-detail " + item.tier);
             detail.appendChild(element("span", "loot-weapon", item.weapon));
             detail.appendChild(element("strong", "loot-name", item.name));
+            if (row.owned) detail.appendChild(element("span", "case-owned-label", "✓ Уже есть"));
             var metaRow = element("div", "loot-meta");
             metaRow.appendChild(element("span", "", item.rarity));
             var odds = element("span", "loot-odds", formatPercent(row.odds));
@@ -311,6 +465,7 @@
             card.appendChild(detail);
             strip.appendChild(card);
         }
+        filters.push({section: section, jump: jump, hasMissing: hasMissing});
     }
 
     for (var tier = 0; tier < tiers.length; tier++) {

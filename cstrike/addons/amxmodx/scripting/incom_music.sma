@@ -63,17 +63,39 @@ new g_MusicVault = INVALID_HANDLE, g_WaveInterval, g_MusicPrice;
 new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвучка /voice", "Звуки серий"};
 const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
 new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
+new g_EventMusicOwner[MAX_PLAYERS + 1];
 
 public plugin_natives()
 {
     register_library("incom_music");
     register_native("incom_music_wave_active", "NativeMusicWaveActive");
     register_native("incom_sound_enabled", "NativeSoundEnabled");
+    register_native("incom_music_play_event", "NativePlayEventMusic");
+    register_native("incom_music_stop_event", "NativeStopEventMusic");
 }
 
 public NativeMusicWaveActive(plugin, params)
 {
     return WaveActive();
+}
+
+public NativePlayEventMusic(plugin, params)
+{
+    if (WaveActive())
+        return 0;
+
+    new sound[MAX_STR_LENGTH];
+    get_string(1, sound, charsmax(sound));
+    PlayMusicFile(0, sound, plugin + 1);
+    return 1;
+}
+
+public NativeStopEventMusic(plugin, params)
+{
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_EventMusicOwner[id] == plugin + 1)
+            StopSound(id);
+    return 1;
 }
 
 public NativeSoundEnabled(plugin, params)
@@ -140,7 +162,7 @@ public plugin_cfg()
     );
 
     g_MusicPrice = register_cvar("amx_incom_music_catalog_price", "10");
-    g_WaveInterval = register_cvar("amx_incom_music_wave_minutes", "10");
+    g_WaveInterval = register_cvar("amx_incom_music_wave_minutes", "20");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_music.cfg^"");
     server_exec();
 
@@ -376,7 +398,7 @@ public PlayRoundEndSound()
     }
 }
 
-PlayMusicFile(playerId, const sound[])
+PlayMusicFile(playerId, const sound[], eventOwner = 0)
 {
     new command[MAX_STR_LENGTH + 32];
     formatex(command, charsmax(command), "mp3 play sound/%s", sound);
@@ -384,12 +406,18 @@ PlayMusicFile(playerId, const sound[])
     if (playerId)
     {
         if (SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !is_user_bot(playerId) && !is_user_hltv(playerId))
+        {
+            g_EventMusicOwner[playerId] = eventOwner;
             client_cmd(playerId, command);
+        }
         return;
     }
     for (new target = 1; target <= MaxClients; target++)
         if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC) && !is_user_bot(target) && !is_user_hltv(target))
+        {
+            g_EventMusicOwner[target] = eventOwner;
             client_cmd(target, command);
+        }
 }
 
 public HandleStopSound(playerId)
@@ -415,6 +443,11 @@ public HandleStopSound(playerId)
 
 stock StopSound(playerId)
 {
+    if (playerId)
+        g_EventMusicOwner[playerId] = 0;
+    else
+        arrayset(g_EventMusicOwner, 0, sizeof g_EventMusicOwner);
+
     client_cmd(playerId, "mp3 stop");
 }
 

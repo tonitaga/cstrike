@@ -54,9 +54,8 @@ start "" /b "%ComSpec%" /d /c call "%~f0" --worker
 exit /b %errorlevel%
 
 :run
-echo (%time%) Starting incom_tts...
 if /i "%~1"=="--worker" (
-    node "%~dp0incom_tts.js" >> "..\addons\amxmodx\data\incom_tts\helper.log" 2>&1
+    node "%~dp0incom_tts.js" --background
 ) else (
     node "%~dp0incom_tts.js"
 )

@@ -1,0 +1,462 @@
+#include <amxmodx>
+#include <engine>
+#include <fakemeta>
+#include <incom_teamdm_shooting>
+#include <incom_teamdm_layout>
+
+const SEGMENTS = 12;
+const Float:TICK = 0.2;
+new const POINT_LETTERS[] = "ABC";
+new const POINT_LABELS[][] =
+{
+    "sprites/incom/teamdm/point_a.spr",
+    "sprites/incom/teamdm/point_b.spr",
+    "sprites/incom/teamdm/point_c.spr"
+};
+new const CAPTURE_SOUND[] = "buttons/button9.wav";
+new const LOST_SOUND[] = "buttons/blip2.wav";
+new const TEAM_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
+
+new g_CaptureTime, g_CaptureAward, g_PlayerAward, g_PassiveInterval, g_PassiveAward;
+new g_Radius, g_Height;
+new g_Beam, g_Hud, g_CaptureHud, g_RenderPoint, g_ActiveGoal;
+new g_LabelEntities[TEAMDM_POINT_COUNT];
+new Float:g_FlashUntil[TEAMDM_POINT_COUNT];
+new g_Score[3], g_Owner[TEAMDM_POINT_COUNT], g_Attacker[TEAMDM_POINT_COUNT];
+new Float:g_Point[TEAMDM_POINT_COUNT][3], Float:g_Ring[TEAMDM_POINT_COUNT][SEGMENTS][3];
+new Float:g_Progress[TEAMDM_POINT_COUNT], Float:g_NextPassive[TEAMDM_POINT_COUNT];
+new Float:g_NextPlayerAward[TEAMDM_POINT_COUNT][MAX_PLAYERS + 1];
+new Float:g_NextHud, Float:g_LastTick, Float:g_RingRadius;
+
+public plugin_precache()
+{
+    g_Beam = precache_model("sprites/laserbeam.spr");
+    for (new i; i < TEAMDM_POINT_COUNT; i++)
+        precache_model(POINT_LABELS[i]);
+    precache_sound(CAPTURE_SOUND);
+    precache_sound(LOST_SOUND);
+}
+
+public plugin_init()
+{
+    register_plugin("TeamDM Control Points", "1.0", "Tonitaga");
+    g_CaptureTime = register_cvar("incom_points_capture_seconds", "1");
+    g_CaptureAward = register_cvar("incom_points_capture_score", "1");
+    g_PassiveAward = register_cvar("incom_points_passive_score", "1");
+    g_PassiveInterval = register_cvar("incom_points_passive_seconds", "10");
+    g_PlayerAward = register_cvar("incom_points_player_score", "2");
+    g_Radius = register_cvar("incom_points_radius", "72");
+    g_Height = register_cvar("incom_points_height", "8");
+    g_Hud = CreateHudSyncObj();
+    g_CaptureHud = CreateHudSyncObj();
+}
+
+public plugin_cfg()
+{
+    server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_points.cfg^"");
+    server_exec();
+    if (LoadTeamDmLayout(g_Point))
+        set_task(TICK, "UpdatePoints", .flags = "b");
+}
+
+public UpdatePoints()
+{
+    new goal = incom_teamdm_points_goal();
+    if (!goal)
+    {
+        if (g_ActiveGoal)
+            ResetPoints();
+        return;
+    }
+
+    new Float:now = get_gametime();
+    if (!g_ActiveGoal)
+    {
+        g_ActiveGoal = goal;
+        g_LastTick = now;
+        CreatePointLabels();
+    }
+
+    new Float:elapsed = floatclamp(now - g_LastTick, 0.0, TICK * 2.0);
+    g_LastTick = now;
+    new Float:radius = floatclamp(get_pcvar_float(g_Radius), 16.0, 256.0);
+    if (radius != g_RingRadius)
+        BuildRings(radius);
+    new standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3];
+    CountOccupants(standing, occupants, radius);
+    new Float:captureTime = floatmax(0.1, get_pcvar_float(g_CaptureTime));
+    new playerAward = clamp(get_pcvar_num(g_PlayerAward), 0, 1000);
+
+    new captured[3], available[3];
+    available = g_Score;
+    for (new point; point < TEAMDM_POINT_COUNT; point++)
+    {
+        new previousOwner = g_Owner[point];
+        UpdatePointCapture(point, standing[point], elapsed, captureTime);
+        new owner = g_Owner[point];
+        if (previousOwner != owner)
+        {
+            captured[owner] |= 1 << point;
+            AwardCapture(owner, occupants[point][owner], standing[point][owner], available);
+            arrayset(g_NextPlayerAward[point], 0, sizeof g_NextPlayerAward[]);
+            g_NextPassive[point] = now + floatmax(TICK, get_pcvar_float(g_PassiveInterval));
+            g_FlashUntil[point] = now + 1.0;
+            g_NextHud = 0.0;
+            if (g_LabelEntities[point] && is_valid_ent(g_LabelEntities[point]))
+                entity_set_float(g_LabelEntities[point], EV_FL_frame, float(owner));
+        }
+    }
+
+    for (new point; point < TEAMDM_POINT_COUNT; point++)
+    {
+        new owner = g_Owner[point];
+        if (owner)
+            UpdatePointScore(point, occupants[point][owner], now, playerAward);
+    }
+
+    if (max(g_Score[1], g_Score[2]) >= goal && g_Score[1] != g_Score[2])
+    {
+        incom_teamdm_points_win(g_Score[1] > g_Score[2] ? 1 : 2, g_Score[1], g_Score[2]);
+        ResetPoints();
+        return;
+    }
+
+    if (captured[1] || captured[2])
+        AnnounceCaptures(captured);
+
+    new Float:height = floatclamp(get_pcvar_float(g_Height), 1.0, 128.0);
+    PositionPointLabel(g_RenderPoint, height);
+    DrawPoint(g_RenderPoint, height, g_FlashUntil[g_RenderPoint] > now);
+    g_RenderPoint = (g_RenderPoint + 1) % TEAMDM_POINT_COUNT;
+    if (now >= g_NextHud)
+    {
+        g_NextHud = now + 0.6;
+        ShowPointsHud(standing, captureTime);
+    }
+}
+
+ResetPoints()
+{
+    g_ActiveGoal = 0;
+    g_NextHud = 0.0;
+    arrayset(g_Score, 0, sizeof g_Score);
+    for (new i; i < TEAMDM_POINT_COUNT; i++)
+    {
+        g_Owner[i] = g_Attacker[i] = 0;
+        g_NextPassive[i] = g_Progress[i] = g_FlashUntil[i] = 0.0;
+        arrayset(g_NextPlayerAward[i], 0, sizeof g_NextPlayerAward[]);
+        if (g_LabelEntities[i] && is_valid_ent(g_LabelEntities[i]))
+            remove_entity(g_LabelEntities[i]);
+        g_LabelEntities[i] = 0;
+    }
+    for (new id = 1; id <= MaxClients; id++)
+        if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
+        {
+            ClearSyncHud(id, g_Hud);
+            ClearSyncHud(id, g_CaptureHud);
+        }
+}
+
+CreatePointLabels()
+{
+    new Float:height = floatclamp(get_pcvar_float(g_Height), 1.0, 128.0);
+    for (new point; point < TEAMDM_POINT_COUNT; point++)
+    {
+        new label = create_entity("info_target");
+        if (!label)
+            continue;
+
+        g_LabelEntities[point] = label;
+        entity_set_string(label, EV_SZ_classname, "incom_control_point_label");
+        entity_set_model(label, POINT_LABELS[point]);
+        entity_set_int(label, EV_INT_solid, SOLID_NOT);
+        entity_set_int(label, EV_INT_movetype, MOVETYPE_NONE);
+        entity_set_int(label, EV_INT_rendermode, kRenderTransAlpha);
+        entity_set_float(label, EV_FL_renderamt, 255.0);
+        entity_set_float(label, EV_FL_scale, 0.8);
+        entity_set_float(label, EV_FL_frame, 0.0);
+        PositionPointLabel(point, height);
+    }
+}
+
+PositionPointLabel(point, Float:height)
+{
+    new label = g_LabelEntities[point];
+    if (!label || !is_valid_ent(label))
+        return;
+
+    new Float:origin[3];
+    origin = g_Point[point];
+    origin[2] += floatmax(48.0, height + 24.0);
+    entity_set_origin(label, origin);
+}
+
+AnnounceCaptures(const captured[3])
+{
+    new labels[3][12], length[3], message[160];
+    for (new team = 1; team <= 2; team++)
+        for (new i; i < TEAMDM_POINT_COUNT; i++)
+            if (captured[team] & (1 << i))
+                length[team] += formatex(labels[team][length[team]], charsmax(labels[]) - length[team],
+                    "%s%c", length[team] ? ", " : "", POINT_LETTERS[i]);
+
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+            continue;
+
+        new team = get_user_team(id), enemy = 3 - team;
+        if (team != 1 && team != 2)
+        {
+            formatex(message, charsmax(message), "%s%s%s%s%s",
+                captured[1] ? "Террористы захватили: " : "", labels[1],
+                captured[1] && captured[2] ? "^n" : "",
+                captured[2] ? "Спецназ захватил: " : "", labels[2]);
+            set_hudmessage(230, 220, 160, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.15, -1);
+        }
+        else
+        {
+            formatex(message, charsmax(message), "%s%s%s%s%s",
+                captured[enemy] ? "Соперник захватил: " : "", labels[enemy],
+                captured[enemy] && captured[team] ? "^n" : "",
+                captured[team] ? "Ваша команда захватила: " : "", labels[team]);
+            set_hudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.15, -1);
+            client_cmd(id, "spk ^"%s^"", captured[enemy] ? LOST_SOUND : CAPTURE_SOUND);
+        }
+        ShowSyncHudMsg(id, g_CaptureHud, "%s", message);
+    }
+}
+
+CountOccupants(standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3], Float:radius)
+{
+    new Float:origin[3], Float:center[3], Float:x, Float:y, Float:fraction, team;
+    new trace = create_tr2();
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!is_user_alive(id) || is_user_bot(id) || is_user_hltv(id))
+            continue;
+
+        team = get_user_team(id);
+        if (team != 1 && team != 2)
+            continue;
+        pev(id, pev_origin, origin);
+        for (new point; point < TEAMDM_POINT_COUNT; point++)
+        {
+            x = origin[0] - g_Point[point][0];
+            y = origin[1] - g_Point[point][1];
+            if (x*x + y*y > radius*radius || floatabs(origin[2] - g_Point[point][2] - 28.0) > 25.0)
+                continue;
+
+            for (new axis; axis < 3; axis++)
+                center[axis] = g_Point[point][axis];
+            center[2] += 28.0;
+            engfunc(EngFunc_TraceLine, origin, center, IGNORE_MONSTERS, id, trace);
+            get_tr2(trace, TR_flFraction, fraction);
+            if (fraction >= 1.0 && !get_tr2(trace, TR_StartSolid))
+            {
+                standing[point][team]++;
+                occupants[point][team] |= 1 << (id - 1);
+            }
+        }
+    }
+    free_tr2(trace);
+}
+
+UpdatePointCapture(point, const standing[3], Float:elapsed, Float:captureTime)
+{
+    new bool:contested = standing[1] > 0 && standing[2] > 0;
+    new team = standing[1] ? 1 : (standing[2] ? 2 : 0);
+    if (!contested)
+    {
+        if (team != g_Attacker[point] || !team || team == g_Owner[point])
+        {
+            g_Attacker[point] = team;
+            g_Progress[point] = 0.0;
+            return;
+        }
+
+        if (team && team != g_Owner[point])
+        {
+            g_Progress[point] += elapsed * float(standing[team]);
+            if (g_Progress[point] >= captureTime)
+            {
+                g_Owner[point] = team;
+                g_Progress[point] = 0.0;
+            }
+        }
+    }
+
+}
+
+AwardCapture(owner, players, playerCount, available[3])
+{
+    new enemy = 3 - owner;
+    // Simultaneous captures draw from the balances at the start of the tick.
+    new award = min(available[enemy], clamp(get_pcvar_num(g_CaptureAward), 0, 1000));
+    available[enemy] -= award;
+    g_Score[enemy] -= award;
+    g_Score[owner] += award;
+    for (new id = 1; id <= MaxClients; id++)
+        if (players & (1 << (id - 1)))
+            incom_teamdm_record_objective(id);
+    RecordPointShares(players, playerCount, award);
+}
+
+UpdatePointScore(point, players, Float:now, playerAward)
+{
+    new owner = g_Owner[point];
+    new Float:passiveInterval = floatmax(TICK, get_pcvar_float(g_PassiveInterval));
+    new passiveTicks = ConsumePointTicks(now, passiveInterval, g_NextPassive[point]);
+    g_Score[owner] += passiveTicks * clamp(get_pcvar_num(g_PassiveAward), 0, 1000);
+
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!(players & (1 << (id - 1))))
+        {
+            g_NextPlayerAward[point][id] = 0.0;
+            continue;
+        }
+        if (!g_NextPlayerAward[point][id])
+            g_NextPlayerAward[point][id] = now + 1.0;
+
+        new activeAward = playerAward * ConsumePointTicks(now, 1.0, g_NextPlayerAward[point][id]);
+        if (activeAward)
+        {
+            g_Score[owner] += activeAward;
+            incom_teamdm_record_points(id, activeAward * TEAMDM_POINT_PRECISION);
+        }
+    }
+}
+
+public client_disconnected(id)
+{
+    for (new point; point < TEAMDM_POINT_COUNT; point++)
+        g_NextPlayerAward[point][id] = 0.0;
+}
+
+ConsumePointTicks(Float:now, Float:interval, &Float:deadline)
+{
+    if (now < deadline)
+        return 0;
+
+    // Preserve the scoring cadence when a server frame passes the deadline.
+    new ticks = 1 + floatround((now - deadline) / interval, floatround_floor);
+    deadline += float(ticks) * interval;
+    return ticks;
+}
+
+RecordPointShares(players, playerCount, points)
+{
+    if (!playerCount || !points)
+        return;
+
+    // Credit shared team points once, dividing them between the players in the zone.
+    new total = points * TEAMDM_POINT_PRECISION;
+    new share = total / playerCount, remainder = total % playerCount;
+    for (new id = 1; id <= MaxClients; id++)
+        if (players & (1 << (id - 1)))
+        {
+            incom_teamdm_record_points(id, share + (remainder > 0 ? 1 : 0));
+            remainder--;
+        }
+}
+
+ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime)
+{
+    new owners[3], points[192], len;
+    for (new i; i < TEAMDM_POINT_COUNT; i++)
+    {
+        owners[g_Owner[i]]++;
+        len += formatex(points[len], charsmax(points) - len, "%c: %s", POINT_LETTERS[i],
+            g_Owner[i] == 1 ? "Т" : (g_Owner[i] == 2 ? "КТ" : "нейтр."));
+        if (standing[i][1] && standing[i][2])
+            len += formatex(points[len], charsmax(points) - len, " (бой)");
+        else if (g_Progress[i] > 0.0)
+            len += formatex(points[len], charsmax(points) - len, " (%s %d%%)",
+                g_Attacker[i] == 1 ? "Т" : "КТ", min(99, floatround(100.0 * g_Progress[i] / captureTime)));
+        if (i + 1 < TEAMDM_POINT_COUNT)
+            len += formatex(points[len], charsmax(points) - len, "  ");
+    }
+
+    set_hudmessage(170, 220, 245, 0.03, 0.14, 0, 0.0, 0.85, 0.0, 0.0, -1);
+    for (new id = 1; id <= MaxClients; id++)
+        if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
+            ShowSyncHudMsg(id, g_Hud, "Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s",
+                g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points);
+}
+
+BuildRings(Float:radius)
+{
+    new trace = create_tr2(), Float:from[3], Float:to[3], Float:fraction, Float:angle;
+    g_RingRadius = radius;
+    for (new i; i < TEAMDM_POINT_COUNT; i++)
+        for (new j; j < SEGMENTS; j++)
+        {
+            angle = 360.0 * float(j) / float(SEGMENTS);
+            new Float:x = floatcos(angle, degrees), Float:y = floatsin(angle, degrees);
+            for (new step = 8; step >= 0; step--)
+            {
+                // Keep the outline on its walkable surface at bridge and pool edges.
+                new Float:reach = radius * float(step) / 8.0;
+                from[0] = to[0] = g_Point[i][0] + reach * x;
+                from[1] = to[1] = g_Point[i][1] + reach * y;
+                from[2] = g_Point[i][2] + 36.0;
+                to[2] = g_Point[i][2] - 16.0;
+                engfunc(EngFunc_TraceLine, from, to, IGNORE_MONSTERS, 0, trace);
+                get_tr2(trace, TR_flFraction, fraction);
+                if (fraction < 1.0 && !get_tr2(trace, TR_StartSolid))
+                {
+                    get_tr2(trace, TR_vecEndPos, g_Ring[i][j]);
+                    g_Ring[i][j][2] += 2.0;
+                    break;
+                }
+                if (!step)
+                {
+                    for (new axis; axis < 3; axis++)
+                        g_Ring[i][j][axis] = g_Point[i][axis];
+                    g_Ring[i][j][2] += 2.0;
+                }
+            }
+        }
+    free_tr2(trace);
+}
+
+DrawPoint(point, Float:height, bool:flash)
+{
+    for (new i; i < SEGMENTS; i++)
+    {
+        new next = (i + 1) % SEGMENTS;
+        DrawBeam(point, g_Ring[point][i], g_Ring[point][next], 0.0, 0.0, flash);
+        DrawBeam(point, g_Ring[point][i], g_Ring[point][next], height, height, flash);
+        if (i % 3 == 0)
+            DrawBeam(point, g_Ring[point][i], g_Ring[point][i], 0.0, height, flash);
+    }
+}
+
+DrawBeam(point, const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, bool:flash)
+{
+    new owner = g_Owner[point], Float:visibilityOrigin[3];
+    for (new axis; axis < 3; axis++)
+        visibilityOrigin[axis] = g_Point[point][axis];
+    visibilityOrigin[2] += 36.0;
+    engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, visibilityOrigin, 0);
+    write_byte(TE_BEAMPOINTS);
+    engfunc(EngFunc_WriteCoord, start[0]);
+    engfunc(EngFunc_WriteCoord, start[1]);
+    engfunc(EngFunc_WriteCoord, start[2] + startHeight);
+    engfunc(EngFunc_WriteCoord, end[0]);
+    engfunc(EngFunc_WriteCoord, end[1]);
+    engfunc(EngFunc_WriteCoord, end[2] + endHeight);
+    write_short(g_Beam);
+    write_byte(0);
+    write_byte(0);
+    write_byte(8);
+    write_byte(flash ? 32 : 18);
+    write_byte(0);
+    write_byte(TEAM_COLORS[owner][0]);
+    write_byte(TEAM_COLORS[owner][1]);
+    write_byte(TEAM_COLORS[owner][2]);
+    write_byte(flash ? 255 : 220);
+    write_byte(0);
+    message_end();
+}

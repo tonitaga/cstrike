@@ -686,9 +686,10 @@ public OnMapStreakCommand(playerId)
 		g_CurrentMapName
 	);
 
-	new data[2];
+	new data[3];
 	data[0] = playerId;
 	data[1] = MAP_STREAK;
+	data[2] = get_user_userid(playerId);
 
 	SQL_ThreadQuery(g_DbHandle, "KillStreakTopHandle", query, data, sizeof(data));
 }
@@ -709,86 +710,89 @@ public OnTopStreakCommand(playerId)
 		KILL_STREAK_TABLE_NAME
 	);
 
-	new data[2];
+	new data[3];
 	data[0] = playerId;
 	data[1] = TOP_STREAK;
+	data[2] = get_user_userid(playerId);
 
 	SQL_ThreadQuery(g_DbHandle, "KillStreakTopHandle", query, data, sizeof(data));
 }
 
 public KillStreakTopHandle(failstate, Handle:query, error[], errcode, data[], size)
 {
+	new playerId = data[0], motd[1536], description[148], mapName[96];
+	new tableContent[1024], playerNames[10][MAX_NAME_LENGTH], scores[10][16], escapedName[81], tableLen, rows, required;
 	if(failstate != TQUERY_SUCCESS)
 	{
 		server_print("[IncomKillStreak] Failed to execute top query: %s", error);
 		return;
 	}
 
-	new playerId   = data[0];
-	new streakType = data[1]; 
-	
-	if (!is_user_connected(playerId))
+	if (!is_user_connected(playerId) || get_user_userid(playerId) != data[2])
 	{
 		return;
 	}
 
-	new tableContent[1024];
-	new tableLen = 0;
-	
-	new row = 0;
-	new playerName[128], killstreak;
-
-	while (SQL_MoreResults(query))
+	copy(motd, charsmax(motd), g_PrecachedMotdContent);
+	if (data[1] == TOP_STREAK)
+		copy(description, charsmax(description), "Рекорды сервера за всё время");
+	else
 	{
-		SQL_ReadResult(query, 0, playerName, charsmax(playerName));
-		killstreak = SQL_ReadResult(query, 1);
-		
-		row++;
-
-		new color[4];
-		if (row == 1)
-		{
-			copy(color, charsmax(color), "t1");
-		}
-		else if (row == 2)
-		{
-			copy(color, charsmax(color), "t2");
-		}
-		else if (row == 3)
-		{
-			copy(color, charsmax(color), "t3");
-		}
-		else
-		{
-			copy(color, charsmax(color), "g");
-		}
-
-		tableLen += format(tableContent[tableLen], charsmax(tableContent) - tableLen,
-			"<tr class=%s><td>[%d]<td>%s</td><td>%2d</td></tr>",
-			color,
-			row,
-			playerName,
-			killstreak
-		);
-
+		EscapeStreakMotdText(g_CurrentMapName, mapName, charsmax(mapName));
+		formatex(description, charsmax(description), "Рекорды карты · %s", mapName);
+	}
+	replace(motd, charsmax(motd), "%DESCRIPTION%", description);
+	while (rows < sizeof playerNames && SQL_MoreResults(query))
+	{
+		SQL_ReadResult(query, 0, playerNames[rows], charsmax(playerNames[]));
+		required += 14 + formatex(scores[rows], charsmax(scores[]), "<td>%d", SQL_ReadResult(query, 1));
+		rows++;
 		SQL_NextRow(query);
 	}
-
-	new motd[2048];
-	copy(motd, charsmax(motd), g_PrecachedMotdContent);
-
-	if (streakType == TOP_STREAK)
+	new tableLimit = min(charsmax(tableContent), charsmax(motd) - strlen(motd) + 9);
+	// Reserve space for every score before escaping the nicknames.
+	new nameLimit = min(charsmax(escapedName), (tableLimit - required) / max(1, rows));
+	if (contain(motd, "%CONTENT%") < 0 || tableLimit < required)
 	{
-		replace(motd, charsmax(motd), "%DESCRIPTION%", "ABSOLUTE TOP-10 KILLSTREAK");
+		client_print_color(playerId, print_team_red, "^4[Статистика]^1 Топ серий временно недоступен.");
+		return;
 	}
-	else // MAP_STREAK
+	for (new row; row < rows; row++)
 	{
-		replace(motd, charsmax(motd), "%DESCRIPTION%", "MAP TOP-10 KILLSTREAK");
+		EscapeStreakMotdText(playerNames[row], escapedName, nameLimit);
+		tableLen += formatex(tableContent[tableLen], tableLimit - tableLen,
+			"<tr><td>%d<td>%s%s", row + 1, escapedName, scores[row]);
 	}
-
+	if (!rows)
+		copy(tableContent, tableLimit, "<tr><td colspan=3>Рекордов пока нет.");
 	replace(motd, charsmax(motd), "%CONTENT%", tableContent);
+	show_motd(playerId, motd, "Топ серий убийств");
+}
 
-	show_motd(playerId, motd, "KILLSTREAK");
+EscapeStreakMotdText(const input[], output[], limit)
+{
+	new length, i;
+	while (input[i] && length < limit)
+	{
+		new ch = input[i] & 255;
+		if (ch == '<' || ch == '>' || ch == '&')
+		{
+			if (length + (ch == '&' ? 5 : 4) > limit)
+				break;
+			length += copy(output[length], limit - length, ch == '<' ? "&lt;" : ch == '>' ? "&gt;" : "&amp;");
+			i++;
+			continue;
+		}
+		new end = i + 1;
+		if (ch >= 192)
+			while ((input[end] & 192) == 128)
+				end++;
+		if (length + end - i > limit)
+			break;
+		while (i < end)
+			output[length++] = input[i++];
+	}
+	output[length] = 0;
 }
 
 stock CreateKillStreakTable()

@@ -1,6 +1,8 @@
 #include <amxmodx>
 #include <nvault>
 #include <incom_case_stats>
+#include <incom_newyear_gifts>
+#include <sqlx>
 
 #define CASE_STATS_MAX 2147483000
 #define CASE_HISTORY_LIMIT 200
@@ -29,8 +31,11 @@ enum _:CaseStat
 new g_Vault = INVALID_HANDLE;
 new g_MotdUrl, g_HistoryView;
 
+#include <incom_inventory_top>
+
 public plugin_natives()
 {
+    set_native_filter("FilterInventoryTopNatives");
     register_library("incom_case_stats");
     register_native("incom_case_stats_add", "NativeAddStats");
     register_native("incom_case_stats_record_openings", "NativeRecordOpenings");
@@ -42,6 +47,8 @@ public plugin_init()
     register_plugin("INCOM Case Statistics", "1.0", "INCOMSYSTEM");
     register_clcmd("say /stats-case", "ShowCaseStatsMenu");
     register_clcmd("say_team /stats-case", "ShowCaseStatsMenu");
+    register_clcmd("say /topinv", "RequestInventoryTop");
+    register_clcmd("say_team /topinv", "RequestInventoryTop");
     g_MotdUrl = register_cvar("incom_case_stats_motd_url", "");
 
     g_Vault = nvault_open("incom_case_stats");
@@ -53,6 +60,7 @@ public plugin_init()
 
 public plugin_end()
 {
+    CloseInventoryTop();
     if (g_Vault != INVALID_HANDLE)
         nvault_close(g_Vault);
 }

@@ -1,35 +1,11 @@
-<html>
-<head>
-<meta charset=UTF-8>
+<!doctype html><meta charset=utf-8><title>Топ серий убийств</title>
 <style>
-body{background:#000;color:#fff;font-family:'Courier New';margin:10px}
-.hdr{color:#f00; font-weight:bold; font-size:22px; }
-.t1{color:#ffd700; background-color: #333300}
-.t2{color:#c0c0c0; background-color: #2a2a2a}
-.t3{color:#cd7f32; background-color: #332211}
-.col{padding:12px 15px; font-size:20px; color:#08f; font-weight:bold;}
-.cmds table{border-spacing: 0px 10px; text-align: center;}
-.col, .cmds td {text-align: center;}
+body{background:#121c26;color:#e5e9ef;font:14px Segoe UI,Tahoma,sans-serif}main{max-width:800px;margin:auto}
+header{background:#1a2936;border-left:3px solid #efbd66;padding:6px 10px;margin-bottom:10px}h1,p{margin:0}p{color:#bcc8d5}
+table{width:100%;border-collapse:collapse;background:#17232e}td,th{padding:6px 8px;border-bottom:1px solid #354454;text-align:left}th,tr:nth-child(even){background:#213241}td+td+td{text-align:right;font-weight:bold}
+tbody tr:nth-child(1){background:#67491e;color:#ffe08c;font-weight:bold}
+tbody tr:nth-child(2){background:#40556a;color:#ecf6ff;font-weight:bold}
+tbody tr:nth-child(3){background:#58392c;color:#ffc49c;font-weight:bold}
 </style>
-</head>
-<body>
-<center>
-<br>
-<div class="hdr">%DESCRIPTION%</div>
-<hr><br>
-<div class=cmds>
-<table>
-<thead>
-<tr>
-<th class=col>Top</th>
-<th class=col>Name</th>
-<th class=col>Streak</th></tr>
-</thead>
-<tbody>
-%CONTENT%
-</tbody>
-</table>
-</div>
-</center>
-</body>
-</html>
+<main><header><h1>Топ серий убийств</h1><p>%DESCRIPTION%</p></header>
+<table><thead><tr><th>№<th>Игрок<th>Убийства подряд</thead><tbody>%CONTENT%</tbody></table></main>
