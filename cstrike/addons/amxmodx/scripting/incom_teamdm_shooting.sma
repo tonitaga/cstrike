@@ -139,8 +139,10 @@ public plugin_cfg()
     g_SpawnCount = LibraryExists("incom_spawn_points", LibType_Library) ? incom_spawn_count() : 0;
     g_HasSpawns = g_SpawnCount >= clamp(get_pcvar_num(g_MeatMinSpawns), 1, 64);
 
-    new Float:layout[TEAMDM_POINT_COUNT][3];
-    g_HasLayout = LoadTeamDmLayout(layout);
+    // Points mode requires at least two configured capture points.
+    new Float:capture[TEAMDM_POINT_COUNT][3], captureCount;
+    g_HasLayout = LoadTeamDmCapturePoints(capture, captureCount) && captureCount >= 2
+        || LoadTeamDmLayout(capture);
     set_task(0.2, "UpdateMatch", .flags = "b");
 }
 

@@ -110,6 +110,15 @@ CopyFlagPoint(const Float:source[3], Float:destination[3])
 
 bool:FindCenter()
 {
+    new Float:points[TEAMDM_POINT_COUNT][3], count;
+    if (LoadTeamDmCapturePoints(points, count) && count >= 2)
+    {
+        // The second configured capture point doubles as the flag center.
+        CopyFlagPoint(points[1], g_Center);
+        g_Center[2] += FLAG_BASE_OFFSET;
+        return true;
+    }
+
     new Float:layout[TEAMDM_POINT_COUNT][3];
     if (LoadTeamDmLayout(layout))
     {

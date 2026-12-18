@@ -41,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   подарка-мины (`amx_incom_awp_explosive_enable`). Лента убийств сохраняет
   attribution за AWP.
 
+### Захват точек
+
+- Добавлены команды `amx_point_add` и `amx_point_remove` для настройки точек
+  захвата на каждой карте (файл `configs/incom_teamdm_points/<карта>.ini`,
+  максимум 3 точки; вторая точка — центр нейтрального флага).
+- При `incom_points_split_players` (по умолчанию 4) игроках или меньше в матче
+  активны две самые удалённые точки — «края карты», при большем онлайне — все
+  настроенные. Режим доступен в голосовании, когда точек не меньше двух.
+
 ## [0.26.0]
 
 ### TeamDM
