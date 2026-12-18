@@ -42,7 +42,7 @@ public plugin_init()
     g_PickupDuration = register_cvar("incom_flag_pickup_seconds", "0.5");
     g_Reward = register_cvar("incom_flag_team_tokens", "25");
     g_MinPlayers = register_cvar("incom_flag_min_players", "2");
-    g_DepotRadius = register_cvar("incom_flag_depot_radius", "60");
+    g_DepotRadius = register_cvar("incom_flag_depot_radius", "75");
     g_DepotDiameter = register_cvar("incom_flag_depot_diameter", "0");
     g_DepotHeight = register_cvar("incom_flag_depot_height", "8");
     g_RespawnDelay = register_cvar("incom_flag_respawn_seconds", "15");
@@ -323,9 +323,9 @@ DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, F
     write_byte(6);
     write_byte(16);
     write_byte(0);
+    write_byte(0);
+    write_byte(245);
     write_byte(255);
-    write_byte(200);
-    write_byte(32);
     write_byte(brightness);
     write_byte(0);
     message_end();
@@ -370,7 +370,7 @@ UpdateCarrier(Float:now, bool:refresh)
         return;
     set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
-        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в золотой круг на своём спавне");
+        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в бирюзовую зону на своём спавне");
     else
         ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы доставить флаг");
 }
