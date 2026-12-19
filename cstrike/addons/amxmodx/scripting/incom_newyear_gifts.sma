@@ -28,6 +28,17 @@ native bool:is_vote_started();
 #define MIN_POINT_DISTANCE 48.0
 #define TASK_CASE_REVEAL 7100
 #define TASK_GIFT_MINE 9300
+#define TASK_GIFT_SHOW 9400
+#define GIFT_SHOW_SEGMENTS 12
+#define GIFT_SHOW_BEAM_LIFE 10   // 1.0 s, in 0.1 s units
+#define GIFT_SHOW_RING_RADIUS 24.0   // Half of MIN_POINT_DISTANCE: touching rings mark the spacing limit.
+
+// Admin-only overlay colors for amx_gift_show.
+new const GIFT_SHOW_COLOR[] = {255, 180, 60};
+new const GIFT_POST_COLOR[] = {255, 240, 160};
+
+new g_GiftShowAdmin, g_GiftShowBeam, g_GiftShowCount;
+new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define MINE_OFFER_SECONDS 8.0
 #define MINE_SITE_RADIUS 40.0
 #define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
@@ -250,6 +261,7 @@ public plugin_precache()
         g_GiftSpark[kind] = precache_model(GIFT_SPARKS[kind]);
         g_LastModelIndex = max(g_LastModelIndex, g_GiftSpark[kind]);
     }
+    g_GiftShowBeam = precache_model("sprites/laserbeam.spr");
     g_ModelPrecacheHook = RegisterHookChain(RH_PF_precache_model_I, "TrackModelPrecache", true);
     g_BrushModelForward = register_forward(FM_KeyValue, "TrackBrushModel", true);
     precache_sound(GIFT_CHIME);
@@ -515,6 +527,7 @@ public plugin_init()
     register_clcmd("say_team /convert", "CmdConvert");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
+    register_concmd("amx_gift_show", "ToggleGiftShow", ADMIN_CFG, "- show/hide gift points");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
 
     g_Vault = nvault_open("incom_newyear_gifts");
@@ -763,6 +776,125 @@ public RemovePoint(id, flags, command)
     }
     console_print(id, "[New Year] Gift point removed. Points on this map: %d.", g_PointCount);
     return PLUGIN_HANDLED;
+}
+
+public ToggleGiftShow(id, flags, command)
+{
+    if (!cmd_access(id, flags, command, 1))
+        return PLUGIN_HANDLED;
+
+    if (g_GiftShowAdmin)
+    {
+        StopGiftShow();
+        if (id)
+            console_print(id, "[New Year] Gift point display hidden.");
+        return PLUGIN_HANDLED;
+    }
+    if (!id || !is_user_connected(id))
+    {
+        console_print(id, "[New Year] The display is drawn for one in-game admin.");
+        return PLUGIN_HANDLED;
+    }
+    if (!g_PointCount)
+    {
+        console_print(id, "[New Year] This map has no gift points yet.");
+        return PLUGIN_HANDLED;
+    }
+
+    g_GiftShowAdmin = id;
+    BuildGiftShowRings();
+    set_task(0.5, "DrawGiftShowRings", TASK_GIFT_SHOW, .flags = "b");
+    console_print(id, "[New Year] Display enabled for %d point(s). Touching rings mark the minimum spacing (%.0f units).",
+        g_PointCount, MIN_POINT_DISTANCE);
+    return PLUGIN_HANDLED;
+}
+
+StopGiftShow()
+{
+    remove_task(TASK_GIFT_SHOW);
+    g_GiftShowAdmin = 0;
+}
+
+// Ring endpoints are traced down to the floor so the circles follow the ground.
+BuildGiftShowRings()
+{
+    g_GiftShowCount = g_PointCount;
+    new trace = create_tr2();
+    for (new i; i < g_GiftShowCount; i++)
+        for (new j; j < GIFT_SHOW_SEGMENTS; j++)
+        {
+            new Float:angle = 360.0 * float(j) / float(GIFT_SHOW_SEGMENTS);
+            new Float:end[3], Float:floor[3], Float:fraction;
+            end[0] = g_Points[i][0] + GIFT_SHOW_RING_RADIUS * floatcos(angle, degrees);
+            end[1] = g_Points[i][1] + GIFT_SHOW_RING_RADIUS * floatsin(angle, degrees);
+            end[2] = g_Points[i][2] + 16.0;
+            floor[0] = end[0];
+            floor[1] = end[1];
+            floor[2] = g_Points[i][2] - 96.0;
+            engfunc(EngFunc_TraceLine, end, floor, IGNORE_MONSTERS, 0, trace);
+            get_tr2(trace, TR_flFraction, fraction);
+            if (fraction < 1.0 && !get_tr2(trace, TR_StartSolid))
+            {
+                get_tr2(trace, TR_vecEndPos, g_GiftShowRings[i][j]);
+                g_GiftShowRings[i][j][2] += 2.0;
+            }
+            else
+            {
+                g_GiftShowRings[i][j] = end;
+                g_GiftShowRings[i][j][2] = g_Points[i][2] + 2.0;
+            }
+        }
+    free_tr2(trace);
+}
+
+public DrawGiftShowRings()
+{
+    if (!g_GiftShowAdmin || !is_user_connected(g_GiftShowAdmin))
+    {
+        StopGiftShow();
+        return;
+    }
+    // Rebuild when points were added or removed while the display is open.
+    if (g_GiftShowCount != g_PointCount)
+        BuildGiftShowRings();
+
+    for (new i; i < g_GiftShowCount; i++)
+    {
+        for (new j; j < GIFT_SHOW_SEGMENTS; j++)
+        {
+            new next = (j + 1) % GIFT_SHOW_SEGMENTS;
+            DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][next], 0.0, 0.0, GIFT_SHOW_COLOR);
+        }
+        // A short post marks the exact gift spot inside the ring.
+        new Float:top[3];
+        top = g_GiftShowRings[i][0];
+        top[2] += 40.0;
+        DrawGiftShowBeam(g_GiftShowRings[i][0], top, 0.0, 0.0, GIFT_POST_COLOR);
+    }
+}
+
+DrawGiftShowBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[])
+{
+    message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, g_GiftShowAdmin);
+    write_byte(TE_BEAMPOINTS);
+    engfunc(EngFunc_WriteCoord, start[0]);
+    engfunc(EngFunc_WriteCoord, start[1]);
+    engfunc(EngFunc_WriteCoord, start[2] + startHeight);
+    engfunc(EngFunc_WriteCoord, end[0]);
+    engfunc(EngFunc_WriteCoord, end[1]);
+    engfunc(EngFunc_WriteCoord, end[2] + endHeight);
+    write_short(g_GiftShowBeam);
+    write_byte(0);
+    write_byte(0);
+    write_byte(GIFT_SHOW_BEAM_LIFE);
+    write_byte(3);
+    write_byte(0);
+    write_byte(color[0]);
+    write_byte(color[1]);
+    write_byte(color[2]);
+    write_byte(255);
+    write_byte(0);
+    message_end();
 }
 
 // Automatic points come from routes players have actually walked this map.
@@ -1477,6 +1609,8 @@ QueueGiftCase(event, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
 
 public client_disconnected(id)
 {
+    if (id == g_GiftShowAdmin)
+        StopGiftShow();
     CancelMinePlant(id);
     RemoveOwnerMines(id);
     ClearGiftEffectsHud(id);
