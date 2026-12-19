@@ -142,7 +142,7 @@ MapManager за следующую карту. Во время показа ит
 |---|---:|---|
 | `amx_incom_side_swap_rounds` | 6 | Число завершённых раундов между сменами сторон. 0 отключает автосмену |
 | `amx_incom_side_swap_win_rounds` | 13 | Раундов побед до завершения матча. 0 отключает завершение матча |
-| `amx_incom_side_swap_start_money` | 800 | Деньги, устанавливаемые всем игрокам при смене сторон |
+| `amx_incom_side_swap_start_money` | 0 (следует `mp_startmoney`) | Деньги, устанавливаемые всем игрокам при смене сторон. 0 — использовать `mp_startmoney` сервера |
 
 Настройки находятся в [plugin-incom_side_swap.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_side_swap.cfg).
 

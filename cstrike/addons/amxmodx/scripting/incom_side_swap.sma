@@ -12,7 +12,7 @@ const TASK_NEXT_MAP = 29260;
 const MOTD_MAX = 1536;
 const MONEY_MAX = 16000;
 
-new g_RoundInterval, g_StartMoney, g_WinRounds;
+new g_RoundInterval, g_StartMoney, g_WinRounds, g_RoundStartMoney;
 new g_CompletedRounds, g_PendingWin;
 // Round wins follow the players: [1] = terrorists, [2] = counter-terrorists.
 new g_Wins[3];
@@ -30,7 +30,7 @@ public plugin_init()
         return;
 
     g_RoundInterval = register_cvar("amx_incom_side_swap_rounds", "6");
-    g_StartMoney = register_cvar("amx_incom_side_swap_start_money", "800");
+    g_StartMoney = register_cvar("amx_incom_side_swap_start_money", "0");
     g_WinRounds = register_cvar("amx_incom_side_swap_win_rounds", "13");
     RegisterHookChain(RG_RoundEnd, "OnRoundEnd", true);
     RegisterHookChain(RG_CSGameRules_RestartRound, "OnRestartRound");
@@ -45,6 +45,7 @@ public plugin_cfg()
 {
     if (!g_RoundInterval)
         return;
+    g_RoundStartMoney = get_cvar_pointer("mp_startmoney");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_side_swap.cfg^"");
     server_exec();
 }
@@ -115,7 +116,12 @@ SwapSides()
     g_Wins[1] = g_Wins[2];
     g_Wins[2] = swap;
 
+    // Factory money: 0 follows the map's mp_startmoney (1200 in this build).
     new money = clamp(get_pcvar_num(g_StartMoney), 0, MONEY_MAX);
+    if (!money && g_RoundStartMoney)
+        money = clamp(get_pcvar_num(g_RoundStartMoney), 0, MONEY_MAX);
+    if (!money)
+        money = 800;
     for (new id = 1; id <= MaxClients; id++)
     {
         if (!is_user_connected(id))
