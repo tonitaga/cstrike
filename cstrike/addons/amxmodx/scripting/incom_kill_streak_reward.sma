@@ -10,6 +10,7 @@
 #include <incom_boost>
 #include <incom_weapon_glory>
 #include <incom_music>
+#include <incom_teamdm_shooting>
 
 #define TASK_STREAK_ITEMS 15400
 
@@ -305,7 +306,8 @@ public HandleDeathEvent()
 
 	new TeamName:killerTeam = get_member(killerId, m_iTeam);
 	new TeamName:victimTeam = get_member(victimId, m_iTeam);
-	if (!((killerTeam == TEAM_CT && victimTeam == TEAM_TERRORIST)
+	if (!incom_teamdm_ffa_mode()
+		&& !((killerTeam == TEAM_CT && victimTeam == TEAM_TERRORIST)
 		|| (killerTeam == TEAM_TERRORIST && victimTeam == TEAM_CT)))
 		return;
 

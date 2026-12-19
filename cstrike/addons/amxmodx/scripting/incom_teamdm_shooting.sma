@@ -4,6 +4,7 @@
 #include <reapi>
 #include <incom_teamdm_shooting>
 #include <incom_teamdm_layout>
+#include <incom_spawn_points>
 
 enum _:Ballot
 {
@@ -11,6 +12,7 @@ enum _:Ballot
     BALLOT_MODE,
     BALLOT_FLAGS,
     BALLOT_POINTS,
+    BALLOT_ARMS,
     BALLOT_SHOOTING
 };
 
@@ -20,24 +22,32 @@ new const COUNTDOWN_SOUNDS[][] =
     "sound/fvox/four.wav", "sound/fvox/five.wav"
 };
 
-new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений", "Захват точек"};
+new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка"};
+new const DE_PLAIN_NAME[] = "Обычный режим";
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const POINT_GOALS[] = {300, 400, 500};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
+new const ARMS_MODE_NAMES[][] = {"Командный бой", "Мясорубка"};
+// Arms race order: rifles, snipers, SMGs, shotguns, machine gun, pistols, knife.
 new const ARMS_WEAPONS[][] =
 {
-    "weapon_glock18", "weapon_usp", "weapon_p228", "weapon_deagle", "weapon_fiveseven", "weapon_elite",
+    "weapon_galil", "weapon_famas", "weapon_ak47", "weapon_m4a1", "weapon_sg552", "weapon_aug",
+    "weapon_scout", "weapon_sg550", "weapon_g3sg1", "weapon_awp",
     "weapon_mac10", "weapon_tmp", "weapon_mp5navy", "weapon_ump45", "weapon_p90",
     "weapon_m3", "weapon_xm1014",
-    "weapon_galil", "weapon_famas", "weapon_ak47", "weapon_m4a1", "weapon_sg552", "weapon_aug",
-    "weapon_m249", "weapon_scout", "weapon_sg550", "weapon_g3sg1", "weapon_awp", "weapon_knife"
+    "weapon_m249",
+    "weapon_glock18", "weapon_usp", "weapon_p228", "weapon_fiveseven", "weapon_deagle", "weapon_elite",
+    "weapon_knife"
 };
 new const ARMS_LABELS[][] =
 {
-    "Glock", "USP", "P228", "Desert Eagle", "Five-SeveN", "Dual Elites",
-    "MAC-10", "TMP", "MP5", "UMP45", "P90", "M3", "XM1014",
-    "Galil", "FAMAS", "AK-47", "M4A1", "SG 552", "AUG", "M249",
-    "Scout", "SG 550", "G3SG1", "AWP", "Нож"
+    "Galil", "FAMAS", "AK-47", "M4A1", "SG 552", "AUG",
+    "Scout", "SG 550", "G3SG1", "AWP",
+    "MAC-10", "TMP", "MP5", "UMP45", "P90",
+    "M3", "XM1014",
+    "M249",
+    "Glock", "USP", "P228", "Five-SeveN", "Desert Eagle", "Dual Elites",
+    "Нож"
 };
 
 const KILLS_PER_WEAPON = 2;
@@ -45,17 +55,25 @@ const KNIFE_STAGE = sizeof ARMS_WEAPONS - 1;
 const RESULT_SECONDS = 7;
 const TASK_NEXT_MAP = 28160;
 const FADE_STAY_OUT = 4;
+// One vote slot per possible menu choice across all ballots.
+const MAX_BALLOT_CHOICES = 5;
 
-new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_Hud, g_ResultForward;
+new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_Hud, g_ResultForward;
 new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
 new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
 new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
-new bool:g_RestrictedMap, bool:g_HasLayout;
-new bool:g_SupportedMap, bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
+new bool:g_HasLayout;
+new bool:g_DeMap, bool:g_CsMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
+new bool:g_AwpMap;
+new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire;
+new bool:g_FriendlyFireChanged, bool:g_DePlainDone;
+new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
+new Float:g_FragsBefore[MAX_PLAYERS + 1];
 new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
+new Float:g_NextAvailability;
 const RESULT_LIMIT = 5;
 new g_Objectives[MAX_PLAYERS + 1], g_ContributedPoints[MAX_PLAYERS + 1];
 new g_WinnerMotd[MAX_MOTD_LENGTH], g_NextMap[32];
@@ -65,6 +83,7 @@ public plugin_natives()
     register_library("incom_teamdm_shooting");
     register_native("incom_teamdm_shooting_vote_active", "NativeVoteActive");
     register_native("incom_teamdm_match_mode", "NativeMatchMode");
+    register_native("incom_teamdm_ffa_mode", "NativeFfaMode");
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
     register_native("incom_teamdm_record_objective", "NativeRecordObjective");
     register_native("incom_teamdm_record_points", "NativeRecordPoints");
@@ -77,18 +96,22 @@ public plugin_precache()
 {
     new map[32];
     get_mapname(map, charsmax(map));
-    g_SupportedMap = !equali(map, "de_", 3) && !equali(map, "cs_", 3);
-    if (g_SupportedMap)
+    g_DeMap = equali(map, "de_", 3) != 0;
+    g_CsMap = equali(map, "cs_", 3) != 0;
+    g_AwpMap = containi(map, "awp") >= 0;
+    // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
+    if (!g_CsMap)
         for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
             precache_generic(COUNTDOWN_SOUNDS[i]);
 }
 
 public plugin_init()
 {
-    register_plugin("INCOM TeamDM Match", "2.0", "Tonitaga");
+    register_plugin("INCOM TeamDM Match", "2.1", "Tonitaga");
     g_VoteTime = register_cvar("amx_incom_teamdm_vote_time", "10");
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
+    g_MeatMinSpawns = register_cvar("amx_incom_teamdm_meat_min_spawns", "8");
     g_Hud = CreateHudSyncObj();
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
@@ -100,6 +123,8 @@ public plugin_init()
     RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_CBasePlayer_TraceAttack, "OnPlayerTraceAttack");
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnPlayerTakeDamage");
+    RegisterHookChain(RG_CBasePlayer_Killed, "OnMeatKilledPre");
+    RegisterHookChain(RG_CBasePlayer_Killed, "OnMeatKilled", true);
     RegisterHookChain(RG_CSGameRules_CanHavePlayerItem, "OnAcquireItem");
     RegisterHookChain(RG_CBasePlayer_AddPlayerItem, "OnAcquireItem");
     RegisterHookChain(RG_CBasePlayer_GiveShield, "OnGiveShield");
@@ -107,26 +132,42 @@ public plugin_init()
     RegisterHookChain(RG_BuyWeaponByWeaponID, "OnBuyWeapon");
     RegisterHookChain(RG_BuyItem, "OnBuyEquipment");
     RegisterHookChain(RG_CBasePlayer_DropPlayerItem, "OnDropItem");
+    RegisterHookChain(RG_CSGameRules_GiveC4, "OnGiveC4");
     register_clcmd("drop", "OnDropCommand");
 }
 
 public plugin_cfg()
 {
     g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
+    g_FriendlyFire = get_cvar_pointer("mp_friendlyfire");
     register_srvcmd("amx_incom_teamdm_vote_block_map", "BlockVoteMap");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
-    if (!g_SupportedMap || !g_TeamDm)
-        return;
-
-    new Float:layout[TEAMDM_POINT_COUNT][3];
-    g_HasLayout = LoadTeamDmLayout(layout);
-    if (g_RestrictedMap && !g_HasLayout)
-        return;
 
     for (new i; i < sizeof ARMS_WEAPONS; i++)
         g_WeaponIds[i] = WeaponIdType:get_weaponid(ARMS_WEAPONS[i]);
+
+    RefreshAvailability();
     set_task(0.2, "UpdateMatch", .flags = "b");
+}
+
+// Admins can add spawn or capture points mid-map; refresh their availability
+// before the next vote so the new points show up without a map change.
+RefreshAvailability()
+{
+    g_SpawnCount = LibraryExists("incom_spawn_points", LibType_Library) ? incom_spawn_count() : 0;
+    g_HasSpawns = g_SpawnCount >= clamp(get_pcvar_num(g_MeatMinSpawns), 1, 64);
+    // Points mode requires at least two configured capture points.
+    new Float:capture[TEAMDM_POINT_COUNT][3], captureCount;
+    g_HasLayout = LoadTeamDmCapturePoints(capture, captureCount) && captureCount >= 2
+        || LoadTeamDmLayout(capture);
+}
+
+public plugin_end()
+{
+    // mp_friendlyfire survives changelevel, so restore whatever the map started with.
+    if (g_FriendlyFireChanged && g_FriendlyFire)
+        set_pcvar_num(g_FriendlyFire, g_PreviousFriendlyFire);
 }
 
 public BlockVoteMap()
@@ -136,7 +177,7 @@ public BlockVoteMap()
     trim(part);
     get_mapname(map, charsmax(map));
     if (part[0] && containi(map, part) >= 0)
-        g_RestrictedMap = true;
+        g_BlockedMap = true;
 }
 
 public NativeVoteActive()
@@ -148,7 +189,12 @@ public NativeMatchMode()
 {
     if (!TeamDmEnabled() || g_MatchWon)
         return TEAMDM_MODE_PENDING;
-    return g_SupportedMap && (!g_RestrictedMap || g_HasLayout) ? g_Mode : TEAMDM_MODE_PLAIN;
+    return g_Mode;
+}
+
+public NativeFfaMode()
+{
+    return FfaMode();
 }
 
 public NativeFlagGoal()
@@ -209,6 +255,25 @@ bool:TeamDmEnabled()
     return g_TeamDm != 0 && get_pcvar_num(g_TeamDm) != 0;
 }
 
+bool:FfaMode()
+{
+    if (!TeamDmEnabled() || g_MatchWon)
+        return false;
+    if (g_Mode == TEAMDM_MODE_MEAT)
+        return true;
+    return g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa;
+}
+
+// Voting happens on TeamDM maps and on de_* maps with enough meat spawn points.
+bool:VoteAllowed()
+{
+    if (g_BlockedMap || g_DePlainDone || g_CsMap)
+        return false;
+    if (g_DeMap)
+        return g_HasSpawns;
+    return TeamDmEnabled();
+}
+
 bool:IsHuman(id)
 {
     return 1 <= id <= MaxClients && is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id);
@@ -227,6 +292,14 @@ bool:ArmsActive()
     return TeamDmEnabled() && g_Mode == TEAMDM_MODE_ARMS && !g_MatchWon;
 }
 
+GetModeName(mode, name[], length)
+{
+    if (g_DeMap && mode == TEAMDM_MODE_PLAIN)
+        copy(name, length, DE_PLAIN_NAME);
+    else
+        copy(name, length, MODE_NAMES[mode - TEAMDM_MODE_PLAIN]);
+}
+
 public UpdateMatch()
 {
     new Float:now = get_gametime();
@@ -239,21 +312,26 @@ public UpdateMatch()
             if (!IsVoter(id))
                 continue;
             new stage = g_Stages[id];
-            ShowSyncHudMsg(id, g_Hud, "Гонка вооружений  %d/%d^n%s  %d/%d",
-                stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
+            ShowSyncHudMsg(id, g_Hud, "Гонка вооружений%s  %d/%d^n%s  %d/%d",
+                g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
                 stage == KNIFE_STAGE ? 1 : KILLS_PER_WEAPON);
         }
     }
 
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
         return;
-    if (!g_SupportedMap || !TeamDmEnabled() || is_vote_started() || is_vote_finished())
+    if (g_Ballot == BALLOT_NONE && now >= g_NextAvailability)
+    {
+        g_NextAvailability = now + 3.0;
+        RefreshAvailability();
+    }
+    if (!VoteAllowed() || is_vote_started() || is_vote_finished())
     {
         AbortBallot();
         return;
     }
 
-    new players, total, votes[4];
+    new players, total, votes[MAX_BALLOT_CHOICES];
     for (new id = 1; id <= MaxClients; id++)
     {
         if (!IsVoter(id))
@@ -323,7 +401,7 @@ UpdateVotePreparation(Float:now)
             SetVoteScreen(id, true);
         if (announce || justJoined)
         {
-            ShowSyncHudMsg(id, g_Hud, "Голосование TeamDM через %d", remaining);
+            ShowSyncHudMsg(id, g_Hud, "Голосование за режим через %d", remaining);
             rg_send_audio(id, COUNTDOWN_SOUNDS[remaining - 1]);
         }
     }
@@ -340,17 +418,29 @@ StartBallot(ballot)
         case BALLOT_MODE:
         {
             g_ModeChoiceCount = 0;
-            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
-            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
-            if (!g_RestrictedMap)
+            if (g_DeMap)
+            {
+                // de_* maps only choose between their normal rules and the meat mode.
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
+                if (g_HasSpawns)
+                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
+            }
+            else
+            {
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
-            if (g_HasLayout)
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
-            g_Menu = menu_create("TeamDM: выберите режим", "SubmitVote");
+                if (g_HasLayout)
+                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
+                if (g_HasSpawns)
+                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
+            }
+            g_Menu = menu_create(g_DeMap ? "Выберите режим карты" : "TeamDM: выберите режим", "SubmitVote");
         }
         case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
         case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
-        case BALLOT_SHOOTING: g_Menu = menu_create("TeamDM: как стреляем?", "SubmitVote");
+        case BALLOT_ARMS: g_Menu = menu_create("Гонка вооружений: как играем?", "SubmitVote");
+        case BALLOT_SHOOTING: g_Menu = menu_create("Как стреляем?", "SubmitVote");
     }
     // A nonzero key mask keeps the menu visible after all vote choices are disabled.
     menu_setprop(g_Menu, MPROP_EXIT, MEXIT_FORCE);
@@ -358,7 +448,7 @@ StartBallot(ballot)
     for (new i; i < ChoiceCount(); i++)
         menu_additem(g_Menu, "-", "", 0, g_MenuCallback);
 
-    new votes[4];
+    new votes[MAX_BALLOT_CHOICES];
     RefreshBallot(votes, 0);
 }
 
@@ -369,11 +459,12 @@ ChoiceCount()
         case BALLOT_MODE: return g_ModeChoiceCount;
         case BALLOT_FLAGS: return sizeof FLAG_GOALS;
         case BALLOT_POINTS: return sizeof POINT_GOALS;
+        case BALLOT_ARMS: return sizeof ARMS_MODE_NAMES;
     }
     return sizeof SHOOTING_NAMES;
 }
 
-RefreshBallot(const votes[4], total)
+RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
 {
     new Float:now = get_gametime();
     new remaining = max(1, floatround(g_Deadline - now, floatround_ceil));
@@ -383,9 +474,10 @@ RefreshBallot(const votes[4], total)
     {
         switch (g_Ballot)
         {
-            case BALLOT_MODE: copy(choice, charsmax(choice), MODE_NAMES[g_ModeChoices[i] - TEAMDM_MODE_PLAIN]);
+            case BALLOT_MODE: GetModeName(g_ModeChoices[i], choice, charsmax(choice));
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
             case BALLOT_POINTS: formatex(choice, charsmax(choice), "%d очков", POINT_GOALS[i]);
+            case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
             case BALLOT_SHOOTING: copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
         }
         formatex(label, charsmax(label), "%s (%d%%)", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
@@ -425,7 +517,7 @@ public SubmitVote(id, menu, item)
     return PLUGIN_HANDLED;
 }
 
-FinishBallot(const votes[4], total)
+FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
 {
     new winner, highest, tied;
     if (total)
@@ -450,10 +542,27 @@ FinishBallot(const votes[4], total)
         case BALLOT_MODE:
         {
             g_SelectedMode = g_ModeChoices[winner];
+            if (g_DeMap && g_SelectedMode == TEAMDM_MODE_PLAIN)
+            {
+                // The map keeps its usual rules: no restart, no further ballots.
+                ClearVoteScreens();
+                g_DePlainDone = true;
+                g_ReadyAt = 0.0;
+                client_print_color(0, print_team_default, "^4[Режим]^1 Карта продолжится в обычном режиме.");
+                return;
+            }
             switch (g_SelectedMode)
             {
                 case TEAMDM_MODE_FLAG: StartBallot(BALLOT_FLAGS);
                 case TEAMDM_MODE_POINTS: StartBallot(BALLOT_POINTS);
+                case TEAMDM_MODE_ARMS:
+                {
+                    // The arms race second vote needs the custom spawn points.
+                    if (g_HasSpawns)
+                        StartBallot(BALLOT_ARMS);
+                    else
+                        StartShootingOrApply();
+                }
                 default: StartShootingOrApply();
             }
         }
@@ -467,16 +576,19 @@ FinishBallot(const votes[4], total)
             g_PointsGoal = POINT_GOALS[winner];
             StartShootingOrApply();
         }
+        case BALLOT_ARMS:
+        {
+            // Without votes the arms race stays a team game.
+            g_ArmsFfa = winner == 1;
+            StartShootingOrApply();
+        }
         case BALLOT_SHOOTING: ApplyVoteResult(winner);
     }
 }
 
 StartShootingOrApply()
 {
-    if (g_RestrictedMap)
-        ApplyVoteResult(0);
-    else
-        StartBallot(BALLOT_SHOOTING);
+    StartBallot(BALLOT_SHOOTING);
 }
 
 ApplyVoteResult(shooting)
@@ -484,9 +596,28 @@ ApplyVoteResult(shooting)
     ClearVoteScreens();
     g_PendingHeads = shooting == 1;
     g_AwaitingRestart = true;
-    client_print_color(0, print_team_default, "^4[TeamDM]^1 %s. %s.",
-        MODE_NAMES[g_SelectedMode - TEAMDM_MODE_PLAIN], SHOOTING_NAMES[shooting]);
+    new title[20];
+    GetModeName(g_SelectedMode, title, charsmax(title));
+    client_print_color(0, print_team_default, "^4[Режим]^1 %s. %s.", title, SHOOTING_NAMES[shooting]);
+    if (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa)
+        client_print_color(0, print_team_default, "^4[Режим]^1 Гонка вооружений: каждый сам за себя.");
+    // Both FFA formats (meat and arms race) need friendly fire to work.
+    if (g_SelectedMode == TEAMDM_MODE_MEAT || (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa))
+        ActivateFfa();
     server_cmd("sv_restart 1");
+}
+
+// The meat mode needs respawn, friendly fire and no bomb for the rest of the map.
+ActivateFfa()
+{
+    if (g_TeamDm && !get_pcvar_num(g_TeamDm))
+        set_pcvar_num(g_TeamDm, 1);
+    if (g_FriendlyFire && !g_FriendlyFireChanged)
+    {
+        g_PreviousFriendlyFire = get_pcvar_num(g_FriendlyFire);
+        set_pcvar_num(g_FriendlyFire, 1);
+        g_FriendlyFireChanged = true;
+    }
 }
 
 CloseBallot()
@@ -668,14 +799,21 @@ public OnDropCommand(id)
     return ArmsActive() || IsGameplayLocked() ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
+// The meat mode hands out no bomb at all.
+public OnGiveC4()
+{
+    return FfaMode() ? HC_SUPERCEDE : HC_CONTINUE;
+}
+
 public OnDeathMessage()
 {
     if (!ArmsActive())
         return;
 
     new attacker = read_data(1), victim = read_data(2);
-    if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim)
-        || get_member(attacker, m_iTeam) == get_member(victim, m_iTeam))
+    if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim))
+        return;
+    if (!g_ArmsFfa && get_member(attacker, m_iTeam) == get_member(victim, m_iTeam))
         return;
 
     new stage = g_Stages[attacker], name[24], classname[32];
@@ -725,6 +863,24 @@ public EquipAfterKill(userId)
         GiveArmsWeapon(id, false);
 }
 
+// CS takes a frag away for team kills; every FFA mode counts each kill.
+public OnMeatKilledPre(victim, attacker, gib)
+{
+    if (!FfaMode() || attacker < 1 || attacker > MaxClients || !is_user_connected(attacker))
+        return;
+    g_FragsBefore[attacker] = get_entvar(attacker, var_frags);
+}
+
+public OnMeatKilled(victim, attacker, gib)
+{
+    if (!FfaMode() || attacker < 1 || attacker > MaxClients || attacker == victim
+        || !is_user_connected(attacker) || !is_user_connected(victim))
+        return;
+    if (get_member(attacker, m_iTeam) != get_member(victim, m_iTeam))
+        return;
+    set_entvar(attacker, var_frags, g_FragsBefore[attacker] + 1.0);
+}
+
 FinishMatch(const winner[], const details[], winnerId = 0)
 {
     g_MatchWon = true;
@@ -746,10 +902,13 @@ BuildWinnerMotd(const winner[], const details[], winnerId)
     new displayed, rawName[MAX_NAME_LENGTH], name[75], metric[32], pointsCell[48];
     EscapeMotdName(winner, name, charsmax(name));
     new len = formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
-        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th><th>%s</th>%s</tr>",
-        name, details, arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
+        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1%s>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th><th>%s</th>%s</tr>",
+        arms ? " style=font-size:44px" : "", name, details,
+        arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
 
-    for (new place = 1; place <= RESULT_LIMIT; place++)
+    // The arms race highlights the champion above a short podium of three.
+    new limit = arms ? 3 : RESULT_LIMIT;
+    for (new place = 1; place <= limit; place++)
     {
         new id = FindResultPlayer(displayed, winnerId);
         if (!id)
@@ -908,6 +1067,9 @@ public OnPlayerTraceAttack(victim, attacker, Float:damage, Float:direction[3], t
 
     new item = get_member(attacker, m_pActiveItem);
     if (item <= 0)
+        return HC_CONTINUE;
+    // Explosive AWP rounds kill from any hitbox, even in heads-only rounds.
+    if (g_AwpMap && WeaponIdType:get_member(item, m_iId) == WEAPON_AWP)
         return HC_CONTINUE;
     new InventorySlotType:slot = rg_get_weapon_info(WeaponIdType:get_member(item, m_iId), WI_SLOT);
     return slot == PRIMARY_WEAPON_SLOT || slot == PISTOL_SLOT ? HC_SUPERCEDE : HC_CONTINUE;
