@@ -68,8 +68,8 @@ new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
 new bool:g_HasLayout;
 new bool:g_DeMap, bool:g_CsMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
 new bool:g_AwpMap;
-new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire;
-new bool:g_FriendlyFireChanged, bool:g_DePlainDone;
+new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
+new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_DePlainDone;
 new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_FragsBefore[MAX_PLAYERS + 1];
 new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
@@ -107,7 +107,7 @@ public plugin_precache()
 
 public plugin_init()
 {
-    register_plugin("INCOM TeamDM Match", "2.1", "Tonitaga");
+    register_plugin("INCOM TeamDM Match", "2.2", "Tonitaga");
     g_VoteTime = register_cvar("amx_incom_teamdm_vote_time", "10");
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
@@ -140,6 +140,7 @@ public plugin_cfg()
 {
     g_TeamDm = get_cvar_pointer("amx_incom_respawn_enable");
     g_FriendlyFire = get_cvar_pointer("mp_friendlyfire");
+    g_FreeForAll = get_cvar_pointer("mp_freeforall");
     register_srvcmd("amx_incom_teamdm_vote_block_map", "BlockVoteMap");
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_shooting.cfg^"");
     server_exec();
@@ -165,7 +166,9 @@ RefreshAvailability()
 
 public plugin_end()
 {
-    // mp_friendlyfire survives changelevel, so restore whatever the map started with.
+    // Both cvars survive changelevel, so restore whatever the map started with.
+    if (g_FreeForAllChanged && g_FreeForAll)
+        set_pcvar_num(g_FreeForAll, g_PreviousFreeForAll);
     if (g_FriendlyFireChanged && g_FriendlyFire)
         set_pcvar_num(g_FriendlyFire, g_PreviousFriendlyFire);
 }
@@ -617,6 +620,29 @@ ActivateFfa()
         g_PreviousFriendlyFire = get_pcvar_num(g_FriendlyFire);
         set_pcvar_num(g_FriendlyFire, 1);
         g_FriendlyFireChanged = true;
+    }
+    // mp_freeforall makes ReGameDLL treat every player as an enemy: teammates
+    // take full weapon and grenade damage (no ff_damage_reduction_* cuts), no
+    // "killed a teammate" message, no frag loss and no team-kill autokick.
+    if (g_FreeForAll)
+    {
+        if (!g_FreeForAllChanged)
+        {
+            g_PreviousFreeForAll = get_pcvar_num(g_FreeForAll);
+            set_pcvar_num(g_FreeForAll, 1);
+            g_FreeForAllChanged = true;
+        }
+    }
+    else
+        server_print("[INCOM TeamDM] mp_freeforall cvar not found, teammate damage stays reduced");
+    // Semiclip would let players walk through and fade out allies, which makes
+    // no sense when everyone is an enemy. ReSemiclip rereads its config on the
+    // next map load, so nothing has to be turned back here.
+    if (!g_SemiclipOff)
+    {
+        g_SemiclipOff = true;
+        server_cmd("semiclip_option semiclip 0");
+        server_exec();
     }
 }
 
