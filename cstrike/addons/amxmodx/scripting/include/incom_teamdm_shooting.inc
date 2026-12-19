@@ -17,6 +17,8 @@ native bool:incom_teamdm_shooting_vote_active();
 native incom_teamdm_match_mode();
 // True while every player is a valid target: «Мясорубка» or an FFA arms race.
 native bool:incom_teamdm_ffa_mode();
+// True until the ammo vote picks «Обычные» on awp maps: AWP shots explode.
+native bool:incom_teamdm_explosive_ammo();
 native incom_teamdm_flag_goal();
 const TEAMDM_POINT_PRECISION = 100;
 

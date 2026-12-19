@@ -24,9 +24,11 @@ new const COUNTDOWN_SOUNDS[][] =
 
 new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка"};
 new const DE_PLAIN_NAME[] = "Обычный режим";
+new const TEAM_PLAIN_NAME[] = "Командный бой";
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const POINT_GOALS[] = {300, 400, 500};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
+new const AMMO_NAMES[][] = {"Разрывные", "Обычные"};
 new const ARMS_MODE_NAMES[][] = {"Командный бой", "Мясорубка"};
 // Arms race order: rifles, snipers, SMGs, shotguns, machine gun, pistols, knife.
 new const ARMS_WEAPONS[][] =
@@ -70,7 +72,8 @@ new bool:g_DeMap, bool:g_CsMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_Arms
 new bool:g_AwpMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
 new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_DePlainDone;
-new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_AwaitingRestart, bool:g_MatchWon;
+new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_ExplosiveAmmo = true, bool:g_PendingExplosive = true;
+new bool:g_AmmoMap, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_FragsBefore[MAX_PLAYERS + 1];
 new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, Float:g_NextHud;
 new Float:g_NextAvailability;
@@ -84,6 +87,7 @@ public plugin_natives()
     register_native("incom_teamdm_shooting_vote_active", "NativeVoteActive");
     register_native("incom_teamdm_match_mode", "NativeMatchMode");
     register_native("incom_teamdm_ffa_mode", "NativeFfaMode");
+    register_native("incom_teamdm_explosive_ammo", "NativeExplosiveAmmo");
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
     register_native("incom_teamdm_record_objective", "NativeRecordObjective");
     register_native("incom_teamdm_record_points", "NativeRecordPoints");
@@ -99,6 +103,8 @@ public plugin_precache()
     g_DeMap = equali(map, "de_", 3) != 0;
     g_CsMap = equali(map, "cs_", 3) != 0;
     g_AwpMap = containi(map, "awp") >= 0;
+    // awp/35hp maps vote for ammo instead of hitbox rules and skip the arms race.
+    g_AmmoMap = g_AwpMap || containi(map, "35hp") >= 0;
     // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
     if (!g_CsMap)
         for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
@@ -107,7 +113,7 @@ public plugin_precache()
 
 public plugin_init()
 {
-    register_plugin("INCOM TeamDM Match", "2.2", "Tonitaga");
+    register_plugin("INCOM TeamDM Match", "2.3", "Tonitaga");
     g_VoteTime = register_cvar("amx_incom_teamdm_vote_time", "10");
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
@@ -198,6 +204,12 @@ public NativeMatchMode()
 public NativeFfaMode()
 {
     return FfaMode();
+}
+
+// False once the ammo vote picks «Обычные» on awp maps: AWP shots stop exploding.
+public NativeExplosiveAmmo()
+{
+    return g_ExplosiveAmmo;
 }
 
 public NativeFlagGoal()
@@ -299,6 +311,8 @@ GetModeName(mode, name[], length)
 {
     if (g_DeMap && mode == TEAMDM_MODE_PLAIN)
         copy(name, length, DE_PLAIN_NAME);
+    else if (g_AmmoMap && mode == TEAMDM_MODE_PLAIN)
+        copy(name, length, TEAM_PLAIN_NAME);
     else
         copy(name, length, MODE_NAMES[mode - TEAMDM_MODE_PLAIN]);
 }
@@ -432,7 +446,10 @@ StartBallot(ballot)
             {
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
+                // AWP hitboxes mean nothing on awp/35hp maps: every AWP shot is
+                // explosive and 35hp rounds are knife fights, so no arms race.
+                if (!g_AmmoMap)
+                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
                 if (g_HasLayout)
                     g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
                 if (g_HasSpawns)
@@ -443,7 +460,7 @@ StartBallot(ballot)
         case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
         case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
         case BALLOT_ARMS: g_Menu = menu_create("Гонка вооружений: как играем?", "SubmitVote");
-        case BALLOT_SHOOTING: g_Menu = menu_create("Как стреляем?", "SubmitVote");
+        case BALLOT_SHOOTING: g_Menu = menu_create(g_AwpMap ? "Вид патронов" : "Как стреляем?", "SubmitVote");
     }
     // A nonzero key mask keeps the menu visible after all vote choices are disabled.
     menu_setprop(g_Menu, MPROP_EXIT, MEXIT_FORCE);
@@ -481,7 +498,13 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
             case BALLOT_POINTS: formatex(choice, charsmax(choice), "%d очков", POINT_GOALS[i]);
             case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
-            case BALLOT_SHOOTING: copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
+            case BALLOT_SHOOTING:
+            {
+                if (g_AwpMap)
+                    copy(choice, charsmax(choice), AMMO_NAMES[i]);
+                else
+                    copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
+            }
         }
         formatex(label, charsmax(label), "%s (%d%%)", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
         menu_item_setname(g_Menu, i, label);
@@ -591,17 +614,34 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
 
 StartShootingOrApply()
 {
-    StartBallot(BALLOT_SHOOTING);
+    // 35hp maps have no AWP, so there is nothing to vote about at all.
+    if (g_AmmoMap && !g_AwpMap)
+        ApplyVoteResult(0);
+    else
+        StartBallot(BALLOT_SHOOTING);
 }
 
 ApplyVoteResult(shooting)
 {
     ClearVoteScreens();
-    g_PendingHeads = shooting == 1;
+    if (g_AmmoMap)
+    {
+        // The ammo ballot replaces the hitbox one on awp maps; on 35hp maps
+        // there is no final ballot and the default stays explosive.
+        g_PendingExplosive = shooting == 0;
+        g_PendingHeads = false;
+    }
+    else
+        g_PendingHeads = shooting == 1;
     g_AwaitingRestart = true;
     new title[20];
     GetModeName(g_SelectedMode, title, charsmax(title));
-    client_print_color(0, print_team_default, "^4[Режим]^1 %s. %s.", title, SHOOTING_NAMES[shooting]);
+    if (g_AwpMap)
+        client_print_color(0, print_team_default, "^4[Режим]^1 %s. Патроны: %s.", title, AMMO_NAMES[shooting]);
+    else if (!g_AmmoMap)
+        client_print_color(0, print_team_default, "^4[Режим]^1 %s. %s.", title, SHOOTING_NAMES[shooting]);
+    else
+        client_print_color(0, print_team_default, "^4[Режим]^1 %s.", title);
     if (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa)
         client_print_color(0, print_team_default, "^4[Режим]^1 Гонка вооружений: каждый сам за себя.");
     // Both FFA formats (meat and arms race) need friendly fire to work.
@@ -727,6 +767,7 @@ public OnRoundRestart()
     }
     g_Mode = g_SelectedMode;
     g_HeadsOnly = g_PendingHeads;
+    g_ExplosiveAmmo = g_PendingExplosive;
 }
 
 public mapm_prepare_votelist(type)
