@@ -9,6 +9,7 @@
 #include <parse_color>
 #include <reapi>
 #include <incom_teamdm_shooting>
+#include <incom_spawn_points>
 #include <string>
 
 #define PLUGIN  "Incomsystem Respawn"
@@ -101,7 +102,7 @@ new g_WeaponsChooseEnabled;
 new g_GlowColor;
 new g_HUDColor;
 new g_HUDEnabled;
-new g_ProtectionHud;
+new g_ProtectionHudTaskOffset = 2000; // Повторяющийся показ надписи «Вы неуязвимы»
 new g_RandomWeaponsEnabled;
 
 new g_GodmodeTaskOffset = 1000; // Базовый оффсет для задач неуязвимости
@@ -112,6 +113,8 @@ new g_FavoriteEditSlot[MAX_PLAYERS + 1];
 new WeaponIdType:g_FavoriteDraftPrimary[MAX_PLAYERS + 1];
 new g_WeaponsAuthId[MAX_PLAYERS + 1][40];
 new g_WeaponsVault = INVALID_HANDLE;
+
+new g_FfaGodmodeTime, g_SpawnDistance;
 
 new weapon_choose_blocked_by_map = false;
 new bool:g_GloryOverride;
@@ -177,7 +180,6 @@ public plugin_init()
 
 
 	RegisterHamPlayer(Ham_TakeDamage, "OnPlayerTakeDamage");
-	g_ProtectionHud = CreateHudSyncObj();
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeAttack");
 	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeSecondaryAttack");
 	RegisterHookChain(RG_CBaseEntity_FireBullets, "OnFireWeapon");
@@ -186,6 +188,7 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayer_ThrowGrenade, "OnThrowGrenade");
 	RegisterHookChain(RG_CBasePlayer_OnSpawnEquip, "CBasePlayer_OnSpawnEquip_Post", true);
 	RegisterHookChain(RG_CBasePlayer_Killed, "CBasePlayer_Killed_Post", true);
+	RegisterHookChain(RG_CBasePlayer_Spawn, "CBasePlayer_Spawn_Post", true);
 
 	register_dictionary("incom_respawn.txt");
 
@@ -206,6 +209,8 @@ public plugin_cfg()
 	g_HUDColor             = create_cvar(KEY_HUD_COLOR, DEFAULT_HUD_COLOR, _, "Цвет HUD сообщений");
 	g_HUDEnabled           = create_cvar(KEY_ENABLE_HUD, DEFAULT_ENABLE_HUD, _, "Отображение информации на HUD^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
 	g_RandomWeaponsEnabled = create_cvar(KEY_RANDOM_WEAPONS_ENABLED, DEFAULT_RANDOM_WEAPONS_ENABLED, _, "Включить случайную выдачу оружия^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
+	g_FfaGodmodeTime = create_cvar("amx_incom_respawn_ffa_godmode", "1.0", _, "Длительность режима бога после возрождения в FFA-режимах («Мясорубка», гонка с мясорубкой)", true, 0.0, true, 10.0);
+	g_SpawnDistance = create_cvar("amx_incom_respawn_spawn_distance", "200", _, "Минимальное расстояние от живых игроков до точки спавна в FFA-режимах", true, 64.0, true, 1024.0);
 
 	hook_cvar_change(g_RespawnEnabled,       "OnRespawnEnabledChanged");
 	hook_cvar_change(g_RandomWeaponsEnabled, "OnRandomWeaponsEnabledChanged");
@@ -237,12 +242,13 @@ public plugin_end()
 
 UpdateTeamDmRoundRules(bool:enabled)
 {
-    new current[sizeof g_PreviousRoundRules];
+    new current[256];
 
     if (!g_RoundInfinite)
         return;
 
     get_pcvar_string(g_RoundInfinite, current, charsmax(current));
+
     if (!enabled)
     {
         // A later config or admin change takes precedence over our override.
@@ -252,15 +258,52 @@ UpdateTeamDmRoundRules(bool:enabled)
         return;
     }
 
-    if (get_pcvar_num(g_RoundInfinite) > 0 || contain(current, "f") != -1)
+    if (get_pcvar_num(g_RoundInfinite) > 0)
         return;
 
-    copy(g_PreviousRoundRules, charsmax(g_PreviousRoundRules), current);
-    if (equal(current, "0"))
-        current[0] = 0;
-    copy(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules) - 1, current);
-    add(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules), "f");
+    // TeamDM always blocks team-extermination ends. FFA modes (meat, arms
+    // race FFA) also block the round timer and bomb ends: their matches stop
+    // only by the voted goal. Admin-set flags are preserved.
+    new rules[16];
+    copy(rules, charsmax(rules), current);
+    if (equal(rules, "0"))
+        rules[0] = 0;
+    if (contain(rules, "f") == -1)
+        add(rules, charsmax(rules), "f");
+    if (incom_teamdm_ffa_mode())
+    {
+        if (contain(rules, "a") == -1)
+            add(rules, charsmax(rules), "a");
+        if (contain(rules, "e") == -1)
+            add(rules, charsmax(rules), "e");
+    }
+
+    if (equal(rules, current))
+    {
+        // Same flags as ours (e.g. set by hand): keep the admin value and do
+        // not claim the override, so plugin_end leaves it untouched.
+        return;
+    }
+
+    if (g_TeamDmRoundRules[0] && !equal(current, g_TeamDmRoundRules))
+    {
+        // A later config or admin change takes precedence over our override.
+        g_TeamDmRoundRules[0] = 0;
+        return;
+    }
+
+    if (!g_TeamDmRoundRules[0])
+        copy(g_PreviousRoundRules, charsmax(g_PreviousRoundRules), current);
+
+    copy(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules), rules);
     set_pcvar_string(g_RoundInfinite, g_TeamDmRoundRules);
+}
+
+// The TeamDM mode plugin calls this after a restart applies a mode: the FFA
+// flag switches when meat starts, and the round rules follow it.
+public OnTeamDmFfaRulesChanged()
+{
+    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
 }
 
 public plugin_precache()
@@ -354,6 +397,7 @@ public client_disconnected(playerId)
 {
     remove_task(playerId);
     remove_task(g_GodmodeTaskOffset + playerId);
+    remove_task(g_ProtectionHudTaskOffset + playerId);
 }
 
 public OnAgentChoose(playerId)
@@ -456,6 +500,111 @@ public CBasePlayer_Killed_Post(playerId, attacker, gibType)
 		SchedulePlayerRespawn(playerId);
 }
 
+// The meat mode respawns everyone at the custom points spread over the map.
+public CBasePlayer_Spawn_Post(playerId)
+{
+	if (!get_pcvar_num(g_RespawnEnabled) || !is_user_alive(playerId))
+		return;
+	if (!incom_teamdm_ffa_mode())
+		return;
+	if (!LibraryExists("incom_spawn_points", LibType_Library))
+		return;
+	if (incom_spawn_count() <= 0)
+		return;
+
+	new Float:origin[3];
+	SelectSpawnPoint(playerId, origin);
+	engfunc(EngFunc_SetOrigin, playerId, origin);
+	new Float:velocity[3];
+	set_entvar(playerId, var_velocity, velocity);
+}
+
+// Smart pick: drop points too close to living players, then prefer points
+// hidden from every line of sight and the farthest away. A small random
+// tie-break rotates equal candidates instead of always picking the same one.
+SelectSpawnPoint(selfId, Float:result[3])
+{
+	new count = incom_spawn_count();
+	new exclusion = clamp(get_pcvar_num(g_SpawnDistance), 64, 1024);
+	new Float:exclusion2 = float(exclusion) * float(exclusion);
+	new trace = create_tr2();
+	new best = -1, fallback = -1;
+	// -1.0 lets the fallback win even when every minDist2 is exactly zero.
+	new Float:bestScore = 0.0, Float:fallbackDist2 = -1.0;
+
+	for (new i; i < count; i++)
+	{
+		new Float:point[3];
+		incom_spawn_get(i, point);
+		new Float:minDist2 = NearestPlayerDistance2(point, selfId);
+		if (minDist2 > fallbackDist2)
+		{
+			fallbackDist2 = minDist2;
+			fallback = i;
+		}
+		if (minDist2 < exclusion2)
+			continue;
+
+		new Float:score = floatsqroot(minDist2);
+		if (!IsPointSeen(point, selfId, trace))
+			score += 10000.0;   // A hidden point beats every exposed one.
+		score += float(random_num(0, 99)) / 100.0;
+		if (score > bestScore)
+		{
+			bestScore = score;
+			best = i;
+		}
+	}
+	free_tr2(trace);
+
+	// Every point may be crowded on a packed server: take the most remote one.
+	new index = best >= 0 ? best : fallback;
+	if (index >= 0)
+		incom_spawn_get(index, result);
+}
+
+Float:NearestPlayerDistance2(const Float:point[3], selfId)
+{
+	new Float:best = 1000000000.0;
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (id == selfId || !is_user_alive(id))
+			continue;
+		new Float:origin[3];
+		get_entvar(id, var_origin, origin);
+		new Float:dx = origin[0] - point[0], Float:dy = origin[1] - point[1], Float:dz = origin[2] - point[2];
+		new Float:dist2 = dx * dx + dy * dy + dz * dz;
+		if (dist2 < best)
+			best = dist2;
+	}
+	return best;
+}
+
+bool:IsPointSeen(const Float:point[3], selfId, trace)
+{
+	new Float:target[3];
+	target = point;
+	target[2] += 36.0;   // Head level of a standing player.
+	for (new id = 1; id <= MaxClients; id++)
+	{
+		if (id == selfId || !is_user_alive(id))
+			continue;
+		new Float:eye[3];
+		get_entvar(id, var_origin, eye);
+		new Float:viewOfs[3];
+		get_entvar(id, var_view_ofs, viewOfs);
+		eye[0] += viewOfs[0];
+		eye[1] += viewOfs[1];
+		eye[2] += viewOfs[2];
+		engfunc(EngFunc_TraceLine, eye, target, IGNORE_MONSTERS, id, trace);
+		new Float:fraction;
+		get_tr2(trace, TR_flFraction, fraction);
+		if (fraction >= 1.0 && !get_tr2(trace, TR_StartSolid))
+			return true;
+	}
+	return false;
+}
+
 SchedulePlayerRespawn(playerId)
 {
 	if (playerId < 1 || playerId > MaxClients || !is_user_connected(playerId)
@@ -484,7 +633,10 @@ public RespawnPlayerTask(playerData[])
 
 	if (is_user_alive(playerId))
 	{
+		// FFA modes use a shorter protection than regular TeamDM respawns.
 		new Float:godmodeDuration = get_pcvar_float(g_GodmodeTime);
+		if (incom_teamdm_ffa_mode())
+			godmodeDuration = get_pcvar_float(g_FfaGodmodeTime);
 		if (godmodeDuration <= 0.0)
 			return;
 
@@ -498,7 +650,11 @@ public RespawnPlayerTask(playerData[])
 
 		if (get_pcvar_num(g_HUDEnabled))
 		{
-			ShowHudMessage(playerId, "Вы неуязвимы", godmodeDuration)
+			ShowProtectionHud(playerId);
+			// Director HUD cannot be cleared early, so the notice is shown in
+			// one-second portions: after protection ends it fades out in under
+			// a second instead of lingering on screen.
+			set_task(0.8, "ProtectionHudTick", g_ProtectionHudTaskOffset + playerId, .flags = "b");
 		}
 	}
 	else
@@ -576,7 +732,7 @@ CancelProtectionOnAttack(playerId)
 RemoveProtection(playerId)
 {
     StopGodmodeEffects(playerId);
-    ClearSyncHud(playerId, g_ProtectionHud);
+    remove_task(g_ProtectionHudTaskOffset + playerId);
 }
 
 public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
@@ -594,23 +750,37 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 	return HAM_IGNORED;
 }
 
-stock ShowHudMessage(id, const message[], Float:durationOnScreen)
+stock ShowProtectionHud(playerId)
 {
-	if (!is_user_connected(id))
+	if (!is_user_connected(playerId))
 		return;
 
 	new hudColorStr[32], Float:hudColor[3];
 	get_pcvar_string(g_HUDColor, hudColorStr, charsmax(hudColorStr));
 	ParseColor_RGB(hudColorStr, hudColor);
 
-	set_hudmessage(
+	// Director HUD stack: does not occupy any of the four regular HUD
+	// channels reserved for the permanent blocks (match stats, gift HUD,
+	// AES informer, mode score). Identical text redraws overlap harmlessly.
+	set_dhudmessage(
 		floatround(hudColor[0]),
 		floatround(hudColor[1]),
 		floatround(hudColor[2]),
-		-1.0, 0.3, 0, 6.0, durationOnScreen
+		-1.0, 0.3, 0, 0.0, 1.0, 0.0, 0.0
 	);
+	show_dhudmessage(playerId, "Вы неуязвимы");
+}
 
-	ShowSyncHudMsg(id, g_ProtectionHud, message);
+public ProtectionHudTick(taskId)
+{
+	new playerId = taskId - g_ProtectionHudTaskOffset;
+	if (playerId < 1 || playerId > MaxClients || !is_user_connected(playerId)
+		|| !is_user_alive(playerId) || !task_exists(g_GodmodeTaskOffset + playerId))
+	{
+		remove_task(taskId);
+		return;
+	}
+	ShowProtectionHud(playerId);
 }
 
 stock StartGodmodeEffects(playerId)

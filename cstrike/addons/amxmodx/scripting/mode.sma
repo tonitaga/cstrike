@@ -2,6 +2,11 @@
 #include <engine>
 #include <fakemeta>
 
+// The match announcer (incom_teamdm_shooting) owns the airwaves while it
+// speaks: fvox countdown ticks are skipped during the series. The native
+// filter keeps this plugin usable when the TeamDM plugin is disabled.
+native bool:incom_announcer_busy();
+
 #if AMXX_VERSION_NUM < 183
 	#include <dhudmessage>
 	#include <colorchat>
@@ -206,6 +211,16 @@ public plugin_precache()
 #endif
 	precache_model(SPRITE_WALL);
 }
+public plugin_natives()
+{
+	set_native_filter("FilterAnnouncerNative");
+}
+
+public FilterAnnouncerNative(const name[], index, trap)
+{
+	return !trap && equal(name, "incom_announcer_busy") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
+
 public plugin_init()
 {
 	register_plugin("Mode 2x2","1.9","s1lent");
@@ -679,7 +694,9 @@ public taskidMenu()
 		new menu[128],speak[24];
 
 		num_to_word(g_pServerVar[m_iCount] + 1,speak,23);
-		client_cmd(0,"spk \"fvox/%s\"",speak);
+		// The match announcer owns the airwaves: the tick is skipped.
+		if (!incom_announcer_busy())
+			client_cmd(0,"spk \"fvox/%s\"",speak);
 
 		formatex(menu,127,"%L",LANG_PLAYER,"MODE_VOTE_PRESTART_MENU",LANG_PLAYER,(g_pServerVar[m_iStatus] == status_s:box_close) ? "MODE_TITLE_OPENED" : "MODE_TITLE_CLOSED",g_pServerVar[m_iCount] + 1);
 		show_menu(0,0x3FF,menu,2,"Mode Menu");

@@ -108,15 +108,17 @@ public plugin_init() {
 
 	RegCvars()
 
-	new map[64]
-	get_mapname(map, charsmax(map))
-	if(containi(map, "35hp") >= 0)
-		return
-
+	// Containers exist on every map: client_putinserver runs even on maps
+	// where the vampire is disabled and reads the trie without a guard.
 	g_tSteamIDs = TrieCreate()
 	g_aSteamIdAccessArray = ArrayCreate(SteamIdAccessStoreStruct)
 	g_aAmxxAccessArray = ArrayCreate(AmxxAccessStoreStruct)
 	g_aCmsAccessArray = ArrayCreate(CmsAccessStoreStruct)
+
+	new map[64]
+	get_mapname(map, charsmax(map))
+	if(containi(map, "35hp") >= 0)
+		return
 
 	LoadCfg()
 

@@ -14,15 +14,15 @@ new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
 new const SPAWN_CLASS[][] = {"", "info_player_deathmatch", "info_player_start"};
 new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
 const DEPOT_SEGMENTS = 16;
-new const DEPOT_BORDER_COLOR[] = {155, 195, 235};
-new const DEPOT_WALL_COLOR[] = {35, 75, 145};
+// Delivery zones use the same team colors as the capture point rings.
+new const DEPOT_BORDER[3][3] = {{155, 195, 235}, {255, 65, 65}, {60, 170, 255}};
+new const DEPOT_WALL[3][3] = {{35, 75, 145}, {145, 35, 35}, {35, 75, 145}};
 new const Float:FLAG_BASE_OFFSET = 13.71;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
 new g_DepotRadius, g_DepotDiameter, g_DepotHeight, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
-new g_AnnouncementHud;
-new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Flag, g_Carrier, g_CarrierTeam, g_Glow, g_ScoreHud, g_CarrierHud;
+new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Score[3];
 new Float:g_Depot[3][3], Float:g_Center[3];
 new Float:g_HoldStarted, Float:g_NextHud, Float:g_PickupStarted[MAX_PLAYERS + 1];
@@ -55,7 +55,6 @@ public plugin_init()
     g_CarrierColor = register_cvar("incom_flag_carrier_color", "220 85 255");
     g_ScoreHud = CreateHudSyncObj();
     g_CarrierHud = CreateHudSyncObj();
-    g_AnnouncementHud = CreateHudSyncObj();
     RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilled", true);
     register_forward(FM_AddToFullPack, "OnFlagPlayerPack", true);
@@ -110,6 +109,15 @@ CopyFlagPoint(const Float:source[3], Float:destination[3])
 
 bool:FindCenter()
 {
+    new Float:points[TEAMDM_POINT_COUNT][3], count;
+    if (LoadTeamDmCapturePoints(points, count) && count >= 2)
+    {
+        // The second configured capture point doubles as the flag center.
+        CopyFlagPoint(points[1], g_Center);
+        g_Center[2] += FLAG_BASE_OFFSET;
+        return true;
+    }
+
     new Float:layout[TEAMDM_POINT_COUNT][3];
     if (LoadTeamDmLayout(layout))
     {
@@ -189,6 +197,8 @@ public UpdateFlag()
         for (new id = 1; id <= MaxClients; id++)
             if (IsParticipant(id))
                 ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d", g_Score[1], g_Score[2], incom_teamdm_flag_goal());
+        // Both delivery zones stay visible to everyone for the whole mode.
+        DrawDepots();
     }
     if (now < g_FlagReady)
         return;
@@ -310,7 +320,16 @@ BuildDepotRings(Float:radius)
     g_RingRadius = radius;
 }
 
-DrawDepotCylinder(id, team, Float:radius)
+DrawDepots()
+{
+    new Float:radius = DepotRadius();
+    if (radius != g_RingRadius)
+        BuildDepotRings(radius);
+    DrawDepotCylinder(1, radius);
+    DrawDepotCylinder(2, radius);
+}
+
+DrawDepotCylinder(team, Float:radius)
 {
     if (radius != g_RingRadius)
         BuildDepotRings(radius);
@@ -319,16 +338,21 @@ DrawDepotCylinder(id, team, Float:radius)
     for (new i; i < DEPOT_SEGMENTS; i++)
     {
         new next = (i + 1) % DEPOT_SEGMENTS;
-        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, DEPOT_BORDER_COLOR, 175);
-        DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][next], height, height, DEPOT_BORDER_COLOR, 145);
+        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, team, true, 175);
+        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], height, height, team, true, 145);
         if (i % 2 == 0)
-            DrawDepotBeam(id, g_Ring[team][i], g_Ring[team][i], 0.0, height, DEPOT_WALL_COLOR, 190);
+            DrawDepotBeam(g_Ring[team][i], g_Ring[team][i], 0.0, height, team, false, 190);
     }
 }
 
-DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[3], brightness)
+DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, team, bool:border, brightness)
 {
-    message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
+    // Broadcast through the PVS so every nearby player sees the zone at once.
+    new Float:visibilityOrigin[3];
+    for (new axis; axis < 3; axis++)
+        visibilityOrigin[axis] = g_Depot[team][axis];
+    visibilityOrigin[2] += 36.0;
+    engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, visibilityOrigin, 0);
     write_byte(TE_BEAMPOINTS);
     engfunc(EngFunc_WriteCoord, start[0]);
     engfunc(EngFunc_WriteCoord, start[1]);
@@ -342,9 +366,9 @@ DrawDepotBeam(id, const Float:start[3], const Float:end[3], Float:startHeight, F
     write_byte(6);
     write_byte(16);
     write_byte(0);
-    write_byte(color[0]);
-    write_byte(color[1]);
-    write_byte(color[2]);
+    write_byte(border ? DEPOT_BORDER[team][0] : DEPOT_WALL[team][0]);
+    write_byte(border ? DEPOT_BORDER[team][1] : DEPOT_WALL[team][1]);
+    write_byte(border ? DEPOT_BORDER[team][2] : DEPOT_WALL[team][2]);
     write_byte(brightness);
     write_byte(0);
     message_end();
@@ -373,8 +397,6 @@ UpdateCarrier(Float:now, bool:refresh)
     new Float:radius = DepotRadius(), Float:duration = floatclamp(get_pcvar_float(g_Duration), 0.1, 60.0);
     entity_get_vector(id, EV_VEC_origin, point);
     new bool:inDepot = IsInDepot(point, team, radius);
-    if (refresh)
-        DrawDepotCylinder(id, team, radius);
 
     if (!inDepot || !(entity_get_int(id, EV_INT_button) & IN_USE))
         StopFlagHold(id, g_HoldStarted);
@@ -389,7 +411,7 @@ UpdateCarrier(Float:now, bool:refresh)
         return;
     set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
-        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в синюю зону на своём спавне");
+        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в зону на своём спавне");
     else
         ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы доставить флаг");
 }
@@ -441,7 +463,9 @@ DeliverFlag()
     {
         if (!IsParticipant(id))
             continue;
-        client_cmd(id, "spk ^"%s^"", FLAG_CAPTURE_SOUND);
+        // The match announcer owns the airwaves: the jingle is skipped.
+        if (!incom_announcer_busy())
+            client_cmd(id, "spk ^"%s^"", FLAG_CAPTURE_SOUND);
         if (get_user_team(id) != team)
             continue;
         if (amount)
@@ -511,12 +535,16 @@ ApplyPendingFlagEffects(id)
 
 AnnounceFlagSpawn()
 {
-    set_hudmessage(255, 222, 150, -1.0, 0.45, 0, 0.0, 2.5, 0.0, 0.2, -1);
+    // Director HUD stack: transient notice, must not steal a regular HUD
+    // channel from the permanent blocks (score HUD, gift HUD, AES informer).
+    set_dhudmessage(255, 222, 150, -1.0, 0.45, 0, 0.0, 2.5, 0.0, 0.0);
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
         {
-            client_cmd(id, "spk ^"%s^"", FLAG_SPAWN_SOUND);
-            ShowSyncHudMsg(id, g_AnnouncementHud, "Флаг появился в центре карты");
+            // The match announcer owns the airwaves: the jingle is skipped.
+            if (!incom_announcer_busy())
+                client_cmd(id, "spk ^"%s^"", FLAG_SPAWN_SOUND);
+            show_dhudmessage(id, "Флаг появился в центре карты");
         }
 }
 

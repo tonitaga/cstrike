@@ -16,7 +16,6 @@
 #define TREE_VAULT           "incom_tree"
 #define TREE_COUNT           2
 #define TREE_INTERACT_RADIUS 96.0
-#define TREE_HUD_CHANNEL     3
 
 // Existing assets from the gifts plugin — nothing new to distribute.
 #define TREE_LEGENDARY_SPARK "sprites/incom/newyear/gift_spark_legendary.spr"
@@ -435,8 +434,12 @@ ShowTreeHud(playerId, red, green, blue, const message[], any:...)
 	new formatted[192];
 	vformat(formatted, charsmax(formatted), message, 6);
 
-	set_hudmessage(red, green, blue, -1.0, 0.42, 0, 0.0, 0.35, 0.05, 0.1, TREE_HUD_CHANNEL);
-	show_hudmessage(playerId, formatted);
+	// Director HUD stack: keeps the four regular HUD channels for the
+	// permanent blocks. Holdtime slightly above the 0.25 s TreeThink
+	// interval — identical redraws overlap harmlessly, and AMXX tasks never
+	// fire early, so a tiny reserve keeps the prompt from blinking.
+	set_dhudmessage(red, green, blue, -1.0, 0.42, 0, 0.0, 0.30, 0.05, 0.0);
+	show_dhudmessage(playerId, "%s", formatted);
 }
 
 TreeCooldownRemaining(playerId)

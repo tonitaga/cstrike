@@ -28,6 +28,20 @@ native bool:is_vote_started();
 #define MIN_POINT_DISTANCE 48.0
 #define TASK_CASE_REVEAL 7100
 #define TASK_GIFT_MINE 9300
+#define TASK_GIFT_SHOW 9400
+#define GIFT_SHOW_SEGMENTS 12
+#define GIFT_SHOW_BEAM_LIFE 8    // 0.8 s, in 0.1 s units
+#define GIFT_SHOW_BEAM_WIDTH 18  // capture-zone style thick beams
+#define GIFT_SHOW_HEIGHT 48.0
+#define GIFT_SHOW_POINTS_PER_TICK 2  // a couple per tick: no datagram overflow
+#define GIFT_SHOW_RING_RADIUS 24.0   // Half of MIN_POINT_DISTANCE: touching rings mark the spacing limit.
+
+// Admin-only overlay colors for amx_gift_show.
+new const GIFT_SHOW_COLOR[] = {255, 180, 60};
+new const GIFT_POST_COLOR[] = {255, 240, 160};
+
+new g_GiftShowAdmin, g_GiftShowBeam, g_GiftShowCount, g_GiftShowCursor;
+new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define MINE_OFFER_SECONDS 8.0
 #define MINE_SITE_RADIUS 40.0
 #define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
@@ -191,7 +205,7 @@ new const RARITY_NAMES[][] = {"Обычный", "Редкий", "Эпическ�
 new g_Vault = INVALID_HANDLE;
 new g_MineVault = INVALID_HANDLE;
 new g_Enable, g_Interval, g_WaveMin, g_WaveMax, g_MinPlayers, g_ActiveMax, g_Lifetime;
-new g_MineCooldown, g_MinePlantTime, g_MineRadius;
+new g_MineCooldown, g_MinePlantTime, g_MineRadius, g_MinePenalty;
 new g_RewardMin, g_RewardMax, g_KillReward, g_KillCooldown, g_CasePrice, g_PalettePrice, g_HeritagePrice;
 new g_DuplicateMultiplierKnife, g_DuplicateMultiplierLegendary, g_DuplicateMultiplierEpic, g_DuplicateMultiplierOther;
 new g_RareChance, g_RareMultiplier, g_GiftCaseChance;
@@ -203,7 +217,7 @@ new g_Gifts[MAX_GIFTS], g_GiftPoint[MAX_GIFTS], g_GiftSpark[sizeof GIFT_SPARKS];
 new g_GiftKind[MAX_GIFTS];
 new bool:g_GiftIsMine[MAX_GIFTS], bool:g_GiftMineOwnerArmed[MAX_GIFTS];
 new g_GiftMineOwner[MAX_GIFTS];
-new g_GiftMineHud, g_GiftMineScoreInfo;
+new g_GiftMineScoreInfo;
 new g_GiftMineAuth[MAX_GIFTS][40], g_GiftMineName[MAX_GIFTS][MAX_NAME_LENGTH];
 new g_MineState[MAX_PLAYERS + 1], g_MineKind[MAX_PLAYERS + 1], g_MinePoint[MAX_PLAYERS + 1];
 new g_MineStartHealth[MAX_PLAYERS + 1], g_MineStartArmor[MAX_PLAYERS + 1], g_MineStartTeam[MAX_PLAYERS + 1];
@@ -250,6 +264,7 @@ public plugin_precache()
         g_GiftSpark[kind] = precache_model(GIFT_SPARKS[kind]);
         g_LastModelIndex = max(g_LastModelIndex, g_GiftSpark[kind]);
     }
+    g_GiftShowBeam = precache_model("sprites/laserbeam.spr");
     g_ModelPrecacheHook = RegisterHookChain(RH_PF_precache_model_I, "TrackModelPrecache", true);
     g_BrushModelForward = register_forward(FM_KeyValue, "TrackBrushModel", true);
     precache_sound(GIFT_CHIME);
@@ -476,6 +491,7 @@ public plugin_init()
     g_MineCooldown = register_cvar("incom_newyear_gifts_mine_cooldown", "5");
     g_MinePlantTime = register_cvar("incom_newyear_gifts_mine_plant_time", "3");
     g_MineRadius = register_cvar("incom_newyear_gifts_mine_radius", "40");
+    g_MinePenalty = register_cvar("incom_newyear_gifts_mine_penalty", "30");
     g_RewardMin = register_cvar("incom_newyear_gifts_reward_min", "15");
     g_RewardMax = register_cvar("incom_newyear_gifts_reward_max", "21");
     g_RareChance = register_cvar("incom_newyear_gifts_rare_chance", "10");
@@ -497,7 +513,6 @@ public plugin_init()
 
     register_touch(GIFT_CLASS, "player", "GiftTouch");
     register_forward(FM_AddToFullPack, "GiftMineFullPackPost", true);
-    g_GiftMineHud = CreateHudSyncObj();
     g_GiftMineScoreInfo = get_user_msgid("ScoreInfo");
     register_think(GIFT_CLASS, "GiftExpire");
     // Loaded after the ordinary skin plugins, so an equipped seasonal skin takes precedence.
@@ -514,6 +529,7 @@ public plugin_init()
     register_clcmd("say_team /convert", "CmdConvert");
     register_concmd("amx_gift_add", "AddPoint", ADMIN_CFG, "- add a gift point at your feet");
     register_concmd("amx_gift_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest gift point");
+    register_concmd("amx_gift_show", "ToggleGiftShow", ADMIN_CFG, "- show/hide gift points");
     register_concmd("amx_gift_wave", "ForceWave", ADMIN_CFG, "- spawn a gift wave now");
 
     g_Vault = nvault_open("incom_newyear_gifts");
@@ -764,6 +780,141 @@ public RemovePoint(id, flags, command)
     return PLUGIN_HANDLED;
 }
 
+public ToggleGiftShow(id, flags, command)
+{
+    if (!cmd_access(id, flags, command, 1))
+        return PLUGIN_HANDLED;
+
+    if (g_GiftShowAdmin)
+    {
+        StopGiftShow();
+        if (id)
+            console_print(id, "[New Year] Gift point display hidden.");
+        return PLUGIN_HANDLED;
+    }
+    if (!id || !is_user_connected(id))
+    {
+        console_print(id, "[New Year] The display is drawn for one in-game admin.");
+        return PLUGIN_HANDLED;
+    }
+    if (!g_PointCount)
+    {
+        console_print(id, "[New Year] This map has no gift points yet.");
+        return PLUGIN_HANDLED;
+    }
+
+    g_GiftShowAdmin = id;
+    BuildGiftShowRings();
+    set_task(0.25, "DrawGiftShowRings", TASK_GIFT_SHOW, .flags = "b");
+    console_print(id, "[New Year] Display enabled for %d point(s). Touching rings mark the minimum spacing (%.0f units).",
+        g_PointCount, MIN_POINT_DISTANCE);
+    return PLUGIN_HANDLED;
+}
+
+StopGiftShow()
+{
+    remove_task(TASK_GIFT_SHOW);
+    g_GiftShowAdmin = 0;
+    g_GiftShowCursor = 0;
+}
+
+// Ring endpoints are traced down to the floor so the circles follow the ground.
+BuildGiftShowRings()
+{
+    g_GiftShowCount = g_PointCount;
+    new trace = create_tr2();
+    for (new i; i < g_GiftShowCount; i++)
+        for (new j; j < GIFT_SHOW_SEGMENTS; j++)
+        {
+            new Float:angle = 360.0 * float(j) / float(GIFT_SHOW_SEGMENTS);
+            new Float:end[3], Float:floor[3], Float:fraction;
+            end[0] = g_Points[i][0] + GIFT_SHOW_RING_RADIUS * floatcos(angle, degrees);
+            end[1] = g_Points[i][1] + GIFT_SHOW_RING_RADIUS * floatsin(angle, degrees);
+            end[2] = g_Points[i][2] + 16.0;
+            floor[0] = end[0];
+            floor[1] = end[1];
+            floor[2] = g_Points[i][2] - 96.0;
+            engfunc(EngFunc_TraceLine, end, floor, IGNORE_MONSTERS, 0, trace);
+            get_tr2(trace, TR_flFraction, fraction);
+            if (fraction < 1.0 && !get_tr2(trace, TR_StartSolid))
+            {
+                get_tr2(trace, TR_vecEndPos, g_GiftShowRings[i][j]);
+                g_GiftShowRings[i][j][2] += 2.0;
+            }
+            else
+            {
+                g_GiftShowRings[i][j] = end;
+                g_GiftShowRings[i][j][2] = g_Points[i][2] + 2.0;
+            }
+        }
+    free_tr2(trace);
+}
+
+public DrawGiftShowRings()
+{
+    if (!g_GiftShowAdmin || !is_user_connected(g_GiftShowAdmin))
+    {
+        StopGiftShow();
+        return;
+    }
+    if (!g_PointCount)
+    {
+        StopGiftShow();
+        return;
+    }
+    // Rebuild when points were added or removed while the display is open.
+    if (g_GiftShowCount != g_PointCount)
+        BuildGiftShowRings();
+
+    // A couple of points per tick, rotating: many points would flood the
+    // admin's datagram (SZ_GetSpace overflow) if drawn all at once.
+    new drawn;
+    for (new n; n < GIFT_SHOW_POINTS_PER_TICK && drawn < g_GiftShowCount; n++)
+    {
+        new i = (g_GiftShowCursor + n) % g_GiftShowCount;
+        // Capture-zone style, orange to differ from spawn point rings.
+        for (new j; j < GIFT_SHOW_SEGMENTS; j++)
+        {
+            new next = (j + 1) % GIFT_SHOW_SEGMENTS;
+            DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][next], 0.0, 0.0, GIFT_SHOW_COLOR);
+            DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][next], GIFT_SHOW_HEIGHT, GIFT_SHOW_HEIGHT, GIFT_SHOW_COLOR);
+            if (j % 3 == 0)
+                DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][j], 0.0, GIFT_SHOW_HEIGHT, GIFT_SHOW_COLOR);
+        }
+        // A short post marks the exact gift spot inside the ring.
+        new Float:top[3];
+        top = g_GiftShowRings[i][0];
+        top[2] += 40.0;
+        DrawGiftShowBeam(g_GiftShowRings[i][0], top, 0.0, 0.0, GIFT_POST_COLOR);
+        drawn++;
+    }
+    g_GiftShowCursor = (g_GiftShowCursor + GIFT_SHOW_POINTS_PER_TICK) % g_GiftShowCount;
+}
+
+DrawGiftShowBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[])
+{
+    message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, g_GiftShowAdmin);
+    write_byte(TE_BEAMPOINTS);
+    engfunc(EngFunc_WriteCoord, start[0]);
+    engfunc(EngFunc_WriteCoord, start[1]);
+    engfunc(EngFunc_WriteCoord, start[2] + startHeight);
+    engfunc(EngFunc_WriteCoord, end[0]);
+    engfunc(EngFunc_WriteCoord, end[1]);
+    engfunc(EngFunc_WriteCoord, end[2] + endHeight);
+    write_short(g_GiftShowBeam);
+    write_byte(0);
+    write_byte(0);
+    write_byte(GIFT_SHOW_BEAM_LIFE);
+    write_byte(GIFT_SHOW_BEAM_WIDTH);
+    write_byte(0);
+    write_byte(color[0]);
+    write_byte(color[1]);
+    write_byte(color[2]);
+    write_byte(220);
+    write_byte(0);
+    message_end();
+}
+
 // Automatic points come from routes players have actually walked this map.
 SampleGiftRoutes(Float:now)
 {
@@ -921,20 +1072,22 @@ SpawnWave()
     }
     if (spawned)
     {
+        // Director HUD stack: transient notices must not occupy one of the
+        // four regular HUD channels reserved for the permanent blocks.
         if (legendaryCount)
         {
-            set_hudmessage(255, 201, 70, -1.0, 0.22, 0, 0.0, 6.0, 0.1, 0.3, -1);
-            show_hudmessage(0, "Легендарных подарков: %d!^nВсего подарков на карте: %d", legendaryCount, spawned);
+            set_dhudmessage(255, 201, 70, -1.0, 0.22, 0, 0.0, 6.0, 0.1, 0.3);
+            show_dhudmessage(0, "Легендарных подарков: %d!^nВсего подарков на карте: %d", legendaryCount, spawned);
         }
         else if (rareCount)
         {
-            set_hudmessage(110, 210, 255, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2, -1);
-            show_hudmessage(0, "Подарков: %d, редких: %d^nПодойди к коробке, чтобы подобрать её.", spawned, rareCount);
+            set_dhudmessage(110, 210, 255, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2);
+            show_dhudmessage(0, "Подарков: %d, редких: %d^nПодойди к коробке, чтобы подобрать её.", spawned, rareCount);
         }
         else
         {
-            set_hudmessage(255, 200, 75, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2, -1);
-            show_hudmessage(0, "Подарки на карте: +%d!^nПодойди к коробке, чтобы подобрать её.", spawned);
+            set_dhudmessage(255, 200, 75, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2);
+            show_dhudmessage(0, "Подарки на карте: +%d!^nПодойди к коробке, чтобы подобрать её.", spawned);
         }
         new players[MAX_PLAYERS], count;
         get_players(players, count, "ch");
@@ -1188,8 +1341,10 @@ OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
     new remaining = MineCooldownRemaining(key);
     if (remaining > 0)
     {
-        set_hudmessage(255, 200, 130, -1.0, 0.42, 0, 0.0, 1.0, 0.05, 0.0);
-        ShowSyncHudMsg(id, g_GiftMineHud, "Минирование^nДоступно через %d сек.", remaining);
+        // Director HUD stack, below the tree prompt (y 0.42): one-shot
+        // notices never occupy a regular HUD channel.
+        set_dhudmessage(255, 200, 130, -1.0, 0.47, 0, 0.0, 2.5, 0.05, 0.0);
+        show_dhudmessage(id, "Минирование^nДоступно через %d сек.", remaining);
         return;
     }
 
@@ -1198,8 +1353,8 @@ OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
     g_MinePoint[id] = point;
     CopyPoint(g_MineOrigin[id], origin);
     g_MineOfferExpires[id] = get_gametime() + MINE_OFFER_SECONDS;
-    set_hudmessage(144, 235, 180, -1.0, 0.42, 0, 0.0, 1.0, 0.05, 0.0);
-    ShowSyncHudMsg(id, g_GiftMineHud, "Можно заминировать подарок^nУдерживай [E] на месте подбора");
+    set_dhudmessage(144, 235, 180, -1.0, 0.47, 0, 0.0, 2.5, 0.05, 0.0);
+    show_dhudmessage(id, "Можно заминировать подарок^nУдерживай [E] на месте подбора");
     set_task(0.1, "TaskGiftMinePlant", TASK_GIFT_MINE + id, "", 0, "b");
 }
 
@@ -1372,6 +1527,7 @@ GiftMineTouch(victim, slot)
             ownerDied = true;
         else
             fragsEarned++;
+        ApplyMinePenalty(target);
         get_user_name(target, victimName, charsmax(victimName));
     }
     RemoveGift(slot);
@@ -1406,6 +1562,36 @@ bool:IsInGiftMineRadius(id, const Float:origin[3], Float:radius)
     for (new axis; axis < 3; axis++)
         closest[axis] = floatclamp(origin[axis], mins[axis], maxs[axis]);
     return get_distance_f(origin, closest) <= radius;
+}
+
+// Everyone killed by a gift mine pays a snowflake fine; without snowflakes the
+// fine halves and is charged in tokens. Balances never go below zero.
+ApplyMinePenalty(id)
+{
+    new penalty = clamp(get_pcvar_num(g_MinePenalty), 0, GIFT_MAX_BALANCE), key[40];
+    if (!penalty || !GetPlayerKey(id, key, charsmax(key)))
+        return;
+
+    new balance, inventory[GIFT_COLLECTION_SIZE], cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
+    LoadProfile(key, balance, inventory, cases);
+    if (balance > 0)
+    {
+        new take = min(balance, penalty);
+        SaveProfile(key, balance - take, inventory, cases);
+        incom_case_stats_add(id, 0, -take, 0, 0, 0, true);
+        client_print_color(id, print_team_red, "^4[Новый год]^1 Вы взорвались на подарке: штраф ^3-%d снежинок^1.", take);
+        return;
+    }
+
+    new tokens = penalty / 2;
+    if (!tokens || !LibraryExists("incom_currency_admin", LibType_Library))
+        return;
+    new oldBalance, newBalance;
+    if (!incom_tokens_admin_adjust(key, CURRENCY_TAKE, tokens, oldBalance, newBalance))
+        return;
+    incom_case_stats_add(id, 0, 0, -(oldBalance - newBalance), 0, 0, true);
+    client_print_color(id, print_team_red, "^4[Новый год]^1 Вы взорвались на подарке: штраф ^3-%d жетонов^1.",
+        oldBalance - newBalance);
 }
 
 RemoveOwnerMines(id)
@@ -1445,6 +1631,8 @@ QueueGiftCase(event, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
 
 public client_disconnected(id)
 {
+    if (id == g_GiftShowAdmin)
+        StopGiftShow();
     CancelMinePlant(id);
     RemoveOwnerMines(id);
     ClearGiftEffectsHud(id);
@@ -2055,14 +2243,35 @@ CasePrice(type)
     return clamp(get_pcvar_num(price), 1, GIFT_MAX_BALANCE);
 }
 
-// Skins inherit the value of their case: the pricier the case, the pricier
-// every skin in it. CASE_PRICE_REFERENCE is the base price the raw formulas
-// assume; round up in the player's favour.
-#define CASE_PRICE_REFERENCE 60
+// Skin prices are a fixed ladder per rarity scaled by the case price and the
+// quality multiplier: Цена = Ступень × Множитель × ЦенаКейса / 120. The number
+// of sibling skins of the same rarity no longer affects the price, and rounding
+// stays in the player's favour. The steps calibrate to the reference case:
+// обычный 10, редкий 37, эпический 266, легендарный 2400, нож 15 000 за кейс 60.
+new const PRICE_STEPS[CASE_RARITY_COUNT + 1] = {10, 37, 133, 800, 3000};
 
-stock ScaleSkinValueToCase(rawValue, type)
+// Quality multipliers keep their cvars: обычное/редкое ×2, эпическое ×4,
+// легендарное ×6, нож ×10. Multipliers are converted to hundredths for the math.
+stock DuplicateMultiplierHundredth(group)
 {
-    return ScaleRewardRoundedUp(rawValue, CasePrice(type), CASE_PRICE_REFERENCE);
+    new cvar = g_DuplicateMultiplierOther;
+    if (group == CASE_RARITY_COUNT)
+        cvar = g_DuplicateMultiplierKnife;
+    else if (group == CASE_RARITY_LEGENDARY)
+        cvar = g_DuplicateMultiplierLegendary;
+    else if (group == CASE_RARITY_EPIC)
+        cvar = g_DuplicateMultiplierEpic;
+    return floatround(floatclamp(get_pcvar_float(cvar), 0.0, 100.0) * 100.0);
+}
+
+stock SkinValue(type, skin)
+{
+    new group = CaseRewardGroup(skin);
+    new head = PRICE_STEPS[group] * DuplicateMultiplierHundredth(group);
+    new price = CasePrice(type);
+    if (head > cellmax / price)
+        return cellmax;
+    return (head * price + 11999) / 12000;
 }
 
 ScaleRewardRoundedUp(amount, multiplier, divisor)
@@ -2552,26 +2761,6 @@ TokenCaseRoll(type, roll)
     return -1;
 }
 
-TokenDuplicateValue(type, skin)
-{
-    new group = CaseRewardGroup(skin), skins[5], count = TokenGroupSkins(type, group, skins);
-    return DuplicateMultiplierScaled(GiftSkinWeapon(skin), GiftSkinRarity(skin))
-        * count / TokenGroupWeight(type, group);
-}
-
-DuplicateMultiplierScaled(weapon, rarity)
-{
-    new cvar = g_DuplicateMultiplierOther;
-    if (weapon == CASE_WEAPON_BUTTERFLY)
-        cvar = g_DuplicateMultiplierKnife;
-    else if (rarity == CASE_RARITY_LEGENDARY)
-        cvar = g_DuplicateMultiplierLegendary;
-    else if (rarity == CASE_RARITY_EPIC)
-        cvar = g_DuplicateMultiplierEpic;
-
-    return floatround(floatclamp(get_pcvar_float(cvar), 0.0, 100.0) * 10000.0);
-}
-
 bool:QueueCaseRewards(type, count, queue[CASE_STOCK_MAX + 1], stored)
 {
     for (new i = 0; i < count; i++)
@@ -2696,13 +2885,7 @@ bool:DeliverStoredCases(id, type, count, queue[CASE_STOCK_MAX + 1], stored, &bal
         g_RevealCredit[id][i] = 0;
         if (inventory[reward] && (autoSellMask & (1 << CaseRewardGroup(reward))))
         {
-            new weapon = GiftSkinWeapon(reward), rarity = GiftSkinRarity(reward);
-            new skins[GIFT_KNIFE_VARIANTS], skinCount = GiftRaritySkins(weapon, rarity, skins);
-            if (!skinCount)
-                skinCount = 1;
-            new sale = tokens ? TokenDuplicateValue(type, reward)
-                : CaseDuplicateValue(type, weapon, rarity, skinCount, DuplicateMultiplierScaled(weapon, rarity));
-            sale = ScaleSkinValueToCase(sale, type);
+            new sale = SkinValue(type, reward);
             new limit = tokens ? incom_tokens_limit() : GIFT_MAX_BALANCE;
             new credit = min(sale, max(0, limit - balance));
             if (credit > 0)
@@ -4032,21 +4215,18 @@ public Float:NativeInventoryValue(plugin, params)
 
 InventorySaleValue(skin)
 {
-    new weapon = GiftSkinWeapon(skin), rarity = GiftSkinRarity(skin);
+    new weapon = GiftSkinWeapon(skin);
     if (skin >= GIFT_WINTER_SKINS)
     {
         new type = IsHeritageSkin(skin) ? CASE_TYPE_HERITAGE : CASE_TYPE_PALETTE;
-        return ScaleSkinValueToCase(TokenDuplicateValue(type, skin), type);
+        return SkinValue(type, skin);
     }
     new caseId = CASE_TYPE_CT;
     if (weapon == CASE_WEAPON_AK47 || weapon == CASE_WEAPON_GLOCK)
         caseId = CASE_TYPE_T;
     else if (weapon == CASE_WEAPON_AWP || weapon == CASE_WEAPON_DEAGLE)
         caseId = CASE_TYPE_SNIPER;
-    new skins[GIFT_KNIFE_VARIANTS], count = GiftRaritySkins(weapon, rarity, skins);
-    return ScaleSkinValueToCase(
-        CaseDuplicateValue(caseId, weapon, rarity, max(1, count), DuplicateMultiplierScaled(weapon, rarity)),
-        caseId);
+    return SkinValue(caseId, skin);
 }
 
 FindConnectedUserId(userId)

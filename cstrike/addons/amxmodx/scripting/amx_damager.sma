@@ -33,7 +33,13 @@ new Float:g_flTotalDamage[MAX_PLAYERS + 1];
 new Float:g_flLastDamageTime[MAX_PLAYERS + 1];
 new Float:g_vecLastEndPos[3];
 
-new g_iHudSync_Damage;
+// Director HUD stack step index: each hit drops the number one step lower,
+// so rapid hits never overwrite each other at the same spot.
+new g_iDmgStair[MAX_PLAYERS + 1];
+
+#define DMG_STAIR_STEPS 5
+#define DMG_STAIR_GAP 0.02
+#define DMG_STAIR_RESET 0.7
 
 public plugin_init()
 {
@@ -41,8 +47,6 @@ public plugin_init()
 
 	RegisterHookChain(RG_CBasePlayer_TraceAttack, "@CBasePlayer_TraceAttack_Post", true);
 	RegisterHookChain(RG_CBasePlayer_TakeDamage, "@CBasePlayer_TakeDamage_Post", true);
-
-	g_iHudSync_Damage = CreateHudSyncObj();
 }
 
 public plugin_cfg()
@@ -110,6 +114,9 @@ public plugin_cfg()
 		}
 	}
 
+	if (time - g_flLastDamageTime[attacker] > DMG_STAIR_RESET)
+		g_iDmgStair[attacker] = 0;
+
 	if (!shotsFired && g_flLastDamageTime[attacker] != time)
 	{
 		g_iTotalHits[attacker] = 0;
@@ -140,11 +147,18 @@ public plugin_cfg()
 		color = amx_damager_attacker_color;
 		position = amx_damager_attacker_position;
 
-		set_hudmessage(color[0], color[1], color[2], position[0], position[1], 2, 0.1, 1.5, 0.01, 0.01);
-		ShowSyncHudMsg(attacker, g_iHudSync_Damage, fmtDamage);
+		// Director HUD stack: damage numbers would otherwise live on a
+		// regular HUD channel during every fight and steal it from the
+		// permanent blocks (match stats, gift HUD, AES informer).
+		// Holdtime below the full stair cycle, so a number expires before
+		// the next spray returns to its step.
+		set_dhudmessage(color[0], color[1], color[2], position[0],
+			position[1] + float(g_iDmgStair[attacker]) * DMG_STAIR_GAP, 0, 0.1, 0.45, 0.0, 0.0);
+		show_dhudmessage(attacker, "%s", fmtDamage);
 	}
 
 	ShowDamageToSpectators(attacker, fmtDamage);
+	g_iDmgStair[attacker] = (g_iDmgStair[attacker] + 1) % DMG_STAIR_STEPS;
 }
 
 ShowDamageToSpectators(attacker, damage[])
@@ -157,7 +171,8 @@ ShowDamageToSpectators(attacker, damage[])
 	color = amx_damager_spectators_color;
 	position = amx_damager_spectators_position;
 
-	set_hudmessage(color[0], color[1], color[2], position[0], position[1], 2, 0.1, 1.5, 0.01, 0.01);
+	set_dhudmessage(color[0], color[1], color[2], position[0],
+		position[1] + float(g_iDmgStair[attacker]) * DMG_STAIR_GAP, 0, 0.1, 0.45, 0.0, 0.0);
 
 	for (new i = 1; i <= MaxClients; i++)
 	{
@@ -176,7 +191,7 @@ ShowDamageToSpectators(attacker, damage[])
 		if (get_member(i, m_hObserverTarget) != attacker)
 			continue;
 
-		ShowSyncHudMsg(i, g_iHudSync_Damage, damage);
+		show_dhudmessage(i, "%s", damage);
 	}
 }
 

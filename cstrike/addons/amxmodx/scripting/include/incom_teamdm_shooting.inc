@@ -9,11 +9,18 @@ enum _:TeamDmMode
     TEAMDM_MODE_PLAIN,
     TEAMDM_MODE_FLAG,
     TEAMDM_MODE_ARMS,
-    TEAMDM_MODE_POINTS
+    TEAMDM_MODE_POINTS,
+    TEAMDM_MODE_MEAT
 };
 
 native bool:incom_teamdm_shooting_vote_active();
 native incom_teamdm_match_mode();
+// True while every player is a valid target: «Мясорубка» or an FFA arms race.
+native bool:incom_teamdm_ffa_mode();
+// True until the ammo vote picks «Обычные» on awp maps: AWP shots explode.
+native bool:incom_teamdm_explosive_ammo();
+// True while the match announcer series is playing; sounds should wait for it.
+native bool:incom_announcer_busy();
 native incom_teamdm_flag_goal();
 const TEAMDM_POINT_PRECISION = 100;
 

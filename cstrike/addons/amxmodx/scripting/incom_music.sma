@@ -6,7 +6,7 @@
 #include <incom_music>
 
 #define PLUGIN  "Incomsystem music"
-#define VERSION "5.0"
+#define VERSION "5.1"
 #define AUTHOR  "Tonitaga"
 
 new amx_incom_music_enable;
@@ -64,6 +64,12 @@ new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвуч
 const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
 new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 new g_EventMusicOwner[MAX_PLAYERS + 1];
+// Announcer interplay: interrupted playback resumes after the series ends.
+new bool:g_MusicPausedByAnnouncer;
+new g_LastMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
+new Float:g_LastMusicAt[MAX_PLAYERS + 1];
+new g_PendingMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
+new g_PendingMusicOwner[MAX_PLAYERS + 1];
 
 public plugin_natives()
 {
@@ -400,6 +406,12 @@ public PlayRoundEndSound()
 
 PlayMusicFile(playerId, const sound[], eventOwner = 0)
 {
+    // The match announcer owns the sound channel: hold the file until it ends.
+    if (g_MusicPausedByAnnouncer)
+    {
+        QueueMusicFile(playerId, sound, eventOwner);
+        return;
+    }
     new command[MAX_STR_LENGTH + 32];
     formatex(command, charsmax(command), "mp3 play sound/%s", sound);
 
@@ -408,6 +420,8 @@ PlayMusicFile(playerId, const sound[], eventOwner = 0)
         if (SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !is_user_bot(playerId) && !is_user_hltv(playerId))
         {
             g_EventMusicOwner[playerId] = eventOwner;
+            copy(g_LastMusicFile[playerId], charsmax(g_LastMusicFile[]), sound);
+            g_LastMusicAt[playerId] = get_gametime();
             client_cmd(playerId, command);
         }
         return;
@@ -416,8 +430,78 @@ PlayMusicFile(playerId, const sound[], eventOwner = 0)
         if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC) && !is_user_bot(target) && !is_user_hltv(target))
         {
             g_EventMusicOwner[target] = eventOwner;
+            copy(g_LastMusicFile[target], charsmax(g_LastMusicFile[]), sound);
+            g_LastMusicAt[target] = get_gametime();
             client_cmd(target, command);
         }
+}
+
+// Holds a file for after the announcer series instead of cutting into it.
+QueueMusicFile(playerId, const sound[], eventOwner)
+{
+    if (playerId)
+    {
+        if (is_user_connected(playerId) && SoundEnabled(playerId, INCOM_SOUND_MUSIC)
+            && !is_user_bot(playerId) && !is_user_hltv(playerId))
+        {
+            copy(g_PendingMusicFile[playerId], charsmax(g_PendingMusicFile[]), sound);
+            g_PendingMusicOwner[playerId] = eventOwner;
+        }
+        return;
+    }
+    for (new target = 1; target <= MaxClients; target++)
+        if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC)
+            && !is_user_bot(target) && !is_user_hltv(target))
+        {
+            copy(g_PendingMusicFile[target], charsmax(g_PendingMusicFile[]), sound);
+            g_PendingMusicOwner[target] = eventOwner;
+        }
+}
+
+// The match announcer calls these via callfunc when its series starts and
+// ends: music pauses for the series and resumes right after it is over,
+// without racing the first clip.
+public OnAnnouncerStarted(Float:total)
+{
+    g_MusicPausedByAnnouncer = true;
+    new bool:waveActive = g_WaveStep >= 0;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        g_PendingMusicFile[id][0] = 0;
+        g_PendingMusicOwner[id] = 0;
+        if (!is_user_connected(id))
+            continue;
+        // Only genuinely fresh tracks resume; older ones stay stopped. An
+        // active wave holds its own step instead: replaying it here would
+        // double the clip the wave schedule plays next.
+        if (!waveActive && g_LastMusicFile[id][0] && get_gametime() - g_LastMusicAt[id] < 600.0)
+        {
+            copy(g_PendingMusicFile[id], charsmax(g_PendingMusicFile[]), g_LastMusicFile[id]);
+            g_PendingMusicOwner[id] = g_EventMusicOwner[id];
+        }
+    }
+    arrayset(g_EventMusicOwner, 0, sizeof g_EventMusicOwner);
+}
+
+public OnAnnouncerFinished()
+{
+    if (!g_MusicPausedByAnnouncer)
+        return;
+    g_MusicPausedByAnnouncer = false;
+    // An interrupted wave keeps playing: the cut clip replays in full and the
+    // next one follows a whole clip window later.
+    if (g_WaveStep >= 0)
+        g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!g_PendingMusicFile[id][0] || !is_user_connected(id))
+            continue;
+        new file[MAX_STR_LENGTH], owner = g_PendingMusicOwner[id];
+        copy(file, charsmax(file), g_PendingMusicFile[id]);
+        g_PendingMusicFile[id][0] = 0;
+        g_PendingMusicOwner[id] = 0;
+        PlayMusicFile(id, file, owner);
+    }
 }
 
 public HandleStopSound(playerId)
@@ -444,9 +528,29 @@ public HandleStopSound(playerId)
 stock StopSound(playerId)
 {
     if (playerId)
+    {
         g_EventMusicOwner[playerId] = 0;
+        g_LastMusicFile[playerId][0] = 0;
+        g_LastMusicAt[playerId] = 0.0;
+        g_PendingMusicFile[playerId][0] = 0;
+        g_PendingMusicOwner[playerId] = 0;
+    }
     else
+    {
         arrayset(g_EventMusicOwner, 0, sizeof g_EventMusicOwner);
+        for (new id = 1; id <= MaxClients; id++)
+        {
+            g_LastMusicFile[id][0] = 0;
+            g_LastMusicAt[id] = 0.0;
+            g_PendingMusicFile[id][0] = 0;
+            g_PendingMusicOwner[id] = 0;
+        }
+    }
+
+    // An mp3 stop issued while the announcer speaks would cut the series;
+    // playback state is already cleared, the mp3 channel is the announcer's.
+    if (g_MusicPausedByAnnouncer)
+        return;
 
     client_cmd(playerId, "mp3 stop");
 }
@@ -846,7 +950,9 @@ public CheckMusicWave()
         return;
     }
     new now = get_systime();
-    if (!WaveActive() && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60)
+    // The match announcer owns the sound channel: waves start only after it.
+    if (!WaveActive() && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60
+        && !g_MusicPausedByAnnouncer)
     {
         g_WaveLast = now;
         g_WaveStep = 0;
@@ -885,7 +991,9 @@ public CheckMusicWave()
 
 PlayWaveTrack()
 {
-    if (g_MusicVault == INVALID_HANDLE || get_pcvar_num(g_WaveInterval) <= 0
+    // The match announcer owns the sound channel: the wave holds its step.
+    if (g_MusicPausedByAnnouncer || g_MusicVault == INVALID_HANDLE
+        || get_pcvar_num(g_WaveInterval) <= 0
         || g_WaveStep < 0 || g_WaveStep >= g_WaveLength)
         return;
     new wanted = g_WaveOrder[g_WaveStep];
