@@ -13,6 +13,8 @@ enum _:Ballot
     BALLOT_FLAGS,
     BALLOT_POINTS,
     BALLOT_ARMS,
+    BALLOT_TEAMGOAL,
+    BALLOT_MEATGOAL,
     BALLOT_SHOOTING
 };
 
@@ -22,11 +24,14 @@ new const COUNTDOWN_SOUNDS[][] =
     "sound/fvox/four.wav", "sound/fvox/five.wav"
 };
 
-new const MODE_NAMES[][] = {"Без режима", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка"};
+new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка"};
 new const DE_PLAIN_NAME[] = "Обычный режим";
-new const TEAM_PLAIN_NAME[] = "Командный бой";
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const POINT_GOALS[] = {300, 400, 500};
+// Team match lasts until one team lands the voted number of kills.
+new const TEAM_GOALS[] = {100, 150, 200};
+// Meat match counts every player's kills together against one shared goal.
+new const MEAT_GOALS[] = {200, 250, 300};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
 new const AMMO_NAMES[][] = {"Разрывные", "Обычные"};
 new const ARMS_MODE_NAMES[][] = {"Командный бой", "Мясорубка"};
@@ -59,11 +64,18 @@ const TASK_NEXT_MAP = 28160;
 const FADE_STAY_OUT = 4;
 // One vote slot per possible menu choice across all ballots.
 const MAX_BALLOT_CHOICES = 5;
+// Winner MOTD row caps: the team table lists every winner, meat keeps a top ten.
+const TEAM_STATS_ROWS = 16;
+const MEAT_STATS_ROWS = 10;
+// Match announcer clips live under docs/announcer.md numbering.
+const ANNOUNCER_LINES = 24;
+const TASK_ANNOUNCER = 28200;
+new const ANNOUNCER_DIR[] = "sound/incom/announcer";
 
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_Hud, g_ResultForward;
 new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
-new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
+new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_TeamGoal, g_PendingTeamGoal, g_MeatGoal, g_PendingMeatGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
 new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
 new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
@@ -79,7 +91,18 @@ new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, F
 new Float:g_NextAvailability;
 const RESULT_LIMIT = 5;
 new g_Objectives[MAX_PLAYERS + 1], g_ContributedPoints[MAX_PLAYERS + 1];
-new g_WinnerMotd[MAX_MOTD_LENGTH], g_NextMap[32];
+// Per-match scoreboard feeding the winner MOTD: kills, deaths and damage.
+new g_TeamKills[3], g_WinTeam, g_MeatTotalKills;
+new g_MatchKills[MAX_PLAYERS + 1], g_MatchDeaths[MAX_PLAYERS + 1], g_MatchDamage[MAX_PLAYERS + 1];
+// Winner MOTD grows past the stock 1536 constant on full teams: keep room
+// for every row, AMXX show_motd chunks long pages on its own.
+new g_WinnerMotd[4096], g_NextMap[32];
+// Match announcer (docs/announcer.md): optional clips, 1 wav per line number.
+new bool:g_AnnouncerFile[ANNOUNCER_LINES + 1];
+new Float:g_AnnouncerLength[ANNOUNCER_LINES + 1];
+new g_AnnouncerSeries[3], g_AnnouncerStep;
+new Float:g_AnnouncerUntil;
+new g_AnnouncerStartedForward, g_AnnouncerFinishedForward;
 
 public plugin_natives()
 {
@@ -88,6 +111,7 @@ public plugin_natives()
     register_native("incom_teamdm_match_mode", "NativeMatchMode");
     register_native("incom_teamdm_ffa_mode", "NativeFfaMode");
     register_native("incom_teamdm_explosive_ammo", "NativeExplosiveAmmo");
+    register_native("incom_announcer_busy", "NativeAnnouncerBusy");
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
     register_native("incom_teamdm_record_objective", "NativeRecordObjective");
     register_native("incom_teamdm_record_points", "NativeRecordPoints");
@@ -105,6 +129,19 @@ public plugin_precache()
     g_AwpMap = containi(map, "awp") >= 0;
     // awp/35hp maps vote for ammo instead of hitbox rules and skip the arms race.
     g_AmmoMap = g_AwpMap || containi(map, "35hp") >= 0;
+    // Announcer recordings are optional: missing files are simply skipped.
+    new sample[64];
+    for (new i = 1; i <= ANNOUNCER_LINES; i++)
+    {
+        formatex(sample, charsmax(sample), "%s/match_%d.wav", ANNOUNCER_DIR, i);
+        if (!file_exists(sample))
+            continue;
+        g_AnnouncerFile[i] = true;
+        g_AnnouncerLength[i] = WavDuration(sample);
+        if (g_AnnouncerLength[i] <= 0.0)
+            g_AnnouncerLength[i] = floatclamp(float(file_size(sample)) / 88200.0, 1.0, 30.0);
+        precache_generic(sample);
+    }
     // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
     if (!g_CsMap)
         for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
@@ -113,7 +150,7 @@ public plugin_precache()
 
 public plugin_init()
 {
-    register_plugin("INCOM TeamDM Match", "2.3", "Tonitaga");
+    register_plugin("INCOM TeamDM Match", "2.6", "Tonitaga");
     g_VoteTime = register_cvar("amx_incom_teamdm_vote_time", "10");
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
@@ -122,6 +159,8 @@ public plugin_init()
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
+    g_AnnouncerStartedForward = CreateMultiForward("incom_announcer_started", ET_IGNORE, FP_FLOAT);
+    g_AnnouncerFinishedForward = CreateMultiForward("incom_announcer_finished", ET_IGNORE);
     g_MenuCallback = menu_makecallback("AllowVoteItem");
     register_event("DeathMsg", "OnDeathMessage", "a");
     register_forward(FM_CmdStart, "OnPlayerCommand");
@@ -129,6 +168,7 @@ public plugin_init()
     RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_CBasePlayer_TraceAttack, "OnPlayerTraceAttack");
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnPlayerTakeDamage");
+    RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnMatchTakeDamage");
     RegisterHookChain(RG_CBasePlayer_Killed, "OnMeatKilledPre");
     RegisterHookChain(RG_CBasePlayer_Killed, "OnMeatKilled", true);
     RegisterHookChain(RG_CSGameRules_CanHavePlayerItem, "OnAcquireItem");
@@ -210,6 +250,12 @@ public NativeFfaMode()
 public NativeExplosiveAmmo()
 {
     return g_ExplosiveAmmo;
+}
+
+// True while the announcer series is playing; sounds should wait for it.
+public NativeAnnouncerBusy()
+{
+    return g_AnnouncerUntil > get_gametime();
 }
 
 public NativeFlagGoal()
@@ -311,8 +357,6 @@ GetModeName(mode, name[], length)
 {
     if (g_DeMap && mode == TEAMDM_MODE_PLAIN)
         copy(name, length, DE_PLAIN_NAME);
-    else if (g_AmmoMap && mode == TEAMDM_MODE_PLAIN)
-        copy(name, length, TEAM_PLAIN_NAME);
     else
         copy(name, length, MODE_NAMES[mode - TEAMDM_MODE_PLAIN]);
 }
@@ -320,7 +364,8 @@ GetModeName(mode, name[], length)
 public UpdateMatch()
 {
     new Float:now = get_gametime();
-    if (ArmsActive() && now >= g_NextHud)
+    new bool:plain = PlainMatchActive();
+    if ((ArmsActive() || plain) && now >= g_NextHud)
     {
         g_NextHud = now + 0.8;
         set_hudmessage(136, 200, 245, 0.03, 0.14, 0, 0.0, 1.0, 0.0, 0.0, -1);
@@ -328,10 +373,19 @@ public UpdateMatch()
         {
             if (!IsVoter(id))
                 continue;
-            new stage = g_Stages[id];
-            ShowSyncHudMsg(id, g_Hud, "Гонка вооружений%s  %d/%d^n%s  %d/%d",
-                g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
-                stage == KNIFE_STAGE ? 1 : KILLS_PER_WEAPON);
+            if (plain)
+            {
+                new team = _:get_member(id, m_iTeam);
+                ShowSyncHudMsg(id, g_Hud, "Командный бой^nВаша команда: %d/%d^nСоперники: %d/%d",
+                    g_TeamKills[team], g_TeamGoal, g_TeamKills[3 - team], g_TeamGoal);
+            }
+            else
+            {
+                new stage = g_Stages[id];
+                ShowSyncHudMsg(id, g_Hud, "Гонка вооружений%s  %d/%d^n%s  %d/%d",
+                    g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
+                    stage == KNIFE_STAGE ? 1 : KILLS_PER_WEAPON);
+            }
         }
     }
 
@@ -460,6 +514,14 @@ StartBallot(ballot)
         case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
         case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
         case BALLOT_ARMS: g_Menu = menu_create("Гонка вооружений: как играем?", "SubmitVote");
+        case BALLOT_TEAMGOAL:
+        {
+            g_Menu = menu_create("Командный бой: сколько убийств до победы?", "SubmitVote");
+        }
+        case BALLOT_MEATGOAL:
+        {
+            g_Menu = menu_create("Мясорубка: сколько убийств сделаем?", "SubmitVote");
+        }
         case BALLOT_SHOOTING: g_Menu = menu_create(g_AwpMap ? "Вид патронов" : "Как стреляем?", "SubmitVote");
     }
     // A nonzero key mask keeps the menu visible after all vote choices are disabled.
@@ -480,6 +542,8 @@ ChoiceCount()
         case BALLOT_FLAGS: return sizeof FLAG_GOALS;
         case BALLOT_POINTS: return sizeof POINT_GOALS;
         case BALLOT_ARMS: return sizeof ARMS_MODE_NAMES;
+        case BALLOT_TEAMGOAL: return sizeof TEAM_GOALS;
+        case BALLOT_MEATGOAL: return sizeof MEAT_GOALS;
     }
     return sizeof SHOOTING_NAMES;
 }
@@ -498,6 +562,8 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
             case BALLOT_POINTS: formatex(choice, charsmax(choice), "%d очков", POINT_GOALS[i]);
             case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
+            case BALLOT_TEAMGOAL: formatex(choice, charsmax(choice), "%d убийств", TEAM_GOALS[i]);
+            case BALLOT_MEATGOAL: formatex(choice, charsmax(choice), "%d убийств", MEAT_GOALS[i]);
             case BALLOT_SHOOTING:
             {
                 if (g_AwpMap)
@@ -589,8 +655,20 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
                     else
                         StartShootingOrApply();
                 }
+                case TEAMDM_MODE_PLAIN: StartBallot(BALLOT_TEAMGOAL);
+                case TEAMDM_MODE_MEAT: StartBallot(BALLOT_MEATGOAL);
                 default: StartShootingOrApply();
             }
+        }
+        case BALLOT_TEAMGOAL:
+        {
+            g_PendingTeamGoal = TEAM_GOALS[winner];
+            StartShootingOrApply();
+        }
+        case BALLOT_MEATGOAL:
+        {
+            g_PendingMeatGoal = MEAT_GOALS[winner];
+            StartShootingOrApply();
         }
         case BALLOT_FLAGS:
         {
@@ -768,6 +846,204 @@ public OnRoundRestart()
     g_Mode = g_SelectedMode;
     g_HeadsOnly = g_PendingHeads;
     g_ExplosiveAmmo = g_PendingExplosive;
+    g_TeamGoal = g_PendingTeamGoal;
+    g_MeatGoal = g_PendingMeatGoal;
+    if (g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT)
+        ResetMatchStats();
+    StartMatchAnnouncer();
+}
+
+// The scoreboard starts empty on the restart that applies the voted mode.
+ResetMatchStats()
+{
+    g_TeamKills[1] = 0;
+    g_TeamKills[2] = 0;
+    g_WinTeam = 0;
+    g_MeatTotalKills = 0;
+    arrayset(g_MatchKills, 0, sizeof g_MatchKills);
+    arrayset(g_MatchDeaths, 0, sizeof g_MatchDeaths);
+    arrayset(g_MatchDamage, 0, sizeof g_MatchDamage);
+}
+
+bool:PlainMatchActive()
+{
+    return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_PLAIN && g_TeamGoal > 0;
+}
+
+bool:MeatMatchActive()
+{
+    return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_MEAT && g_MeatGoal > 0;
+}
+
+// Builds the docs/announcer.md series for the applied mode and plays it back.
+// Every clip owns the moment: music is stopped for the duration, plugins that
+// check incom_announcer_busy() hold their sounds until the series is over.
+StartMatchAnnouncer()
+{
+    remove_task(TASK_ANNOUNCER);
+    g_AnnouncerStep = 0;
+    g_AnnouncerUntil = 0.0;
+
+    new base, index;
+    switch (g_Mode)
+    {
+        case TEAMDM_MODE_PLAIN:
+        {
+            g_AnnouncerSeries[0] = 1;
+            base = 7;
+            index = GoalIndex(g_TeamGoal, TEAM_GOALS, sizeof TEAM_GOALS);
+        }
+        case TEAMDM_MODE_MEAT:
+        {
+            g_AnnouncerSeries[0] = 2;
+            base = 10;
+            index = GoalIndex(g_MeatGoal, MEAT_GOALS, sizeof MEAT_GOALS);
+        }
+        case TEAMDM_MODE_FLAG:
+        {
+            g_AnnouncerSeries[0] = 3;
+            base = 13;
+            index = GoalIndex(g_FlagGoal, FLAG_GOALS, sizeof FLAG_GOALS);
+        }
+        case TEAMDM_MODE_POINTS:
+        {
+            g_AnnouncerSeries[0] = 4;
+            base = 17;
+            index = GoalIndex(g_PointsGoal, POINT_GOALS, sizeof POINT_GOALS);
+        }
+        case TEAMDM_MODE_ARMS:
+        {
+            g_AnnouncerSeries[0] = 5;
+            g_AnnouncerSeries[1] = g_ArmsFfa ? 7 : 6;
+        }
+        default:
+            return;
+    }
+    // An unrecognised goal yields no line at all, never a wrong one.
+    if (g_Mode != TEAMDM_MODE_ARMS)
+        g_AnnouncerSeries[1] = index > 0 ? base + index : 0;
+    // The last ballot decides the closing line: ammo on awp maps, hitbox
+    // rules elsewhere, none on 35hp maps where that ballot is skipped.
+    if (g_AmmoMap && !g_AwpMap)
+        g_AnnouncerSeries[2] = 0;
+    else if (g_AwpMap)
+        g_AnnouncerSeries[2] = g_ExplosiveAmmo ? 23 : 24;
+    else
+        g_AnnouncerSeries[2] = g_HeadsOnly ? 22 : 21;
+
+    new Float:total;
+    new bool:anyFile;
+    for (new slot; slot < sizeof g_AnnouncerSeries; slot++)
+    {
+        new line = g_AnnouncerSeries[slot];
+        if (line < 1 || !g_AnnouncerFile[line])
+            continue;
+        total += g_AnnouncerLength[line] + 0.25;
+        anyFile = true;
+    }
+    if (!anyFile)
+        return;
+
+    new ignored;
+    ExecuteForward(g_AnnouncerStartedForward, ignored, total);
+    // The announcer owns the moment: music that was already playing stops.
+    client_cmd(0, "mp3 stop");
+    g_AnnouncerUntil = get_gametime() + total;
+    AnnouncerPlayNext();
+}
+
+// Sends the series clip by clip; the wav headers give the exact gaps.
+public AnnouncerPlayNext()
+{
+    new Float:duration;
+    new bool:played;
+    while (g_AnnouncerStep < sizeof g_AnnouncerSeries)
+    {
+        new line = g_AnnouncerSeries[g_AnnouncerStep++];
+        if (line < 1)
+            continue;
+        if (!g_AnnouncerFile[line])
+            continue;
+        new sample[64];
+        formatex(sample, charsmax(sample), "%s/match_%d.wav", ANNOUNCER_DIR, line);
+        rg_send_audio(0, sample);
+        duration = g_AnnouncerLength[line] + 0.25;
+        played = true;
+        break;
+    }
+
+    if (played)
+    {
+        set_task(duration, "AnnouncerPlayNext", TASK_ANNOUNCER);
+        return;
+    }
+
+    g_AnnouncerUntil = 0.0;
+    new ignored;
+    ExecuteForward(g_AnnouncerFinishedForward, ignored);
+}
+
+// 1-based position of a voted goal inside its ballot table, 0 when unknown.
+GoalIndex(value, const goals[], count)
+{
+    for (new i; i < count; i++)
+        if (goals[i] == value)
+            return i + 1;
+    return 0;
+}
+
+// Walks the RIFF chunks of a PCM wav and returns its play length in seconds.
+Float:WavDuration(const path[])
+{
+    new file = fopen(path, "rb");
+    if (!file)
+        return 0.0;
+
+    new raw[32], chunk[5], byteRate, dataSize = -1, scanned = 12;
+    fread_raw(file, raw, 1, 12);
+    if (raw[0] != 'R' || raw[1] != 'I' || raw[2] != 'F' || raw[3] != 'F')
+    {
+        fclose(file);
+        return 0.0;
+    }
+    while (fread_raw(file, raw, 1, 8) == 8)
+    {
+        scanned += 8;
+        chunk[0] = raw[0];
+        chunk[1] = raw[1];
+        chunk[2] = raw[2];
+        chunk[3] = raw[3];
+        chunk[4] = 0;
+        new size = raw[4] | (raw[5] << 8) | (raw[6] << 16) | (raw[7] << 24);
+        if (equal(chunk, "fmt "))
+        {
+            fread_raw(file, raw, 1, 16);
+            scanned += 16;
+            byteRate = raw[8] | (raw[9] << 8) | (raw[10] << 16) | (raw[11] << 24);
+            if (size > 16)
+            {
+                fseek(file, size - 16, SEEK_CUR);
+                scanned += size - 16;
+            }
+        }
+        else if (equal(chunk, "data"))
+        {
+            dataSize = size;
+            break;
+        }
+        else
+        {
+            fseek(file, size, SEEK_CUR);
+            scanned += size;
+        }
+        if (scanned > 65536)
+            break;
+    }
+    fclose(file);
+
+    if (dataSize < 0 || byteRate <= 0)
+        return 0.0;
+    return float(dataSize) / float(byteRate);
 }
 
 public mapm_prepare_votelist(type)
@@ -785,6 +1061,7 @@ public client_disconnected(id)
     g_VoteDarkened[id] = false;
     g_Votes[id] = -1;
     g_Stages[id] = g_Kills[id] = g_Objectives[id] = g_ContributedPoints[id] = 0;
+    g_MatchKills[id] = g_MatchDeaths[id] = g_MatchDamage[id] = 0;
     g_Granting[id] = false;
 }
 
@@ -875,7 +1152,11 @@ public OnGiveC4()
 public OnDeathMessage()
 {
     if (!ArmsActive())
+    {
+        if (PlainMatchActive() || MeatMatchActive())
+            TrackTeamDeath(read_data(1), read_data(2));
         return;
+    }
 
     new attacker = read_data(1), victim = read_data(2);
     if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim))
@@ -930,6 +1211,78 @@ public EquipAfterKill(userId)
         GiveArmsWeapon(id, false);
 }
 
+// Deaths always count, world kills included; only player frags push the teams.
+TrackTeamDeath(attacker, victim)
+{
+    if (victim >= 1 && victim <= MaxClients && is_user_connected(victim))
+        g_MatchDeaths[victim]++;
+    if (attacker < 1 || attacker > MaxClients || attacker == victim || !is_user_connected(attacker)
+        || victim < 1 || victim > MaxClients || !is_user_connected(victim))
+        return;
+
+    g_MatchKills[attacker]++;
+    // Nominal teams live on in the FFA meat match, so only the team match
+    // counts cross-team frags toward its goal.
+    new attackerTeam = _:get_member(attacker, m_iTeam);
+    if (PlainMatchActive()
+        && attackerTeam != _:get_member(victim, m_iTeam) && (attackerTeam == 1 || attackerTeam == 2))
+    {
+        g_TeamKills[attackerTeam]++;
+        CheckTeamGoal(attackerTeam);
+    }
+    // In the meat match every player kill moves one shared counter.
+    if (MeatMatchActive())
+        CheckMeatGoal(++g_MeatTotalKills);
+}
+
+CheckMeatGoal(total)
+{
+    if (total < g_MeatGoal)
+        return;
+
+    new topId = FindResultPlayer(0, 0);
+    if (!topId)
+        return;
+
+    new details[128];
+    formatex(details, charsmax(details), "Мясорубка<br>Норма %d суммарных убийств выполнена", g_MeatGoal);
+    new winner[MAX_NAME_LENGTH];
+    get_user_name(topId, winner, charsmax(winner));
+    FinishMatch(winner, details, topId);
+}
+
+CheckTeamGoal(scoringTeam)
+{
+    if (g_TeamGoal <= 0 || (g_TeamKills[1] < g_TeamGoal && g_TeamKills[2] < g_TeamGoal))
+        return;
+
+    // Both teams past the goal can only happen on one kill: the scorer wins.
+    if (g_TeamKills[1] >= g_TeamGoal && g_TeamKills[2] >= g_TeamGoal)
+        g_WinTeam = scoringTeam;
+    else
+        g_WinTeam = g_TeamKills[1] >= g_TeamGoal ? 1 : 2;
+
+    new details[128];
+    formatex(details, charsmax(details), "Командный бой<br>Террористы %d : %d Спецназ",
+        g_TeamKills[1], g_TeamKills[2]);
+    FinishMatch(g_WinTeam == 1 ? "Террористы" : "Спецназ", details);
+}
+
+// Damage sums feed the winner MOTD; pre-armor numbers are close enough.
+public OnMatchTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
+{
+    if (!PlainMatchActive() && !MeatMatchActive())
+        return HC_CONTINUE;
+    if (attacker < 1 || attacker > MaxClients || attacker == victim)
+        return HC_CONTINUE;
+    // Friendly fire is off in the team match: hits on teammates deal no
+    // damage and must not inflate the MOTD numbers.
+    if (g_Mode == TEAMDM_MODE_PLAIN && get_member(attacker, m_iTeam) == get_member(victim, m_iTeam))
+        return HC_CONTINUE;
+    g_MatchDamage[attacker] += floatround(damage);
+    return HC_CONTINUE;
+}
+
 // CS takes a frag away for team kills; every FFA mode counts each kill.
 public OnMeatKilledPre(victim, attacker, gib)
 {
@@ -966,15 +1319,22 @@ FinishMatch(const winner[], const details[], winnerId = 0)
 BuildWinnerMotd(const winner[], const details[], winnerId)
 {
     new bool:arms = g_Mode == TEAMDM_MODE_ARMS, bool:points = g_Mode == TEAMDM_MODE_POINTS;
-    new displayed, rawName[MAX_NAME_LENGTH], name[75], metric[32], pointsCell[48];
+    new bool:stats = g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT;
+    new displayed, rawName[MAX_NAME_LENGTH], name[75], metric[128], pointsCell[48], header[80];
     EscapeMotdName(winner, name, charsmax(name));
+    if (stats)
+        copy(header, charsmax(header), "<th>Убийств</th><th>Смертей</th><th>У/С</th><th>Урон</th>");
+    else
+        formatex(header, charsmax(header), "<th>%s</th>%s",
+            arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
     new len = formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
-        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1%s>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th><th>%s</th>%s</tr>",
-        arms ? " style=font-size:44px" : "", name, details,
-        arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
+        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1%s>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th>%s</tr>",
+        arms ? " style=font-size:44px" : "", name, details, header);
 
     // The arms race highlights the champion above a short podium of three.
     new limit = arms ? 3 : RESULT_LIMIT;
+    if (stats)
+        limit = g_Mode == TEAMDM_MODE_MEAT ? MEAT_STATS_ROWS : TEAM_STATS_ROWS;
     for (new place = 1; place <= limit; place++)
     {
         new id = FindResultPlayer(displayed, winnerId);
@@ -984,6 +1344,16 @@ BuildWinnerMotd(const winner[], const details[], winnerId)
         displayed |= 1 << (id - 1);
         get_user_name(id, rawName, charsmax(rawName));
         EscapeMotdName(rawName, name, charsmax(name));
+        if (stats)
+        {
+            // Integer ratio math: kills*100/deaths keeps the two decimals.
+            new ratio = g_MatchKills[id] * 100 / max(g_MatchDeaths[id], 1);
+            formatex(metric, charsmax(metric), "<td>%d</td><td>%d</td><td>%d.%02d</td><td>%d</td>",
+                g_MatchKills[id], g_MatchDeaths[id], ratio / 100, ratio % 100, g_MatchDamage[id]);
+            len += formatex(g_WinnerMotd[len], charsmax(g_WinnerMotd) - len,
+                "<tr%s><td>%d</td><td>%s</td>%s</tr>", place == 1 ? " class=first" : "", place, name, metric);
+            continue;
+        }
         if (arms)
         {
             if (id == winnerId || g_Stages[id] == KNIFE_STAGE)
@@ -1014,19 +1384,36 @@ FindResultPlayer(displayed, winnerId)
     if (winnerId && !(displayed & (1 << (winnerId - 1))))
         return winnerId;
 
-    new best, bestValue = -1;
+    new bool:stats = g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT;
+    new best, bestValue = -1, bestDeaths, bestDamage;
     for (new id = 1; id <= MaxClients; id++)
     {
         if ((displayed & (1 << (id - 1))) || !IsVoter(id))
             continue;
+        // Team tables list the winners only.
+        if (g_Mode == TEAMDM_MODE_PLAIN && _:get_member(id, m_iTeam) != g_WinTeam)
+            continue;
 
         new value = g_Mode == TEAMDM_MODE_ARMS ? g_Stages[id] * KILLS_PER_WEAPON + g_Kills[id] : g_Objectives[id];
-        if (g_Mode == TEAMDM_MODE_POINTS)
+        new deaths, damage;
+        if (stats)
+        {
+            value = g_MatchKills[id];
+            deaths = g_MatchDeaths[id];
+            damage = g_MatchDamage[id];
+        }
+        else if (g_Mode == TEAMDM_MODE_POINTS)
             value = g_ContributedPoints[id];
-        if (value > bestValue || (g_Mode == TEAMDM_MODE_POINTS && value == bestValue && g_Objectives[id] > g_Objectives[best]))
+
+        if (value > bestValue
+            || (value == bestValue && stats && deaths < bestDeaths)
+            || (value == bestValue && stats && deaths == bestDeaths && damage > bestDamage)
+            || (g_Mode == TEAMDM_MODE_POINTS && value == bestValue && g_Objectives[id] > g_Objectives[best]))
         {
             best = id;
             bestValue = value;
+            bestDeaths = deaths;
+            bestDamage = damage;
         }
     }
     return best;

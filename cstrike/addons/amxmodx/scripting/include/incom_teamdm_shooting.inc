@@ -19,6 +19,8 @@ native incom_teamdm_match_mode();
 native bool:incom_teamdm_ffa_mode();
 // True until the ammo vote picks «Обычные» on awp maps: AWP shots explode.
 native bool:incom_teamdm_explosive_ammo();
+// True while the match announcer series is playing; sounds should wait for it.
+native bool:incom_announcer_busy();
 native incom_teamdm_flag_goal();
 const TEAMDM_POINT_PRECISION = 100;
 

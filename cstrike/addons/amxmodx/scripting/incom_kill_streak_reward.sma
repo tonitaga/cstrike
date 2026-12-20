@@ -13,6 +13,9 @@
 #include <incom_teamdm_shooting>
 
 #define TASK_STREAK_ITEMS 15400
+#define TASK_STREAK_SOUND 15500
+
+new g_StreakSoundKills[MAX_PLAYERS + 1];
 
 new const STREAK_SOUND_KILLS[] = {2, 5, 10};
 new const STREAK_SOUNDS[][] = {
@@ -33,7 +36,7 @@ new const STREAK_SOUNDS[][] = {
 #endif // SUPPORT_HEALTHNADE
 
 new const PLUGIN[]		= "Incomsystem Kill Streak Reward";
-new const VERSION[]		= "3.1";
+new const VERSION[]		= "3.2";
 new const AUTHOR[]		= "Tonitaga";
 
 ///> Название конфигурационного файла
@@ -216,6 +219,8 @@ public client_connect(playerId)
 public client_disconnected(playerId)
 {
 	remove_task(TASK_STREAK_ITEMS + playerId);
+	remove_task(TASK_STREAK_SOUND + playerId);
+	g_StreakSoundKills[playerId] = 0;
 	if (!amx_incom_kill_streak_enable)
 	{
 		return;
@@ -326,9 +331,30 @@ PlayPersonalStreakSound(id, kills)
     for (new i; i < sizeof STREAK_SOUND_KILLS; i++)
         if (kills == STREAK_SOUND_KILLS[i])
         {
+            // The match announcer owns the vox channel: hold the sound till it ends.
+            if (incom_announcer_busy())
+            {
+                g_StreakSoundKills[id] = kills;
+                remove_task(TASK_STREAK_SOUND + id);
+                set_task(0.5, "RetryStreakSound", TASK_STREAK_SOUND + id);
+                return;
+            }
             client_cmd(id, "spk %s", STREAK_SOUNDS[i]);
             return;
         }
+}
+
+public RetryStreakSound(taskId)
+{
+    new id = taskId - TASK_STREAK_SOUND;
+    if (!is_user_connected(id))
+        return;
+    if (incom_announcer_busy())
+    {
+        set_task(0.5, "RetryStreakSound", taskId);
+        return;
+    }
+    PlayPersonalStreakSound(id, g_StreakSoundKills[id]);
 }
 
 stock RewardKillStreak(playerId, kills)

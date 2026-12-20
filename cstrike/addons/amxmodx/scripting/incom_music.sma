@@ -4,9 +4,10 @@
 #include <nvault>
 #include <aes_v>
 #include <incom_music>
+#include <incom_teamdm_shooting>
 
 #define PLUGIN  "Incomsystem music"
-#define VERSION "5.0"
+#define VERSION "5.1"
 #define AUTHOR  "Tonitaga"
 
 new amx_incom_music_enable;
@@ -64,6 +65,13 @@ new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвуч
 const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
 new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 new g_EventMusicOwner[MAX_PLAYERS + 1];
+// Announcer interplay: interrupted playback resumes after the series ends.
+new bool:g_MusicPausedByAnnouncer, bool:g_AnnouncerWasBusy;
+new g_LastMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
+new Float:g_LastMusicAt[MAX_PLAYERS + 1];
+new g_PendingMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
+new g_PendingMusicOwner[MAX_PLAYERS + 1];
+const TASK_ANNOUNCER_WATCH = 20700;
 
 public plugin_natives()
 {
@@ -72,6 +80,9 @@ public plugin_natives()
     register_native("incom_sound_enabled", "NativeSoundEnabled");
     register_native("incom_music_play_event", "NativePlayEventMusic");
     register_native("incom_music_stop_event", "NativeStopEventMusic");
+    // The announcer native lives in the optional TeamDM mode plugin: music
+    // must keep working when that plugin is disabled.
+    set_native_filter("FilterAnnouncerNative");
 }
 
 public NativeMusicWaveActive(plugin, params)
@@ -123,6 +134,15 @@ public plugin_init()
     register_clcmd("say /sound-settings", "OpenSoundSettings");
     register_clcmd("say_team /sound-settings", "OpenSoundSettings");
     register_dictionary("incom_music.txt")
+
+    // Watch the match announcer so music waits for it and resumes afterwards.
+    set_task(0.25, "PollAnnouncer", TASK_ANNOUNCER_WATCH, .flags = "b");
+}
+
+// Without the TeamDM plugin the announcer never speaks: treat it as silent.
+public FilterAnnouncerNative(const name[], index, trap)
+{
+    return !trap && equal(name, "incom_announcer_busy") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 public plugin_cfg()
@@ -400,6 +420,12 @@ public PlayRoundEndSound()
 
 PlayMusicFile(playerId, const sound[], eventOwner = 0)
 {
+    // The match announcer owns the sound channel: hold the file until it ends.
+    if (g_MusicPausedByAnnouncer)
+    {
+        QueueMusicFile(playerId, sound, eventOwner);
+        return;
+    }
     new command[MAX_STR_LENGTH + 32];
     formatex(command, charsmax(command), "mp3 play sound/%s", sound);
 
@@ -408,6 +434,8 @@ PlayMusicFile(playerId, const sound[], eventOwner = 0)
         if (SoundEnabled(playerId, INCOM_SOUND_MUSIC) && !is_user_bot(playerId) && !is_user_hltv(playerId))
         {
             g_EventMusicOwner[playerId] = eventOwner;
+            copy(g_LastMusicFile[playerId], charsmax(g_LastMusicFile[]), sound);
+            g_LastMusicAt[playerId] = get_gametime();
             client_cmd(playerId, command);
         }
         return;
@@ -416,8 +444,86 @@ PlayMusicFile(playerId, const sound[], eventOwner = 0)
         if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC) && !is_user_bot(target) && !is_user_hltv(target))
         {
             g_EventMusicOwner[target] = eventOwner;
+            copy(g_LastMusicFile[target], charsmax(g_LastMusicFile[]), sound);
+            g_LastMusicAt[target] = get_gametime();
             client_cmd(target, command);
         }
+}
+
+// Holds a file for after the announcer series instead of cutting into it.
+QueueMusicFile(playerId, const sound[], eventOwner)
+{
+    if (playerId)
+    {
+        if (is_user_connected(playerId) && SoundEnabled(playerId, INCOM_SOUND_MUSIC)
+            && !is_user_bot(playerId) && !is_user_hltv(playerId))
+        {
+            copy(g_PendingMusicFile[playerId], charsmax(g_PendingMusicFile[]), sound);
+            g_PendingMusicOwner[playerId] = eventOwner;
+        }
+        return;
+    }
+    for (new target = 1; target <= MaxClients; target++)
+        if (is_user_connected(target) && SoundEnabled(target, INCOM_SOUND_MUSIC)
+            && !is_user_bot(target) && !is_user_hltv(target))
+        {
+            copy(g_PendingMusicFile[target], charsmax(g_PendingMusicFile[]), sound);
+            g_PendingMusicOwner[target] = eventOwner;
+        }
+}
+
+// Watches the announcer busy window: music pauses when it starts speaking
+// and resumes right after the series is over.
+public PollAnnouncer()
+{
+    new bool:busy = bool:incom_announcer_busy();
+    if (busy == g_AnnouncerWasBusy)
+        return;
+
+    g_AnnouncerWasBusy = busy;
+    if (busy)
+        PauseMusicForAnnouncer();
+    else
+        ResumeMusicAfterAnnouncer();
+}
+
+PauseMusicForAnnouncer()
+{
+    g_MusicPausedByAnnouncer = true;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        g_PendingMusicFile[id][0] = 0;
+        g_PendingMusicOwner[id] = 0;
+        if (!is_user_connected(id))
+            continue;
+        // Only genuinely fresh tracks resume; older ones stay stopped.
+        if (g_LastMusicFile[id][0] && get_gametime() - g_LastMusicAt[id] < 600.0)
+        {
+            copy(g_PendingMusicFile[id], charsmax(g_PendingMusicFile[]), g_LastMusicFile[id]);
+            g_PendingMusicOwner[id] = g_EventMusicOwner[id];
+        }
+    }
+    // Silence everyone without touching the pending snapshot: StopSound(0)
+    // would wipe the very tracks this pause is about to resume.
+    client_cmd(0, "mp3 stop");
+    arrayset(g_EventMusicOwner, 0, sizeof g_EventMusicOwner);
+}
+
+ResumeMusicAfterAnnouncer()
+{
+    if (!g_MusicPausedByAnnouncer)
+        return;
+    g_MusicPausedByAnnouncer = false;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!g_PendingMusicFile[id][0] || !is_user_connected(id))
+            continue;
+        new file[MAX_STR_LENGTH], owner = g_PendingMusicOwner[id];
+        copy(file, charsmax(file), g_PendingMusicFile[id]);
+        g_PendingMusicFile[id][0] = 0;
+        g_PendingMusicOwner[id] = 0;
+        PlayMusicFile(id, file, owner);
+    }
 }
 
 public HandleStopSound(playerId)
@@ -444,9 +550,24 @@ public HandleStopSound(playerId)
 stock StopSound(playerId)
 {
     if (playerId)
+    {
         g_EventMusicOwner[playerId] = 0;
+        g_LastMusicFile[playerId][0] = 0;
+        g_LastMusicAt[playerId] = 0.0;
+        g_PendingMusicFile[playerId][0] = 0;
+        g_PendingMusicOwner[playerId] = 0;
+    }
     else
+    {
         arrayset(g_EventMusicOwner, 0, sizeof g_EventMusicOwner);
+        for (new id = 1; id <= MaxClients; id++)
+        {
+            g_LastMusicFile[id][0] = 0;
+            g_LastMusicAt[id] = 0.0;
+            g_PendingMusicFile[id][0] = 0;
+            g_PendingMusicOwner[id] = 0;
+        }
+    }
 
     client_cmd(playerId, "mp3 stop");
 }
