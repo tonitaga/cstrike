@@ -67,12 +67,11 @@ new cvar[cvars_num];
 new Float:hudUpdateInterval;
 new bool:hudInfoOn, Float:hudInfoxPos,Float:hudInfoyPos,hudInfoColor[3],bool:hudInfoColorRandom;
 new bool:hudDeadOn, Float:hudDeadxPos, Float:hudDeadyPos,hudDeadColor[3],bool:hudDeadColorRandom;
-new bool:hudaNewOn, Float:hudaNewxPos,Float:hudaNewyPos,hudaNewColor[3];
-new chatLvlUpStyle,bonusEnabledPointer,bool:isTplMode,aesMaxLevel,g_trackmode;
+new chatLvlUpStyle,bool:isTplMode,aesMaxLevel,g_trackmode;
 new playerLevel[MAX_PLAYERS + 1][AES_MAX_LEVEL_LENGTH],playerWatchLevel[MAX_PLAYERS + 1];
 
 /* - SYNC HUD OBJ - */
-new informerSyncObj,aNewSyncObj;
+new informerSyncObj;
 
 /* - FILE STORAGE - */
 
@@ -213,17 +212,12 @@ public plugin_cfg()
 			break;
 	} while (ePos != -1)
 	#endif
-	bonusEnabledPointer = get_cvar_pointer("aes_bonus_enable");
 
 	hudUpdateInterval = get_pcvar_float(cvar[CVAR_HUD_UPDATE]);
 	hudInfoOn = get_pcvar_num(cvar[CVAR_HUD_INFO_DEFAULT]) > 0 ? true : false;
 	hudDeadOn = get_pcvar_num(cvar[CVAR_HUD_INFO_TYPE_D]) > 0 ? true : false;
-	hudaNewOn = get_pcvar_num(cvar[CVAR_HUD_ANEW_TYPE]) > 0 ? true : false;
 	chatLvlUpStyle = get_pcvar_num(cvar[CVAR_CHAT_NEW_LEVEL]);
 	isTplMode = get_pcvar_num(cvar[CVAR_TPL_MODE]) > 0 ? true : false;
-
-	if(!bonusEnabledPointer)
-		hudaNewOn = false;
 
 	new temp[15],sColor[3][6];
 
@@ -336,23 +330,8 @@ public plugin_cfg()
 		}
 	}
 
-	if(hudaNewOn)
-	{
-		get_pcvar_string(cvar[CVAR_HUD_ANEW_COLOR],temp,14);
-		parse(temp,sColor[0],3,sColor[1],3,sColor[2],3);
-
-		hudaNewColor[0] = str_to_num(sColor[0]);
-		hudaNewColor[1] = str_to_num(sColor[1]);
-		hudaNewColor[2] = str_to_num(sColor[2]);
-
-		get_pcvar_string(cvar[CVAR_HUD_ANEW_POS],temp,14);
-		parse(temp,sColor[0],5,sColor[1],5);
-
-		hudaNewxPos = str_to_float(sColor[0]);
-		hudaNewyPos = str_to_float(sColor[1]);
-
-		aNewSyncObj = CreateHudSyncObj();
-	}
+	// The /anew hint HUD was removed: the bonus cvars stay registered for
+	// config compatibility, their values are no longer rendered.
 
 	aesMaxLevel = aes_get_max_level() - 1;
 
@@ -508,7 +487,7 @@ CheckStringInArray(Array:which,string[])
 
 public client_putinserver(id)
 {
-	if((hudInfoOn || hudaNewOn) && !is_user_bot(id))
+	if(hudInfoOn && !is_user_bot(id))
 	{
 		new trackId[36];
 		get_player_trackid(id,trackId,charsmax(trackId));
@@ -520,7 +499,7 @@ public client_putinserver(id)
 
 public client_disconnected(id)
 {
-	if((hudInfoOn || hudaNewOn) &&!is_user_bot(id))
+	if(hudInfoOn && !is_user_bot(id))
 		remove_task(PLAYER_HUD_OFFSET + id);
 }
 
@@ -730,17 +709,6 @@ public Show_Hud_Informer(taskId)
 
 		len = 0;
 		hudMessage[0] = 0;
-	}
-
-	if(hudaNewOn && get_pcvar_num(bonusEnabledPointer) == 1 && player_bonus > 0 && watchId == id)
-	{
-		ClearSyncHud(id,aNewSyncObj);
-
-		len += formatex(hudMessage[len],charsmax(hudMessage) - len,"%L",id,"AES_ANEW_HUD",player_bonus);
-		replace_all(hudMessage,charsmax(hudMessage),"\n","^n");
-
-		set_hudmessage(hudaNewColor[0],hudaNewColor[1],hudaNewColor[2],hudaNewxPos,hudaNewyPos,0,.holdtime = hudUpdateInterval);
-		ShowSyncHudMsg(id,aNewSyncObj,hudMessage);
 	}
 }
 

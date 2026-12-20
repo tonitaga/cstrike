@@ -25,6 +25,9 @@ new const COUNTDOWN_SOUNDS[][] =
 };
 
 new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка"};
+// Same team palette the capture zones and the flag use: gold neutral,
+// red Terrorists, blue Counter-Terrorists.
+new const TEAM_HUD_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
 new const DE_PLAIN_NAME[] = "Обычный режим";
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const POINT_GOALS[] = {300, 400, 500};
@@ -76,6 +79,7 @@ const Float:ANNOUNCER_MAX_SECONDS = 30.0;
 new const ANNOUNCER_DIR[] = "sound/incom/announcer";
 
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_Hud, g_ResultForward;
+new g_ScoreHud[3];
 new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_TeamGoal, g_PendingTeamGoal, g_MeatGoal, g_PendingMeatGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
@@ -102,6 +106,7 @@ new g_MatchKills[MAX_PLAYERS + 1], g_MatchDeaths[MAX_PLAYERS + 1], g_MatchDamage
 new g_WinnerMotd[4096], g_NextMap[32];
 // Match announcer (docs/announcer.md): one clip per mode combination.
 new Float:g_AnnouncerUntil;
+new bool:g_HudFlip;
 
 public plugin_natives()
 {
@@ -148,6 +153,8 @@ public plugin_init()
     g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
     g_MeatMinSpawns = register_cvar("amx_incom_teamdm_meat_min_spawns", "8");
     g_Hud = CreateHudSyncObj();
+    for (new i; i < sizeof g_ScoreHud; i++)
+        g_ScoreHud[i] = CreateHudSyncObj();
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
@@ -357,30 +364,142 @@ public UpdateMatch()
 {
     new Float:now = get_gametime();
     new bool:plain = PlainMatchActive();
-    if ((ArmsActive() || plain) && now >= g_NextHud)
+    new bool:meat = MeatMatchActive();
+    if ((ArmsActive() || plain || meat) && now >= g_NextHud)
     {
         g_NextHud = now + 0.8;
-        // Right column of the screen, above the currency readout: negative X
-        // is a right-edge inset (same anchor as the gift effects HUD).
-        set_hudmessage(136, 200, 245, -0.01, 0.14, 0, 0.0, 1.0, 0.0, 0.0, -1);
+        // Bottom center, exactly where the removed AES bonus hint lived:
+        // redrawn faster than its holdtime, so the lines never flicker.
+        // Three stacked messages, one per line, to color them separately.
+        new Float:lineY[3];
+        lineY[0] = 0.87;
+        lineY[1] = 0.90;
+        lineY[2] = 0.93;
+
         for (new id = 1; id <= MaxClients; id++)
         {
+            new team = 0, enemy = 0;
+
             if (!IsVoter(id))
                 continue;
+            team = _:get_member(id, m_iTeam);
+            enemy = 3 - team;
+
+            new header[96], line2[64], line3[64];
+
             if (plain)
             {
-                new team = _:get_member(id, m_iTeam);
-                ShowSyncHudMsg(id, g_Hud, "Командный бой^nВаша команда: %d/%d^nСоперники: %d/%d",
-                    g_TeamKills[team], g_TeamGoal, g_TeamKills[3 - team], g_TeamGoal);
+                new lead = g_TeamKills[team] - g_TeamKills[enemy];
+                if (lead > 0)
+                    formatex(header, charsmax(header), "КОМАНДНЫЙ БОЙ • цель %d • Вы ведёте +%d", g_TeamGoal, lead);
+                else if (lead < 0)
+                    formatex(header, charsmax(header), "КОМАНДНЫЙ БОЙ • цель %d • Вы отстаёте %d", g_TeamGoal, -lead);
+                else
+                    formatex(header, charsmax(header), "КОМАНДНЫЙ БОЙ • цель %d • Равный счёт", g_TeamGoal);
+
+                formatex(line2, charsmax(line2), "Ваша команда %d/%d", g_TeamKills[team], g_TeamGoal);
+                formatex(line3, charsmax(line3), "Соперники %d/%d", g_TeamKills[enemy], g_TeamGoal);
+            }
+            else if (meat)
+            {
+                formatex(header, charsmax(header), "МЯСОРУБКА • норма %d", g_MeatGoal);
+                formatex(line2, charsmax(line2), "Сделано: %d/%d", g_MeatTotalKills, g_MeatGoal);
+
+                new top = 0;
+                for (new i = 1; i <= MaxClients; i++)
+                    if (IsVoter(i) && g_MatchKills[i] > top)
+                        top = g_MatchKills[i];
+                formatex(line3, charsmax(line3), "Ты: %d • Лидер: %d", g_MatchKills[id], top);
             }
             else
             {
                 new stage = g_Stages[id];
-                ShowSyncHudMsg(id, g_Hud, "Гонка вооружений%s  %d/%d^n%s  %d/%d",
-                    g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], g_Kills[id],
-                    stage == KNIFE_STAGE ? 1 : KILLS_PER_WEAPON);
+                new leaderStage = 0;
+                for (new i = 1; i <= MaxClients; i++)
+                    if (IsVoter(i) && g_Stages[i] > leaderStage)
+                        leaderStage = g_Stages[i];
+                formatex(header, charsmax(header), "ГОНКА%s • этап %d/%d • %s",
+                    g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage]);
+                if (stage == KNIFE_STAGE)
+                    formatex(line2, charsmax(line2), "Финал: убийство ножом");
+                else
+                    formatex(line2, charsmax(line2), "До следующего оружия: %d/%d", g_Kills[id], KILLS_PER_WEAPON);
+                formatex(line3, charsmax(line3), "Лидер: этап %d", leaderStage + 1);
             }
+
+            // Line colors: header gold when leading, soft red when behind;
+            // score lines in team colors; meat/arms progress lines shift to
+            // gold and then red as the goal approaches, pulsing on the finish
+            // stretch so the endgame catches the eye.
+            new hr = 240, hg = 216, hb = 118;
+            new r2 = 220, g2 = 220, b2 = 220;
+            new r3 = 220, g3 = 220, b3 = 220;
+
+            if (plain)
+            {
+                new lead = g_TeamKills[team] - g_TeamKills[enemy];
+                if (lead < 0)
+                {
+                    hr = 255; hg = 120; hb = 120;
+                }
+                else if (lead == 0)
+                {
+                    hr = 220; hg = 220; hb = 220;
+                }
+
+                // Team lines in team colors, pulsing gold on the finish stretch.
+                r2 = TEAM_HUD_COLORS[team][0]; g2 = TEAM_HUD_COLORS[team][1]; b2 = TEAM_HUD_COLORS[team][2];
+                r3 = TEAM_HUD_COLORS[enemy][0]; g3 = TEAM_HUD_COLORS[enemy][1]; b3 = TEAM_HUD_COLORS[enemy][2];
+
+                if (g_TeamGoal - g_TeamKills[team] <= 10 && g_HudFlip)
+                {
+                    r2 = 240; g2 = 216; b2 = 118;
+                }
+                if (g_TeamGoal - g_TeamKills[enemy] <= 10 && g_HudFlip)
+                {
+                    r3 = 240; g3 = 216; b3 = 118;
+                }
+            }
+            else if (meat)
+            {
+                new progress = g_MeatTotalKills * 100 / g_MeatGoal;
+
+                if (g_MeatGoal - g_MeatTotalKills <= 25)
+                {
+                    // Finish stretch: pulse red <-> gold.
+                    if (g_HudFlip)
+                    {
+                        r2 = 255; g2 = 80; b2 = 80;
+                    }
+                    else
+                    {
+                        r2 = 240; g2 = 216; b2 = 118;
+                    }
+                }
+                else if (progress >= 85)
+                {
+                    r2 = 255; g2 = 80; b2 = 80;
+                }
+                else if (progress >= 50)
+                {
+                    r2 = 240; g2 = 216; b2 = 118;
+                }
+            }
+            else if (g_Kills[id] > 0)
+            {
+                r2 = 240; g2 = 216; b2 = 118;
+            }
+
+            set_hudmessage(hr, hg, hb, -1.0, lineY[0], 0, 0.0, 1.0, 0.0, 0.0, -1);
+            ShowSyncHudMsg(id, g_ScoreHud[0], header);
+            set_hudmessage(r2, g2, b2, -1.0, lineY[1], 0, 0.0, 1.0, 0.0, 0.0, -1);
+            ShowSyncHudMsg(id, g_ScoreHud[1], line2);
+            set_hudmessage(r3, g3, b3, -1.0, lineY[2], 0, 0.0, 1.0, 0.0, 0.0, -1);
+            ShowSyncHudMsg(id, g_ScoreHud[2], line3);
         }
+
+        // One flip per drawn frame: the pulse alternates between draws.
+        g_HudFlip = !g_HudFlip;
     }
 
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
