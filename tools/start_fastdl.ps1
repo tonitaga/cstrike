@@ -18,7 +18,31 @@ try {
         'motd/newyear/contents.js',
         'motd/newyear/reveal.js',
         'motd/newyear/upgrade.js',
-        'sound/incom/newyear/case_tick.wav'
+        'sound/incom/newyear/case_tick.wav',
+        'sound/incom/announcer/match_1.wav',
+        'sound/incom/announcer/match_2.wav',
+        'sound/incom/announcer/match_3.wav',
+        'sound/incom/announcer/match_4.wav',
+        'sound/incom/announcer/match_5.wav',
+        'sound/incom/announcer/match_6.wav',
+        'sound/incom/announcer/match_7.wav',
+        'sound/incom/announcer/match_8.wav',
+        'sound/incom/announcer/match_9.wav',
+        'sound/incom/announcer/match_10.wav',
+        'sound/incom/announcer/match_11.wav',
+        'sound/incom/announcer/match_12.wav',
+        'sound/incom/announcer/match_13.wav',
+        'sound/incom/announcer/match_14.wav',
+        'sound/incom/announcer/match_15.wav',
+        'sound/incom/announcer/match_16.wav',
+        'sound/incom/announcer/match_17.wav',
+        'sound/incom/announcer/match_18.wav',
+        'sound/incom/announcer/match_19.wav',
+        'sound/incom/announcer/match_20.wav',
+        'sound/incom/announcer/match_21.wav',
+        'sound/incom/announcer/match_22.wav',
+        'sound/incom/announcer/match_23.wav',
+        'sound/incom/announcer/match_24.wav'
     )
     foreach ($path in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $game $path) -PathType Leaf)) {
