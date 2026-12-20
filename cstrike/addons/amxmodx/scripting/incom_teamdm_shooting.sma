@@ -385,7 +385,7 @@ public UpdateMatch()
             team = _:get_member(id, m_iTeam);
             enemy = 3 - team;
 
-            new header[96], line2[64], line3[64];
+            new header[96], line2[96], line3[64];
 
             if (plain)
             {
@@ -402,14 +402,13 @@ public UpdateMatch()
             }
             else if (meat)
             {
-                formatex(header, charsmax(header), "МЯСОРУБКА • норма %d", g_MeatGoal);
-                formatex(line2, charsmax(line2), "Сделано: %d/%d", g_MeatTotalKills, g_MeatGoal);
-
                 new top = 0;
                 for (new i = 1; i <= MaxClients; i++)
                     if (IsVoter(i) && g_MatchKills[i] > top)
                         top = g_MatchKills[i];
-                formatex(line3, charsmax(line3), "Ты: %d • Лидер: %d", g_MatchKills[id], top);
+                formatex(header, charsmax(header), "МЯСОРУБКА • норма %d", g_MeatGoal);
+                formatex(line2, charsmax(line2), "Сделано: %d/%d • Ты: %d • Лидер: %d",
+                    g_MeatTotalKills, g_MatchKills[id], top);
             }
             else
             {
@@ -418,89 +417,35 @@ public UpdateMatch()
                 for (new i = 1; i <= MaxClients; i++)
                     if (IsVoter(i) && g_Stages[i] > leaderStage)
                         leaderStage = g_Stages[i];
-                formatex(header, charsmax(header), "ГОНКА%s • этап %d/%d • %s",
-                    g_ArmsFfa ? " (Мясорубка)" : "", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage]);
+                formatex(header, charsmax(header), "ГОНКА • этап %d/%d • %s",
+                    stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage]);
                 if (stage == KNIFE_STAGE)
-                    formatex(line2, charsmax(line2), "Финал: убийство ножом");
+                    formatex(line2, charsmax(line2), "Финал: убийство ножом • Лидер: этап %d", leaderStage + 1);
                 else
-                    formatex(line2, charsmax(line2), "До следующего оружия: %d/%d", g_Kills[id], KILLS_PER_WEAPON);
-                formatex(line3, charsmax(line3), "Лидер: этап %d", leaderStage + 1);
+                    formatex(line2, charsmax(line2), "До следующего оружия: %d/%d • Лидер: этап %d",
+                        g_Kills[id], KILLS_PER_WEAPON, leaderStage + 1);
             }
 
-            // Line colors: header gold when leading, soft red when behind;
-            // score lines in team colors; meat/arms progress lines shift to
-            // gold and then red as the goal approaches, pulsing on the finish
-            // stretch so the endgame catches the eye.
-            new hr = 240, hg = 216, hb = 118;
-            new r2 = 220, g2 = 220, b2 = 220;
-            new r3 = 220, g3 = 220, b3 = 220;
+            // Header in the project gold. Team match: own line in the team
+            // color, enemies in the opposite one. Meat/arms: white lines.
+            set_hudmessage(240, 216, 118, -1.0, lineY[0], 0, 0.0, 1.0, 0.0, 0.0, -1);
+            ShowSyncHudMsg(id, g_ScoreHud[0], header);
 
             if (plain)
             {
-                new lead = g_TeamKills[team] - g_TeamKills[enemy];
-                if (lead < 0)
-                {
-                    hr = 255; hg = 120; hb = 120;
-                }
-                else if (lead == 0)
-                {
-                    hr = 220; hg = 220; hb = 220;
-                }
-
-                // Team lines in team colors, pulsing gold on the finish stretch.
-                r2 = TEAM_HUD_COLORS[team][0]; g2 = TEAM_HUD_COLORS[team][1]; b2 = TEAM_HUD_COLORS[team][2];
-                r3 = TEAM_HUD_COLORS[enemy][0]; g3 = TEAM_HUD_COLORS[enemy][1]; b3 = TEAM_HUD_COLORS[enemy][2];
-
-                if (g_TeamGoal - g_TeamKills[team] <= 10 && g_HudFlip)
-                {
-                    r2 = 240; g2 = 216; b2 = 118;
-                }
-                if (g_TeamGoal - g_TeamKills[enemy] <= 10 && g_HudFlip)
-                {
-                    r3 = 240; g3 = 216; b3 = 118;
-                }
+                set_hudmessage(TEAM_HUD_COLORS[team][0], TEAM_HUD_COLORS[team][1], TEAM_HUD_COLORS[team][2], -1.0, lineY[1], 0, 0.0, 1.0, 0.0, 0.0, -1);
+                ShowSyncHudMsg(id, g_ScoreHud[1], line2);
+                set_hudmessage(TEAM_HUD_COLORS[enemy][0], TEAM_HUD_COLORS[enemy][1], TEAM_HUD_COLORS[enemy][2], -1.0, lineY[2], 0, 0.0, 1.0, 0.0, 0.0, -1);
+                ShowSyncHudMsg(id, g_ScoreHud[2], line3);
             }
-            else if (meat)
+            else
             {
-                new progress = g_MeatTotalKills * 100 / g_MeatGoal;
-
-                if (g_MeatGoal - g_MeatTotalKills <= 25)
-                {
-                    // Finish stretch: pulse red <-> gold.
-                    if (g_HudFlip)
-                    {
-                        r2 = 255; g2 = 80; b2 = 80;
-                    }
-                    else
-                    {
-                        r2 = 240; g2 = 216; b2 = 118;
-                    }
-                }
-                else if (progress >= 85)
-                {
-                    r2 = 255; g2 = 80; b2 = 80;
-                }
-                else if (progress >= 50)
-                {
-                    r2 = 240; g2 = 216; b2 = 118;
-                }
+                set_hudmessage(220, 220, 220, -1.0, lineY[1], 0, 0.0, 1.0, 0.0, 0.0, -1);
+                ShowSyncHudMsg(id, g_ScoreHud[1], line2);
+                set_hudmessage(220, 220, 220, -1.0, lineY[2], 0, 0.0, 1.0, 0.0, 0.0, -1);
+                ShowSyncHudMsg(id, g_ScoreHud[2], line3);
             }
-            else if (g_Kills[id] > 0)
-            {
-                r2 = 240; g2 = 216; b2 = 118;
-            }
-
-            set_hudmessage(hr, hg, hb, -1.0, lineY[0], 0, 0.0, 1.0, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_ScoreHud[0], header);
-            set_hudmessage(r2, g2, b2, -1.0, lineY[1], 0, 0.0, 1.0, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_ScoreHud[1], line2);
-            set_hudmessage(r3, g3, b3, -1.0, lineY[2], 0, 0.0, 1.0, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_ScoreHud[2], line3);
         }
-
-        // One flip per drawn frame: the pulse alternates between draws.
-        g_HudFlip = !g_HudFlip;
-    }
 
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
         return;
