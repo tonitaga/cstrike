@@ -67,9 +67,11 @@ const MAX_BALLOT_CHOICES = 5;
 // Winner MOTD row caps: the team table lists every winner, meat keeps a top ten.
 const TEAM_STATS_ROWS = 16;
 const MEAT_STATS_ROWS = 10;
-// Match announcer clips live under docs/announcer.md numbering.
+// Match announcer clips live under docs/announcer.md numbering. They are
+// 48 kbps CBR mp3 files, so the play length is the file size times 8 / 48000.
 const ANNOUNCER_LINES = 24;
 const TASK_ANNOUNCER = 28200;
+const Float:ANNOUNCER_PAD = 0.5;
 new const ANNOUNCER_DIR[] = "sound/incom/announcer";
 
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_Hud, g_ResultForward;
@@ -97,12 +99,11 @@ new g_MatchKills[MAX_PLAYERS + 1], g_MatchDeaths[MAX_PLAYERS + 1], g_MatchDamage
 // Winner MOTD grows past the stock 1536 constant on full teams: keep room
 // for every row, AMXX show_motd chunks long pages on its own.
 new g_WinnerMotd[4096], g_NextMap[32];
-// Match announcer (docs/announcer.md): optional clips, 1 wav per line number.
+// Match announcer (docs/announcer.md): optional clips, 1 mp3 per line number.
 new bool:g_AnnouncerFile[ANNOUNCER_LINES + 1];
 new Float:g_AnnouncerLength[ANNOUNCER_LINES + 1];
 new g_AnnouncerSeries[3], g_AnnouncerStep;
 new Float:g_AnnouncerUntil;
-new g_AnnouncerStartedForward, g_AnnouncerFinishedForward;
 
 public plugin_natives()
 {
@@ -130,16 +131,16 @@ public plugin_precache()
     // awp/35hp maps vote for ammo instead of hitbox rules and skip the arms race.
     g_AmmoMap = g_AwpMap || containi(map, "35hp") >= 0;
     // Announcer recordings are optional: missing files are simply skipped.
+    // The mp3 channel never collides with gameplay sounds, unlike the engine
+    // sound channel that weapon fire kept cutting mid-sentence.
     new sample[64];
     for (new i = 1; i <= ANNOUNCER_LINES; i++)
     {
-        formatex(sample, charsmax(sample), "%s/match_%d.wav", ANNOUNCER_DIR, i);
+        formatex(sample, charsmax(sample), "%s/match_%d.mp3", ANNOUNCER_DIR, i);
         if (!file_exists(sample))
             continue;
         g_AnnouncerFile[i] = true;
-        g_AnnouncerLength[i] = WavDuration(sample);
-        if (g_AnnouncerLength[i] <= 0.0)
-            g_AnnouncerLength[i] = floatclamp(float(file_size(sample)) / 88200.0, 1.0, 30.0);
+        g_AnnouncerLength[i] = floatclamp(float(file_size(sample)) * 8.0 / 48000.0, 1.0, 30.0);
         precache_generic(sample);
     }
     // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
@@ -159,8 +160,6 @@ public plugin_init()
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
-    g_AnnouncerStartedForward = CreateMultiForward("incom_announcer_started", ET_IGNORE, FP_FLOAT);
-    g_AnnouncerFinishedForward = CreateMultiForward("incom_announcer_finished", ET_IGNORE);
     g_MenuCallback = menu_makecallback("AllowVoteItem");
     register_event("DeathMsg", "OnDeathMessage", "a");
     register_forward(FM_CmdStart, "OnPlayerCommand");
@@ -212,6 +211,8 @@ RefreshAvailability()
 
 public plugin_end()
 {
+    // If the plugin unloads mid-series, incom_music must not stay paused.
+    AnnouncerNotifyMusic("OnAnnouncerFinished");
     // Both cvars survive changelevel, so restore whatever the map started with.
     if (g_FreeForAllChanged && g_FreeForAll)
         set_pcvar_num(g_FreeForAll, g_PreviousFreeForAll);
@@ -938,21 +939,33 @@ StartMatchAnnouncer()
         new line = g_AnnouncerSeries[slot];
         if (line < 1 || !g_AnnouncerFile[line])
             continue;
-        total += g_AnnouncerLength[line] + 0.25;
+        total += g_AnnouncerLength[line] + ANNOUNCER_PAD;
         anyFile = true;
     }
     if (!anyFile)
         return;
 
-    new ignored;
-    ExecuteForward(g_AnnouncerStartedForward, ignored, total);
-    // The announcer owns the moment: music that was already playing stops.
+    // incom_music holds its sounds synchronously before the first clip plays.
+    AnnouncerNotifyMusic("OnAnnouncerStarted", total);
     client_cmd(0, "mp3 stop");
     g_AnnouncerUntil = get_gametime() + total;
     AnnouncerPlayNext();
 }
 
-// Sends the series clip by clip; the wav headers give the exact gaps.
+// Calls an optional handler in incom_music (pause/resume of its sounds); the
+// plugin is optional, so a missing handler is not an error.
+AnnouncerNotifyMusic(const handler[], Float:total = 0.0)
+{
+    if (!LibraryExists("incom_music", LibType_Library)
+        || callfunc_begin(handler, "incom_music.amxx") != 1)
+        return;
+    if (total > 0.0)
+        callfunc_push_float(total);
+    callfunc_end();
+}
+
+// Sends the series clip by clip through the client mp3 channel, which
+// gameplay sounds never interrupt; the CBR file sizes give the exact gaps.
 public AnnouncerPlayNext()
 {
     new Float:duration;
@@ -965,9 +978,9 @@ public AnnouncerPlayNext()
         if (!g_AnnouncerFile[line])
             continue;
         new sample[64];
-        formatex(sample, charsmax(sample), "%s/match_%d.wav", ANNOUNCER_DIR, line);
-        rg_send_audio(0, sample);
-        duration = g_AnnouncerLength[line] + 0.25;
+        formatex(sample, charsmax(sample), "%s/match_%d.mp3", ANNOUNCER_DIR, line);
+        client_cmd(0, "mp3 play %s", sample);
+        duration = g_AnnouncerLength[line] + ANNOUNCER_PAD;
         played = true;
         break;
     }
@@ -979,8 +992,7 @@ public AnnouncerPlayNext()
     }
 
     g_AnnouncerUntil = 0.0;
-    new ignored;
-    ExecuteForward(g_AnnouncerFinishedForward, ignored);
+    AnnouncerNotifyMusic("OnAnnouncerFinished");
 }
 
 // 1-based position of a voted goal inside its ballot table, 0 when unknown.
@@ -990,60 +1002,6 @@ GoalIndex(value, const goals[], count)
         if (goals[i] == value)
             return i + 1;
     return 0;
-}
-
-// Walks the RIFF chunks of a PCM wav and returns its play length in seconds.
-Float:WavDuration(const path[])
-{
-    new file = fopen(path, "rb");
-    if (!file)
-        return 0.0;
-
-    new raw[32], chunk[5], byteRate, dataSize = -1, scanned = 12;
-    fread_raw(file, raw, 1, 12);
-    if (raw[0] != 'R' || raw[1] != 'I' || raw[2] != 'F' || raw[3] != 'F')
-    {
-        fclose(file);
-        return 0.0;
-    }
-    while (fread_raw(file, raw, 1, 8) == 8)
-    {
-        scanned += 8;
-        chunk[0] = raw[0];
-        chunk[1] = raw[1];
-        chunk[2] = raw[2];
-        chunk[3] = raw[3];
-        chunk[4] = 0;
-        new size = raw[4] | (raw[5] << 8) | (raw[6] << 16) | (raw[7] << 24);
-        if (equal(chunk, "fmt "))
-        {
-            fread_raw(file, raw, 1, 16);
-            scanned += 16;
-            byteRate = raw[8] | (raw[9] << 8) | (raw[10] << 16) | (raw[11] << 24);
-            if (size > 16)
-            {
-                fseek(file, size - 16, SEEK_CUR);
-                scanned += size - 16;
-            }
-        }
-        else if (equal(chunk, "data"))
-        {
-            dataSize = size;
-            break;
-        }
-        else
-        {
-            fseek(file, size, SEEK_CUR);
-            scanned += size;
-        }
-        if (scanned > 65536)
-            break;
-    }
-    fclose(file);
-
-    if (dataSize < 0 || byteRate <= 0)
-        return 0.0;
-    return float(dataSize) / float(byteRate);
 }
 
 public mapm_prepare_votelist(type)

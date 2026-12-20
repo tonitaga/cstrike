@@ -26,6 +26,12 @@ new g_RequestPlayer;
 new g_RequestId[32];
 new Float:g_PlaybackUntil;
 
+// The match announcer (incom_teamdm_shooting) owns the airwaves while it
+// speaks: TTS playback waits for the series to end.
+native bool:incom_announcer_busy();
+const TASK_SPEAK = 31500;
+new g_PendingSpeak[192];
+
 public plugin_natives()
 {
     set_native_filter("FilterSoundPreference");
@@ -33,7 +39,7 @@ public plugin_natives()
 
 public FilterSoundPreference(const name[], index, trap)
 {
-    return !trap && equal(name, "incom_sound_enabled") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+    return !trap && (equal(name, "incom_sound_enabled") || equal(name, "incom_announcer_busy")) ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 public plugin_init()
@@ -239,6 +245,15 @@ stock PlayTtsToAll(const name[])
         return;
     }
 
+    // The match announcer owns the airwaves: speech waits for the series.
+    if (incom_announcer_busy())
+    {
+        copy(g_PendingSpeak, charsmax(g_PendingSpeak), name);
+        if (!task_exists(TASK_SPEAK))
+            set_task(0.5, "RetrySpeak", TASK_SPEAK);
+        return;
+    }
+
     new players[MAX_PLAYERS], num;
     get_players(players, num, "ch");
 
@@ -251,6 +266,21 @@ stock PlayTtsToAll(const name[])
         VTC_PlaySound(id, SOUND_FILE);
         client_print(id, print_center, "%L", id, "TTS_PLAYING", name);
     }
+}
+
+public RetrySpeak()
+{
+    if (!g_PendingSpeak[0])
+        return;
+    if (incom_announcer_busy())
+    {
+        set_task(0.5, "RetrySpeak", TASK_SPEAK);
+        return;
+    }
+    new name[192];
+    copy(name, charsmax(name), g_PendingSpeak);
+    g_PendingSpeak[0] = 0;
+    PlayTtsToAll(name);
 }
 
 stock bool:WriteRequest(const text[])

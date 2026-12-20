@@ -4,7 +4,6 @@
 #include <nvault>
 #include <aes_v>
 #include <incom_music>
-#include <incom_teamdm_shooting>
 
 #define PLUGIN  "Incomsystem music"
 #define VERSION "5.1"
@@ -66,12 +65,11 @@ const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
 new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 new g_EventMusicOwner[MAX_PLAYERS + 1];
 // Announcer interplay: interrupted playback resumes after the series ends.
-new bool:g_MusicPausedByAnnouncer, bool:g_AnnouncerWasBusy;
+new bool:g_MusicPausedByAnnouncer;
 new g_LastMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
 new Float:g_LastMusicAt[MAX_PLAYERS + 1];
 new g_PendingMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
 new g_PendingMusicOwner[MAX_PLAYERS + 1];
-const TASK_ANNOUNCER_WATCH = 20700;
 
 public plugin_natives()
 {
@@ -80,9 +78,6 @@ public plugin_natives()
     register_native("incom_sound_enabled", "NativeSoundEnabled");
     register_native("incom_music_play_event", "NativePlayEventMusic");
     register_native("incom_music_stop_event", "NativeStopEventMusic");
-    // The announcer native lives in the optional TeamDM mode plugin: music
-    // must keep working when that plugin is disabled.
-    set_native_filter("FilterAnnouncerNative");
 }
 
 public NativeMusicWaveActive(plugin, params)
@@ -134,15 +129,6 @@ public plugin_init()
     register_clcmd("say /sound-settings", "OpenSoundSettings");
     register_clcmd("say_team /sound-settings", "OpenSoundSettings");
     register_dictionary("incom_music.txt")
-
-    // Watch the match announcer so music waits for it and resumes afterwards.
-    set_task(0.25, "PollAnnouncer", TASK_ANNOUNCER_WATCH, .flags = "b");
-}
-
-// Without the TeamDM plugin the announcer never speaks: treat it as silent.
-public FilterAnnouncerNative(const name[], index, trap)
-{
-    return !trap && equal(name, "incom_announcer_busy") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 public plugin_cfg()
@@ -472,48 +458,40 @@ QueueMusicFile(playerId, const sound[], eventOwner)
         }
 }
 
-// Watches the announcer busy window: music pauses when it starts speaking
-// and resumes right after the series is over.
-public PollAnnouncer()
-{
-    new bool:busy = bool:incom_announcer_busy();
-    if (busy == g_AnnouncerWasBusy)
-        return;
-
-    g_AnnouncerWasBusy = busy;
-    if (busy)
-        PauseMusicForAnnouncer();
-    else
-        ResumeMusicAfterAnnouncer();
-}
-
-PauseMusicForAnnouncer()
+// The match announcer calls these via callfunc when its series starts and
+// ends: music pauses for the series and resumes right after it is over,
+// without racing the first clip.
+public OnAnnouncerStarted(Float:total)
 {
     g_MusicPausedByAnnouncer = true;
+    new bool:waveActive = g_WaveStep >= 0;
     for (new id = 1; id <= MaxClients; id++)
     {
         g_PendingMusicFile[id][0] = 0;
         g_PendingMusicOwner[id] = 0;
         if (!is_user_connected(id))
             continue;
-        // Only genuinely fresh tracks resume; older ones stay stopped.
-        if (g_LastMusicFile[id][0] && get_gametime() - g_LastMusicAt[id] < 600.0)
+        // Only genuinely fresh tracks resume; older ones stay stopped. An
+        // active wave holds its own step instead: replaying it here would
+        // double the clip the wave schedule plays next.
+        if (!waveActive && g_LastMusicFile[id][0] && get_gametime() - g_LastMusicAt[id] < 600.0)
         {
             copy(g_PendingMusicFile[id], charsmax(g_PendingMusicFile[]), g_LastMusicFile[id]);
             g_PendingMusicOwner[id] = g_EventMusicOwner[id];
         }
     }
-    // Silence everyone without touching the pending snapshot: StopSound(0)
-    // would wipe the very tracks this pause is about to resume.
-    client_cmd(0, "mp3 stop");
     arrayset(g_EventMusicOwner, 0, sizeof g_EventMusicOwner);
 }
 
-ResumeMusicAfterAnnouncer()
+public OnAnnouncerFinished()
 {
     if (!g_MusicPausedByAnnouncer)
         return;
     g_MusicPausedByAnnouncer = false;
+    // An interrupted wave keeps playing: the cut clip replays in full and the
+    // next one follows a whole clip window later.
+    if (g_WaveStep >= 0)
+        g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
     for (new id = 1; id <= MaxClients; id++)
     {
         if (!g_PendingMusicFile[id][0] || !is_user_connected(id))
@@ -568,6 +546,11 @@ stock StopSound(playerId)
             g_PendingMusicOwner[id] = 0;
         }
     }
+
+    // An mp3 stop issued while the announcer speaks would cut the series;
+    // playback state is already cleared, the mp3 channel is the announcer's.
+    if (g_MusicPausedByAnnouncer)
+        return;
 
     client_cmd(playerId, "mp3 stop");
 }
@@ -967,7 +950,9 @@ public CheckMusicWave()
         return;
     }
     new now = get_systime();
-    if (!WaveActive() && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60)
+    // The match announcer owns the sound channel: waves start only after it.
+    if (!WaveActive() && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60
+        && !g_MusicPausedByAnnouncer)
     {
         g_WaveLast = now;
         g_WaveStep = 0;
@@ -1006,7 +991,9 @@ public CheckMusicWave()
 
 PlayWaveTrack()
 {
-    if (g_MusicVault == INVALID_HANDLE || get_pcvar_num(g_WaveInterval) <= 0
+    // The match announcer owns the sound channel: the wave holds its step.
+    if (g_MusicPausedByAnnouncer || g_MusicVault == INVALID_HANDLE
+        || get_pcvar_num(g_WaveInterval) <= 0
         || g_WaveStep < 0 || g_WaveStep >= g_WaveLength)
         return;
     new wanted = g_WaveOrder[g_WaveStep];

@@ -84,7 +84,6 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_random_health.amxx` | Случайное HP | `amx_incom_random_health_*` |
 | `incom_damage_control.amxx` | Контроль урона + подписка «+УРОН» | `amx_incom_damage_control_*` |
 | `incom_awp_explosive.amxx` | Разрывные патроны AWP на картах с `awp` в названии | `amx_incom_awp_explosive_enable` |
-| `incom_kill_streak_reward.amxx` | Награды за серии убийств | `configs/incom_kill_streak_reward.ini` (серии → предметы/HP) |
 | `incom_flag.amxx` | Захват нейтрального флага в TeamDM | [plugin-incom_flag.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_flag.cfg) |
 | `incom_teamdm_points.amxx` | Захват трёх точек в TeamDM | [plugin-incom_teamdm_points.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_teamdm_points.cfg) |
 | `incom_spawn_points.amxx` | Точки спавна «Мясорубки»: `amx_spawn_add` / `amx_spawn_remove` | `configs/incom_spawn_points/<карта>.ini` |
@@ -174,8 +173,8 @@ MapManager за следующую карту. Во время показа ит
 
 В начале режима информатор озвучивает выбор (см. [announcer.md](./announcer.md)):
 серия реплик — интро режима, цель и правило стрельбы или патронов. Звук
-приоритетный: играющая музыка прерывается и продолжается после серии, другие
-звуки (например, озвучки серий убийств) ждут окончания.
+приоритетный: он идёт через mp3-канал клиента и не перебивается боем, а
+музыка и другие источники звука ждут окончания серии.
 
 На `de_*` картах голосование запускается только при наличии на карте нужного
 числа кастомных точек спавна и предлагает «Обычный режим» либо «Мясорубку».

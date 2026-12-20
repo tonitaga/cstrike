@@ -2,6 +2,11 @@
 #include <fakemeta>
 #include <reapi>
 
+// The match announcer (incom_teamdm_shooting) owns the airwaves while it
+// speaks: knife kill sounds wait for the series to end. The native filter
+// keeps this plugin usable when the TeamDM plugin is disabled.
+native bool:incom_announcer_busy();
+
 new amx_e6a_knife_enable;
 new amx_e6a_knife_blood_enable;
 new amx_e6a_knife_red_screen_enable;
@@ -173,9 +178,43 @@ more_blood_effect(victim)
 	}
 }
 
+const TASK_KNIFE_SOUND = 23000;
+new g_LoudSoundIndex = -1;
+
+public plugin_natives()
+{
+    set_native_filter("FilterAnnouncerNative");
+}
+
+public FilterAnnouncerNative(const name[], index, trap)
+{
+    return !trap && equal(name, "incom_announcer_busy") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
+
 public play_loud_sound_for_all(sound_index)
 {
+    // The match announcer owns the airwaves: hold the kill sound till it ends.
+    if (incom_announcer_busy())
+    {
+        g_LoudSoundIndex = sound_index;
+        if (!task_exists(TASK_KNIFE_SOUND))
+            set_task(0.5, "RetryLoudSound", TASK_KNIFE_SOUND);
+        return;
+    }
     rg_send_audio(0, KILL_SOUND[sound_index], PITCH_NORM);
+}
+
+public RetryLoudSound()
+{
+    if (g_LoudSoundIndex < 0)
+        return;
+    if (incom_announcer_busy())
+    {
+        set_task(0.5, "RetryLoudSound", TASK_KNIFE_SOUND);
+        return;
+    }
+    rg_send_audio(0, KILL_SOUND[g_LoudSoundIndex], PITCH_NORM);
+    g_LoudSoundIndex = -1;
 }
 
 public ghost_effect(model_type,pevInflictor,iVictim)

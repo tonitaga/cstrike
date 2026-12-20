@@ -323,7 +323,9 @@ AnnounceCaptures(const captured[3])
                 captured[enemy] && captured[team] ? "^n" : "",
                 captured[team] ? "Ваша команда захватила: " : "", labels[team]);
             set_hudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.15, -1);
-            client_cmd(id, "spk ^"%s^"", captured[enemy] ? LOST_SOUND : CAPTURE_SOUND);
+            // The match announcer owns the airwaves: the jingle is skipped.
+            if (!incom_announcer_busy())
+                client_cmd(id, "spk ^"%s^"", captured[enemy] ? LOST_SOUND : CAPTURE_SOUND);
         }
         ShowSyncHudMsg(id, g_CaptureHud, "%s", message);
     }

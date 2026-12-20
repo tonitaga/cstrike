@@ -1,9 +1,9 @@
 """Generate the match announcer voice clips with Microsoft Edge TTS.
 
 Reads the numbered lines from docs/announcer.md, speaks every line with a
-Russian female neural voice and converts the result into GoldSrc-friendly
-WAV files (PCM 16 bit, mono, 22050 Hz) under
-cstrike/sound/incom/announcer/match_<N>.wav.
+Russian female neural voice and writes mp3 clips (mono, 22050 Hz, 48 kbps)
+under cstrike/sound/incom/announcer/match_<N>.mp3. The announcer plays them
+through the client mp3 channel, which gameplay sounds never interrupt.
 
 Usage (from the repo root):
     python -X utf8 tools/build_announcer_voice.py            # all lines
@@ -81,17 +81,18 @@ def synthesize(text, mp3_path):
     raise SystemExit(f"edge-tts failed after {ATTEMPTS} attempts: {last_error}")
 
 
-def convert_to_wav(mp3_path, wav_path, ffmpeg):
+def normalize_to_mp3(mp3_path, out_path, ffmpeg):
     subprocess.run([
         ffmpeg, "-y", "-loglevel", "error",
         "-i", str(mp3_path),
-        "-ac", "1",                 # mono
-        "-ar", SAMPLE_RATE,
-        "-sample_fmt", "s16",       # 16 bit PCM
-        # Game sounds play at a fixed volume: normalize every clip to the same
-        # loudness (EBU R128) and cap the true peak so nothing clips.
+        # Same loudness as before, but mp3 output: the announcer plays through
+        # the client mp3 channel, which gameplay sounds never interrupt.
         "-af", f"loudnorm=I=-14:TP=-1.5:LRA=9,apad=pad_dur={TAIL_PAD}",
-        str(wav_path),
+        "-ac", "1",
+        "-ar", SAMPLE_RATE,
+        "-codec:a", "libmp3lame",
+        "-b:a", "48k",
+        str(out_path),
     ], check=True)
 
 
@@ -117,15 +118,15 @@ def main():
         for number, text in entries:
             if args.only is not None and number != args.only:
                 continue
-            wav_path = OUT_DIR / f"match_{number}.wav"
-            if wav_path.exists() and not args.force:
-                print(f"[skip] match_{number}.wav already exists")
+            out_path = OUT_DIR / f"match_{number}.mp3"
+            if out_path.exists() and not args.force:
+                print(f"[skip] match_{number}.mp3 already exists")
                 continue
             mp3_path = Path(temp) / f"match_{number}.mp3"
             synthesize(text, mp3_path)
-            convert_to_wav(mp3_path, wav_path, ffmpeg)
-            size_kb = wav_path.stat().st_size / 1024
-            print(f"[done] match_{number}.wav  {size_kb:6.1f} KB  «{text}»")
+            normalize_to_mp3(mp3_path, out_path, ffmpeg)
+            size_kb = out_path.stat().st_size / 1024
+            print(f"[done] match_{number}.mp3  {size_kb:6.1f} KB  «{text}»")
 
     print(f"Announcer clips are ready in {OUT_DIR}")
 

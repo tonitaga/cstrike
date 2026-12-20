@@ -465,7 +465,9 @@ DeliverFlag()
     {
         if (!IsParticipant(id))
             continue;
-        client_cmd(id, "spk ^"%s^"", FLAG_CAPTURE_SOUND);
+        // The match announcer owns the airwaves: the jingle is skipped.
+        if (!incom_announcer_busy())
+            client_cmd(id, "spk ^"%s^"", FLAG_CAPTURE_SOUND);
         if (get_user_team(id) != team)
             continue;
         if (amount)
@@ -539,7 +541,9 @@ AnnounceFlagSpawn()
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
         {
-            client_cmd(id, "spk ^"%s^"", FLAG_SPAWN_SOUND);
+            // The match announcer owns the airwaves: the jingle is skipped.
+            if (!incom_announcer_busy())
+                client_cmd(id, "spk ^"%s^"", FLAG_SPAWN_SOUND);
             ShowSyncHudMsg(id, g_AnnouncementHud, "Флаг появился в центре карты");
         }
 }
