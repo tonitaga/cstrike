@@ -447,6 +447,10 @@ public UpdateMatch()
             }
         }
 
+        // One flip per drawn frame: the pulse alternates between draws.
+        g_HudFlip = !g_HudFlip;
+    }
+
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
         return;
     if (g_Ballot == BALLOT_NONE && now >= g_NextAvailability)
