@@ -30,14 +30,17 @@ native bool:is_vote_started();
 #define TASK_GIFT_MINE 9300
 #define TASK_GIFT_SHOW 9400
 #define GIFT_SHOW_SEGMENTS 12
-#define GIFT_SHOW_BEAM_LIFE 10   // 1.0 s, in 0.1 s units
+#define GIFT_SHOW_BEAM_LIFE 8    // 0.8 s, in 0.1 s units
+#define GIFT_SHOW_BEAM_WIDTH 18  // capture-zone style thick beams
+#define GIFT_SHOW_HEIGHT 48.0
+#define GIFT_SHOW_POINTS_PER_TICK 2  // a couple per tick: no datagram overflow
 #define GIFT_SHOW_RING_RADIUS 24.0   // Half of MIN_POINT_DISTANCE: touching rings mark the spacing limit.
 
 // Admin-only overlay colors for amx_gift_show.
 new const GIFT_SHOW_COLOR[] = {255, 180, 60};
 new const GIFT_POST_COLOR[] = {255, 240, 160};
 
-new g_GiftShowAdmin, g_GiftShowBeam, g_GiftShowCount;
+new g_GiftShowAdmin, g_GiftShowBeam, g_GiftShowCount, g_GiftShowCursor;
 new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define MINE_OFFER_SECONDS 8.0
 #define MINE_SITE_RADIUS 40.0
@@ -803,7 +806,7 @@ public ToggleGiftShow(id, flags, command)
 
     g_GiftShowAdmin = id;
     BuildGiftShowRings();
-    set_task(0.5, "DrawGiftShowRings", TASK_GIFT_SHOW, .flags = "b");
+    set_task(0.25, "DrawGiftShowRings", TASK_GIFT_SHOW, .flags = "b");
     console_print(id, "[New Year] Display enabled for %d point(s). Touching rings mark the minimum spacing (%.0f units).",
         g_PointCount, MIN_POINT_DISTANCE);
     return PLUGIN_HANDLED;
@@ -813,6 +816,7 @@ StopGiftShow()
 {
     remove_task(TASK_GIFT_SHOW);
     g_GiftShowAdmin = 0;
+    g_GiftShowCursor = 0;
 }
 
 // Ring endpoints are traced down to the floor so the circles follow the ground.
@@ -854,23 +858,38 @@ public DrawGiftShowRings()
         StopGiftShow();
         return;
     }
+    if (!g_PointCount)
+    {
+        StopGiftShow();
+        return;
+    }
     // Rebuild when points were added or removed while the display is open.
     if (g_GiftShowCount != g_PointCount)
         BuildGiftShowRings();
 
-    for (new i; i < g_GiftShowCount; i++)
+    // A couple of points per tick, rotating: many points would flood the
+    // admin's datagram (SZ_GetSpace overflow) if drawn all at once.
+    new drawn;
+    for (new n; n < GIFT_SHOW_POINTS_PER_TICK && drawn < g_GiftShowCount; n++)
     {
+        new i = (g_GiftShowCursor + n) % g_GiftShowCount;
+        // Capture-zone style, orange to differ from spawn point rings.
         for (new j; j < GIFT_SHOW_SEGMENTS; j++)
         {
             new next = (j + 1) % GIFT_SHOW_SEGMENTS;
             DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][next], 0.0, 0.0, GIFT_SHOW_COLOR);
+            DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][next], GIFT_SHOW_HEIGHT, GIFT_SHOW_HEIGHT, GIFT_SHOW_COLOR);
+            if (j % 3 == 0)
+                DrawGiftShowBeam(g_GiftShowRings[i][j], g_GiftShowRings[i][j], 0.0, GIFT_SHOW_HEIGHT, GIFT_SHOW_COLOR);
         }
         // A short post marks the exact gift spot inside the ring.
         new Float:top[3];
         top = g_GiftShowRings[i][0];
         top[2] += 40.0;
         DrawGiftShowBeam(g_GiftShowRings[i][0], top, 0.0, 0.0, GIFT_POST_COLOR);
+        drawn++;
     }
+    g_GiftShowCursor = (g_GiftShowCursor + GIFT_SHOW_POINTS_PER_TICK) % g_GiftShowCount;
 }
 
 DrawGiftShowBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[])
@@ -887,12 +906,12 @@ DrawGiftShowBeam(const Float:start[3], const Float:end[3], Float:startHeight, Fl
     write_byte(0);
     write_byte(0);
     write_byte(GIFT_SHOW_BEAM_LIFE);
-    write_byte(3);
+    write_byte(GIFT_SHOW_BEAM_WIDTH);
     write_byte(0);
     write_byte(color[0]);
     write_byte(color[1]);
     write_byte(color[2]);
-    write_byte(255);
+    write_byte(220);
     write_byte(0);
     message_end();
 }

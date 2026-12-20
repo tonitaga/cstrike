@@ -1,21 +1,21 @@
-"""Generate the match announcer voice clips with Microsoft Edge TTS.
+"""Generate match announcer clips with Microsoft Edge TTS.
 
-Reads the numbered lines from docs/announcer.md, speaks every line with a
-Russian female neural voice and writes mp3 clips (mono, 22050 Hz, 48 kbps)
-under cstrike/sound/incom/announcer/match_<N>.mp3. The announcer plays them
-through the client mp3 channel, which gameplay sounds never interrupt.
+Every mode combination (mode + goal + final rule) is one self-contained clip:
+sound/incom/announcer/<kind>_<goal>[_<rule>].mp3 — e.g. team_200_heads.mp3,
+meat_250_explosive.mp3, arms_ffa_heads.mp3. Clips are loudness-normalized
+(-14 LUFS) and paced to fit 7.5 seconds: a longer clip is re-synthesized at
++8% and +16% speech rate.
 
 Usage (from the repo root):
-    python -X utf8 tools/build_announcer_voice.py            # all lines
-    python -X utf8 tools/build_announcer_voice.py --only 8   # a single line
-    python -X utf8 tools/build_announcer_voice.py --force    # ignore cache
+    python -X utf8 tools/build_announcer_voice.py              # all clips
+    python -X utf8 tools/build_announcer_voice.py --only team_200_heads
+    python -X utf8 tools/build_announcer_voice.py --force      # regenerate
 
 Requirements: `pip install edge-tts` and ffmpeg (winget install Gyan.FFmpeg
 or any ffmpeg on PATH).
 """
 
 import argparse
-import re
 import shutil
 import subprocess
 import sys
@@ -24,52 +24,111 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-ANNOUNCER_MD = REPO / "docs" / "announcer.md"
 OUT_DIR = REPO / "cstrike" / "sound" / "incom" / "announcer"
 
 VOICE = "ru-RU-SvetlanaNeural"  # Russian female, friendly and positive
-RATE = "-5%"                    # slightly slower for clarity over gunfire
-SAMPLE_RATE = "22050"           # GoldSrc-friendly voice sample rate
-TAIL_PAD = "0.35"               # breathing room between chained clips
 ATTEMPTS = 3
+MAX_SECONDS = 7.5
+RATES = [None, "+8%", "+16%"]
+LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=9"
 
 
-def read_announcer_lines():
-    """Parse the numbered | № | context | text | rows of docs/announcer.md."""
-    section = ANNOUNCER_MD.read_text(encoding="utf-8").split("## Строчки", 1)[1]
-    section = section.split("## ", 1)[0]
-    entries = []
-    for line in section.splitlines():
-        match = re.match(r"^\|\s*(\d+)\s*\|[^|]*\|\s*(.+?)\s*\|\s*$", line)
-        if match:
-            entries.append((int(match.group(1)), match.group(2)))
-    return entries
+def build_combos():
+    """(file stem, text) for every announcer combination."""
+    team_goals = [("100", "сто"), ("150", "сто пятьдесят"), ("200", "двести")]
+    meat_goals = [("200", "двести"), ("250", "двести пятьдесят"), ("300", "триста")]
+    flag_goals = [("10", "десять"), ("15", "пятнадцать"), ("20", "двадцать"), ("30", "тридцать")]
+    point_goals = [("300", "триста"), ("400", "четыреста"), ("500", "пятьсот")]
+    combos = []
+
+    for goal, words in team_goals:
+        text = f"Командный бой! Цель матча — {words} убийств."
+        combos += [
+            (f"team_{goal}_heads", f"{text} Стрельба только по головам!"),
+            (f"team_{goal}_none", f"{text} Стрельба без ограничений!"),
+            (f"team_{goal}_explosive", f"{text} Патроны разрывные!"),
+            (f"team_{goal}_regular", f"{text} Патроны обычные!"),
+            (f"team_{goal}", text),
+        ]
+
+    for goal, words in meat_goals:
+        text = f"Мясорубка! Общая норма — {words} убийств."
+        combos += [
+            (f"meat_{goal}_heads", f"{text} Стрельба только по головам!"),
+            (f"meat_{goal}_none", f"{text} Стрельба без ограничений!"),
+            (f"meat_{goal}_explosive", f"{text} Патроны разрывные!"),
+            (f"meat_{goal}_regular", f"{text} Патроны обычные!"),
+            (f"meat_{goal}", text),
+        ]
+
+    for goal, words in flag_goals:
+        text = f"Захват флага! Для победы доставьте {words} флагов."
+        combos += [
+            (f"flag_{goal}_heads", f"{text} Стрельба только по головам!"),
+            (f"flag_{goal}_none", f"{text} Стрельба без ограничений!"),
+            (f"flag_{goal}_explosive", f"{text} Патроны разрывные!"),
+            (f"flag_{goal}_regular", f"{text} Патроны обычные!"),
+            (f"flag_{goal}", text),
+        ]
+
+    for goal, words in point_goals:
+        text = f"Захват точек! Для победы наберите {words} очков."
+        combos += [
+            (f"points_{goal}_heads", f"{text} Стрельба только по головам!"),
+            (f"points_{goal}_none", f"{text} Стрельба без ограничений!"),
+            (f"points_{goal}_explosive", f"{text} Патроны разрывные!"),
+            (f"points_{goal}_regular", f"{text} Патроны обычные!"),
+            (f"points_{goal}", text),
+        ]
+
+    for fmt, line in (
+        ("team", "Играем командами — продвигает убийство соперника."),
+        ("ffa", "Каждый сам за себя — продвигает любое убийство."),
+    ):
+        combos += [
+            (f"arms_{fmt}_heads", f"Гонка вооружений! {line} Стрельба только по головам!"),
+            (f"arms_{fmt}_none", f"Гонка вооружений! {line} Стрельба без ограничений!"),
+        ]
+
+    return combos
 
 
 def find_ffmpeg():
     found = shutil.which("ffmpeg")
     if found:
         return found
-    winget_link = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links" / "ffmpeg.exe"
-    if winget_link.exists():
-        return str(winget_link)
     winget_package = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
-    for candidate in sorted(winget_package.glob("Gyan.FFmpeg*/**/bin/ffmpeg.exe")):
-        return str(candidate)
+    if winget_package.exists():
+        candidates = sorted(winget_package.glob("Gyan.FFmpeg*/**/bin/ffmpeg.exe"))
+        if candidates:
+            return str(candidates[0])
     raise SystemExit(
         "ffmpeg not found. Install it with: winget install -e --id Gyan.FFmpeg"
     )
 
 
-def synthesize(text, mp3_path):
-    """Speak one line into mp3; edge-tts needs a couple of tries sometimes."""
+def find_ffprobe():
+    found = shutil.which("ffprobe")
+    if found:
+        return found
+    winget_package = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
+    if winget_package.exists():
+        candidates = sorted(winget_package.glob("Gyan.FFmpeg*/**/bin/ffprobe.exe"))
+        if candidates:
+            return str(candidates[0])
+    return None
+
+
+def synthesize(text, rate, mp3_path):
     command = [
         sys.executable, "-m", "edge_tts",
         "--voice", VOICE,
-        f"--rate={RATE}",
         f"--text={text}",
         f"--write-media={mp3_path}",
     ]
+    if rate:
+        command.insert(-2, f"--rate={rate}")
+
     last_error = None
     for attempt in range(1, ATTEMPTS + 1):
         try:
@@ -85,48 +144,67 @@ def normalize_to_mp3(mp3_path, out_path, ffmpeg):
     subprocess.run([
         ffmpeg, "-y", "-loglevel", "error",
         "-i", str(mp3_path),
-        # Same loudness as before, but mp3 output: the announcer plays through
-        # the client mp3 channel, which gameplay sounds never interrupt.
-        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=9,apad=pad_dur={TAIL_PAD}",
+        # Same loudness everywhere, true peak capped so nothing clips.
+        "-af", LOUDNESS,
         "-ac", "1",
-        "-ar", SAMPLE_RATE,
+        "-ar", "22050",
         "-codec:a", "libmp3lame",
         "-b:a", "48k",
         str(out_path),
     ], check=True)
 
 
+def mp3_seconds(ffprobe, path):
+    if not ffprobe:
+        return 0.0
+    result = subprocess.run([
+        ffprobe, "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=nw=1:nk=1", str(path),
+    ], check=True, capture_output=True, text=True)
+    try:
+        return float(result.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", type=int, help="regenerate a single line number")
+    parser.add_argument("--only", help="regenerate a single clip by stem")
     parser.add_argument("--force", action="store_true", help="regenerate existing files")
     args = parser.parse_args()
 
-    entries = read_announcer_lines()
-    if not entries:
-        raise SystemExit(f"No numbered lines found in {ANNOUNCER_MD}")
-    numbers = [number for number, _ in entries]
-    if numbers != list(range(1, len(numbers) + 1)):
-        raise SystemExit(f"Line numbering is broken in {ANNOUNCER_MD}: {numbers}")
-    if args.only is not None and args.only not in numbers:
-        raise SystemExit(f"Line {args.only} is not present in {ANNOUNCER_MD}")
+    combos = build_combos()
+    names = [name for name, _ in combos]
+    if len(names) != len(set(names)):
+        raise SystemExit("Duplicate combo names in the generator")
+    if args.only is not None and args.only not in names:
+        raise SystemExit(f"Clip '{args.only}' is not present in the generator")
 
     ffmpeg = find_ffmpeg()
+    ffprobe = find_ffprobe()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as temp:
-        for number, text in entries:
-            if args.only is not None and number != args.only:
+        for name, text in combos:
+            if args.only is not None and name != args.only:
                 continue
-            out_path = OUT_DIR / f"match_{number}.mp3"
+            out_path = OUT_DIR / f"{name}.mp3"
             if out_path.exists() and not args.force:
-                print(f"[skip] match_{number}.mp3 already exists")
+                print(f"[skip] {name}.mp3 already exists")
                 continue
-            mp3_path = Path(temp) / f"match_{number}.mp3"
-            synthesize(text, mp3_path)
-            normalize_to_mp3(mp3_path, out_path, ffmpeg)
+
+            seconds = 0.0
+            for rate in RATES:
+                raw_mp3 = Path(temp) / f"{name}.mp3"
+                synthesize(text, rate, raw_mp3)
+                normalize_to_mp3(raw_mp3, out_path, ffmpeg)
+                seconds = mp3_seconds(ffprobe, out_path)
+                if seconds and seconds <= MAX_SECONDS:
+                    break
+
+            mark = "ok" if not seconds or seconds <= MAX_SECONDS else "LONG!"
             size_kb = out_path.stat().st_size / 1024
-            print(f"[done] match_{number}.mp3  {size_kb:6.1f} KB  «{text}»")
+            print(f"[done] {name}.mp3  {size_kb:5.1f} KB  {seconds:4.1f}s {mark}")
 
     print(f"Announcer clips are ready in {OUT_DIR}")
 

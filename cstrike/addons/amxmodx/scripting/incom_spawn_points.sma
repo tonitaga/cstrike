@@ -11,7 +11,11 @@
 #define REMOVE_SEARCH_RADIUS 120.0
 #define SHOW_SEGMENTS        12
 #define SHOW_TASK            31200
-#define SHOW_BEAM_LIFE       10   // 1.0 s, in 0.1 s units
+#define SHOW_BEAM_LIFE       8    // 0.8 s, in 0.1 s units
+#define SHOW_BEAM_WIDTH      18   // capture-zone style thick beams
+#define SHOW_HEIGHT          48.0
+#define SHOW_POST_HEIGHT     36.0
+#define SHOW_POINTS_PER_TICK 2    // a couple per tick: no datagram overflow
 #define DEFAULT_DISTANCE     200
 
 new const SHOW_COLOR[] = {80, 255, 120};
@@ -22,7 +26,7 @@ new g_PointCount, g_PointDir[160], g_PointFile[192];
 
 // Admin-only overlay: rings drawn on the floor with the exclusion radius, so
 // overlaps between spawn points are visible before they cause conflicts.
-new g_ShowAdmin, g_ShowBeam, g_ShowRingCount, g_ShowRadius;
+new g_ShowAdmin, g_ShowBeam, g_ShowRingCount, g_ShowRadius, g_ShowCursor;
 new Float:g_ShowRings[MAX_SPAWN_POINTS][SHOW_SEGMENTS][3];
 
 public plugin_natives()
@@ -224,7 +228,7 @@ public ToggleShow(id, flags, command)
 
     g_ShowAdmin = id;
     BuildShowRings();
-    set_task(0.5, "DrawShowRings", SHOW_TASK, .flags = "b");
+    set_task(0.25, "DrawShowRings", SHOW_TASK, .flags = "b");
     console_print(id, "[INCOM Spawn Points] Display enabled for %d point(s). Call again to hide.", g_PointCount);
     return PLUGIN_HANDLED;
 }
@@ -233,6 +237,7 @@ StopShow()
 {
     remove_task(SHOW_TASK);
     g_ShowAdmin = 0;
+    g_ShowCursor = 0;
 }
 
 // The exclusion radius lives in the respawn plugin, which loads later, so the
@@ -285,23 +290,39 @@ public DrawShowRings()
         StopShow();
         return;
     }
+    if (!g_PointCount)
+    {
+        StopShow();
+        return;
+    }
     // Rebuild when points were added/removed or the distance cvar changed.
     if (g_ShowRingCount != g_PointCount || g_ShowRadius != ExclusionRadius())
         BuildShowRings();
 
-    for (new i; i < g_ShowRingCount; i++)
+    // A few points per tick, rotating: many points would flood the admin's
+    // datagram (SZ_GetSpace overflow) if drawn all at once.
+    new drawn;
+    for (new n; n < SHOW_POINTS_PER_TICK && drawn < g_PointCount; n++)
     {
+        new i = (g_ShowCursor + n) % g_PointCount;
+        // Capture-zone style: floor ring, raised ring and pillars make the
+        // point and its exclusion radius visible from any angle.
         for (new j; j < SHOW_SEGMENTS; j++)
         {
             new next = (j + 1) % SHOW_SEGMENTS;
             DrawShowBeam(g_ShowRings[i][j], g_ShowRings[i][next], 0.0, 0.0, SHOW_COLOR);
+            DrawShowBeam(g_ShowRings[i][j], g_ShowRings[i][next], SHOW_HEIGHT, SHOW_HEIGHT, SHOW_COLOR);
+            if (j % 3 == 0)
+                DrawShowBeam(g_ShowRings[i][j], g_ShowRings[i][j], 0.0, SHOW_HEIGHT, SHOW_COLOR);
         }
-        // A short post marks the exact spawn spot inside the ring.
+        // A yellow post marks the exact spawn spot inside the ring.
         new Float:top[3];
         top = g_ShowRings[i][0];
-        top[2] += 36.0;
+        top[2] += SHOW_POST_HEIGHT;
         DrawShowBeam(g_ShowRings[i][0], top, 0.0, 0.0, POST_COLOR);
+        drawn++;
     }
+    g_ShowCursor = (g_ShowCursor + SHOW_POINTS_PER_TICK) % g_PointCount;
 }
 
 DrawShowBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, const color[])
@@ -318,12 +339,12 @@ DrawShowBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:
     write_byte(0);
     write_byte(0);
     write_byte(SHOW_BEAM_LIFE);
-    write_byte(3);
+    write_byte(SHOW_BEAM_WIDTH);
     write_byte(0);
     write_byte(color[0]);
     write_byte(color[1]);
     write_byte(color[2]);
-    write_byte(255);
+    write_byte(220);
     write_byte(0);
     message_end();
 }

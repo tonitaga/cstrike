@@ -243,12 +243,13 @@ public plugin_end()
 
 UpdateTeamDmRoundRules(bool:enabled)
 {
-    new current[sizeof g_PreviousRoundRules];
+    new current[256];
 
     if (!g_RoundInfinite)
         return;
 
     get_pcvar_string(g_RoundInfinite, current, charsmax(current));
+
     if (!enabled)
     {
         // A later config or admin change takes precedence over our override.
@@ -258,15 +259,52 @@ UpdateTeamDmRoundRules(bool:enabled)
         return;
     }
 
-    if (get_pcvar_num(g_RoundInfinite) > 0 || contain(current, "f") != -1)
+    if (get_pcvar_num(g_RoundInfinite) > 0)
         return;
 
-    copy(g_PreviousRoundRules, charsmax(g_PreviousRoundRules), current);
-    if (equal(current, "0"))
-        current[0] = 0;
-    copy(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules) - 1, current);
-    add(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules), "f");
+    // TeamDM always blocks team-extermination ends. FFA modes (meat, arms
+    // race FFA) also block the round timer and bomb ends: their matches stop
+    // only by the voted goal. Admin-set flags are preserved.
+    new rules[16];
+    copy(rules, charsmax(rules), current);
+    if (equal(rules, "0"))
+        rules[0] = 0;
+    if (contain(rules, "f") == -1)
+        add(rules, charsmax(rules), "f");
+    if (incom_teamdm_ffa_mode())
+    {
+        if (contain(rules, "a") == -1)
+            add(rules, charsmax(rules), "a");
+        if (contain(rules, "e") == -1)
+            add(rules, charsmax(rules), "e");
+    }
+
+    if (equal(rules, current))
+    {
+        // Same flags as ours (e.g. set by hand): keep the admin value and do
+        // not claim the override, so plugin_end leaves it untouched.
+        return;
+    }
+
+    if (g_TeamDmRoundRules[0] && !equal(current, g_TeamDmRoundRules))
+    {
+        // A later config or admin change takes precedence over our override.
+        g_TeamDmRoundRules[0] = 0;
+        return;
+    }
+
+    if (!g_TeamDmRoundRules[0])
+        copy(g_PreviousRoundRules, charsmax(g_PreviousRoundRules), current);
+
+    copy(g_TeamDmRoundRules, charsmax(g_TeamDmRoundRules), rules);
     set_pcvar_string(g_RoundInfinite, g_TeamDmRoundRules);
+}
+
+// The TeamDM mode plugin calls this after a restart applies a mode: the FFA
+// flag switches when meat starts, and the round rules follow it.
+public OnTeamDmFfaRulesChanged()
+{
+    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
 }
 
 public plugin_precache()

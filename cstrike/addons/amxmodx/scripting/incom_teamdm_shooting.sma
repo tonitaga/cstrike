@@ -67,11 +67,12 @@ const MAX_BALLOT_CHOICES = 5;
 // Winner MOTD row caps: the team table lists every winner, meat keeps a top ten.
 const TEAM_STATS_ROWS = 16;
 const MEAT_STATS_ROWS = 10;
-// Match announcer clips live under docs/announcer.md numbering. They are
-// 48 kbps CBR mp3 files, so the play length is the file size times 8 / 48000.
-const ANNOUNCER_LINES = 24;
+// Match announcer clips live under docs/announcer.md. One mp3 per mode
+// combination (kind + goal + rule), 48 kbps CBR: play length is the file
+// size times 8 / 48000.
 const TASK_ANNOUNCER = 28200;
 const Float:ANNOUNCER_PAD = 0.5;
+const Float:ANNOUNCER_MAX_SECONDS = 30.0;
 new const ANNOUNCER_DIR[] = "sound/incom/announcer";
 
 new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_Hud, g_ResultForward;
@@ -99,10 +100,7 @@ new g_MatchKills[MAX_PLAYERS + 1], g_MatchDeaths[MAX_PLAYERS + 1], g_MatchDamage
 // Winner MOTD grows past the stock 1536 constant on full teams: keep room
 // for every row, AMXX show_motd chunks long pages on its own.
 new g_WinnerMotd[4096], g_NextMap[32];
-// Match announcer (docs/announcer.md): optional clips, 1 mp3 per line number.
-new bool:g_AnnouncerFile[ANNOUNCER_LINES + 1];
-new Float:g_AnnouncerLength[ANNOUNCER_LINES + 1];
-new g_AnnouncerSeries[3], g_AnnouncerStep;
+// Match announcer (docs/announcer.md): one clip per mode combination.
 new Float:g_AnnouncerUntil;
 
 public plugin_natives()
@@ -130,19 +128,12 @@ public plugin_precache()
     g_AwpMap = containi(map, "awp") >= 0;
     // awp/35hp maps vote for ammo instead of hitbox rules and skip the arms race.
     g_AmmoMap = g_AwpMap || containi(map, "35hp") >= 0;
-    // Announcer recordings are optional: missing files are simply skipped.
-    // The mp3 channel never collides with gameplay sounds, unlike the engine
-    // sound channel that weapon fire kept cutting mid-sentence.
-    new sample[64];
-    for (new i = 1; i <= ANNOUNCER_LINES; i++)
-    {
-        formatex(sample, charsmax(sample), "%s/match_%d.mp3", ANNOUNCER_DIR, i);
-        if (!file_exists(sample))
-            continue;
-        g_AnnouncerFile[i] = true;
-        g_AnnouncerLength[i] = floatclamp(float(file_size(sample)) * 8.0 / 48000.0, 1.0, 30.0);
-        precache_generic(sample);
-    }
+    // Announcer recordings are optional: missing combinations are simply
+    // skipped. The mp3 channel never collides with gameplay sounds, unlike
+    // the engine sound channel that weapon fire kept cutting mid-sentence.
+    // cs_* maps never vote, so no announcer clips are precached there.
+    if (!g_CsMap)
+        PrecacheAnnouncerClips();
     // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
     if (!g_CsMap)
         for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
@@ -369,7 +360,9 @@ public UpdateMatch()
     if ((ArmsActive() || plain) && now >= g_NextHud)
     {
         g_NextHud = now + 0.8;
-        set_hudmessage(136, 200, 245, 0.03, 0.14, 0, 0.0, 1.0, 0.0, 0.0, -1);
+        // Right column of the screen, above the currency readout: negative X
+        // is a right-edge inset (same anchor as the gift effects HUD).
+        set_hudmessage(136, 200, 245, -0.01, 0.14, 0, 0.0, 1.0, 0.0, 0.0, -1);
         for (new id = 1; id <= MaxClients; id++)
         {
             if (!IsVoter(id))
@@ -852,6 +845,10 @@ public OnRoundRestart()
     if (g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT)
         ResetMatchStats();
     StartMatchAnnouncer();
+    // The FFA flag changed with the mode: incom_respawn refreshes the round
+    // end rules (meat must not end by the timer or by the bomb).
+    if (callfunc_begin("OnTeamDmFfaRulesChanged", "incom_respawn.amxx") == 1)
+        callfunc_end();
 }
 
 // The scoreboard starts empty on the restart that applies the voted mode.
@@ -876,80 +873,33 @@ bool:MeatMatchActive()
     return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_MEAT && g_MeatGoal > 0;
 }
 
-// Builds the docs/announcer.md series for the applied mode and plays it back.
-// Every clip owns the moment: music is stopped for the duration, plugins that
-// check incom_announcer_busy() hold their sounds until the series is over.
+// One clip per mode combination (docs/announcer.md): the filename is built
+// from the applied mode, goal and final rule. The clip owns the moment:
+// music is stopped for its duration, plugins that check
+// incom_announcer_busy() hold their sounds until it is over.
 StartMatchAnnouncer()
 {
     remove_task(TASK_ANNOUNCER);
-    g_AnnouncerStep = 0;
     g_AnnouncerUntil = 0.0;
 
-    new base, index;
-    switch (g_Mode)
-    {
-        case TEAMDM_MODE_PLAIN:
-        {
-            g_AnnouncerSeries[0] = 1;
-            base = 7;
-            index = GoalIndex(g_TeamGoal, TEAM_GOALS, sizeof TEAM_GOALS);
-        }
-        case TEAMDM_MODE_MEAT:
-        {
-            g_AnnouncerSeries[0] = 2;
-            base = 10;
-            index = GoalIndex(g_MeatGoal, MEAT_GOALS, sizeof MEAT_GOALS);
-        }
-        case TEAMDM_MODE_FLAG:
-        {
-            g_AnnouncerSeries[0] = 3;
-            base = 13;
-            index = GoalIndex(g_FlagGoal, FLAG_GOALS, sizeof FLAG_GOALS);
-        }
-        case TEAMDM_MODE_POINTS:
-        {
-            g_AnnouncerSeries[0] = 4;
-            base = 17;
-            index = GoalIndex(g_PointsGoal, POINT_GOALS, sizeof POINT_GOALS);
-        }
-        case TEAMDM_MODE_ARMS:
-        {
-            g_AnnouncerSeries[0] = 5;
-            g_AnnouncerSeries[1] = g_ArmsFfa ? 7 : 6;
-        }
-        default:
-            return;
-    }
-    // An unrecognised goal yields no line at all, never a wrong one.
-    if (g_Mode != TEAMDM_MODE_ARMS)
-        g_AnnouncerSeries[1] = index > 0 ? base + index : 0;
-    // The last ballot decides the closing line: ammo on awp maps, hitbox
-    // rules elsewhere, none on 35hp maps where that ballot is skipped.
-    if (g_AmmoMap && !g_AwpMap)
-        g_AnnouncerSeries[2] = 0;
-    else if (g_AwpMap)
-        g_AnnouncerSeries[2] = g_ExplosiveAmmo ? 23 : 24;
-    else
-        g_AnnouncerSeries[2] = g_HeadsOnly ? 22 : 21;
-
-    new Float:total;
-    new bool:anyFile;
-    for (new slot; slot < sizeof g_AnnouncerSeries; slot++)
-    {
-        new line = g_AnnouncerSeries[slot];
-        if (line < 1 || !g_AnnouncerFile[line])
-            continue;
-        total += g_AnnouncerLength[line] + ANNOUNCER_PAD;
-        anyFile = true;
-    }
-    if (!anyFile)
+    new file[64];
+    if (!BuildAnnouncerFile(file, charsmax(file)) || !file_exists(file))
         return;
 
-    // incom_music holds its sounds synchronously before the first clip plays.
-    AnnouncerNotifyMusic("OnAnnouncerStarted", total);
+    new Float:duration = floatclamp(float(file_size(file)) * 8.0 / 48000.0, 1.0, ANNOUNCER_MAX_SECONDS);
+
+    // incom_music holds its sounds synchronously before the clip plays.
+    AnnouncerNotifyMusic("OnAnnouncerStarted", duration);
     client_cmd(0, "mp3 stop");
-    g_AnnouncerUntil = get_gametime() + total;
-    AnnouncerPlayNext();
+    client_cmd(0, "mp3 play %s", file);
+    g_AnnouncerUntil = get_gametime() + duration + ANNOUNCER_PAD;
+    set_task(duration + ANNOUNCER_PAD, "AnnouncerSeriesEnded", TASK_ANNOUNCER);
+}
+
+public AnnouncerSeriesEnded()
+{
+    g_AnnouncerUntil = 0.0;
+    AnnouncerNotifyMusic("OnAnnouncerFinished");
 }
 
 // Calls an optional handler in incom_music (pause/resume of its sounds); the
@@ -964,44 +914,129 @@ AnnouncerNotifyMusic(const handler[], Float:total = 0.0)
     callfunc_end();
 }
 
-// Sends the series clip by clip through the client mp3 channel, which
-// gameplay sounds never interrupt; the CBR file sizes give the exact gaps.
-public AnnouncerPlayNext()
+// Composes the clip name for the applied mode: kind, goal and the final
+// rule suffix. Returns false for modes without a clip.
+bool:BuildAnnouncerFile(out[], len)
 {
-    new Float:duration;
-    new bool:played;
-    while (g_AnnouncerStep < sizeof g_AnnouncerSeries)
+    new kind[8], goal[12], rule[12];
+
+    switch (g_Mode)
     {
-        new line = g_AnnouncerSeries[g_AnnouncerStep++];
-        if (line < 1)
-            continue;
-        if (!g_AnnouncerFile[line])
-            continue;
-        new sample[64];
-        formatex(sample, charsmax(sample), "%s/match_%d.mp3", ANNOUNCER_DIR, line);
-        client_cmd(0, "mp3 play %s", sample);
-        duration = g_AnnouncerLength[line] + ANNOUNCER_PAD;
-        played = true;
-        break;
+        case TEAMDM_MODE_PLAIN:
+        {
+            copy(kind, charsmax(kind), "team");
+            num_to_str(g_TeamGoal, goal, charsmax(goal));
+        }
+        case TEAMDM_MODE_MEAT:
+        {
+            copy(kind, charsmax(kind), "meat");
+            num_to_str(g_MeatGoal, goal, charsmax(goal));
+        }
+        case TEAMDM_MODE_FLAG:
+        {
+            copy(kind, charsmax(kind), "flag");
+            num_to_str(g_FlagGoal, goal, charsmax(goal));
+        }
+        case TEAMDM_MODE_POINTS:
+        {
+            copy(kind, charsmax(kind), "points");
+            num_to_str(g_PointsGoal, goal, charsmax(goal));
+        }
+        case TEAMDM_MODE_ARMS:
+        {
+            copy(kind, charsmax(kind), "arms");
+            copy(goal, charsmax(goal), g_ArmsFfa ? "ffa" : "team");
+        }
+        default:
+            return false;
     }
 
-    if (played)
+    // The final ballot decides the rule suffix; 35hp maps have none at all.
+    if (g_AmmoMap && !g_AwpMap)
+        rule[0] = 0;
+    else if (g_AwpMap)
+        copy(rule, charsmax(rule), g_ExplosiveAmmo ? "explosive" : "regular");
+    else
+        copy(rule, charsmax(rule), g_HeadsOnly ? "heads" : "none");
+
+    AnnouncerFileName(out, len, kind, goal, rule);
+    return true;
+}
+
+// Assembles "<dir>/<kind>_<goal>[_<rule>].mp3".
+AnnouncerFileName(out[], len, const kind[], const goal[], const rule[])
+{
+    if (rule[0])
+        formatex(out, len, "%s/%s_%s_%s.mp3", ANNOUNCER_DIR, kind, goal, rule);
+    else
+        formatex(out, len, "%s/%s_%s.mp3", ANNOUNCER_DIR, kind, goal);
+}
+
+// Precaches every combination this map class can request; missing files are
+// simply skipped, the announcer mutes those lines.
+PrecacheAnnouncerClips()
+{
+    static const RULES_GAME[2][8] = { "heads", "none" };
+    static const RULES_AWP[2][12] = { "explosive", "regular" };
+    static const GOALS_TEAM[3][4] = { "100", "150", "200" };
+    static const GOALS_MEAT[3][4] = { "200", "250", "300" };
+    static const GOALS_FLAG[4][4] = { "10", "15", "20", "30" };
+    static const GOALS_POINTS[3][4] = { "300", "400", "500" };
+    static const ARMS_FORMATS[2][6] = { "team", "ffa" };
+
+    // 35hp maps: no final rule suffix at all.
+    if (g_AmmoMap && !g_AwpMap)
     {
-        set_task(duration, "AnnouncerPlayNext", TASK_ANNOUNCER);
+        for (new i; i < sizeof GOALS_TEAM; i++)
+            PrecacheAnnouncerClip("team", GOALS_TEAM[i], "");
+        for (new i; i < sizeof GOALS_MEAT; i++)
+            PrecacheAnnouncerClip("meat", GOALS_MEAT[i], "");
+        for (new i; i < sizeof GOALS_FLAG; i++)
+            PrecacheAnnouncerClip("flag", GOALS_FLAG[i], "");
+        for (new i; i < sizeof GOALS_POINTS; i++)
+            PrecacheAnnouncerClip("points", GOALS_POINTS[i], "");
         return;
     }
 
-    g_AnnouncerUntil = 0.0;
-    AnnouncerNotifyMusic("OnAnnouncerFinished");
+    // awp maps: explosive and regular ammo instead of hitbox rules.
+    if (g_AwpMap)
+    {
+        for (new r; r < sizeof RULES_AWP; r++)
+        {
+            for (new i; i < sizeof GOALS_TEAM; i++)
+                PrecacheAnnouncerClip("team", GOALS_TEAM[i], RULES_AWP[r]);
+            for (new i; i < sizeof GOALS_MEAT; i++)
+                PrecacheAnnouncerClip("meat", GOALS_MEAT[i], RULES_AWP[r]);
+            for (new i; i < sizeof GOALS_FLAG; i++)
+                PrecacheAnnouncerClip("flag", GOALS_FLAG[i], RULES_AWP[r]);
+            for (new i; i < sizeof GOALS_POINTS; i++)
+                PrecacheAnnouncerClip("points", GOALS_POINTS[i], RULES_AWP[r]);
+        }
+        return;
+    }
+
+    // Regular maps: hitbox rules for every mode plus the arms race formats.
+    for (new r; r < sizeof RULES_GAME; r++)
+    {
+        for (new i; i < sizeof GOALS_TEAM; i++)
+            PrecacheAnnouncerClip("team", GOALS_TEAM[i], RULES_GAME[r]);
+        for (new i; i < sizeof GOALS_MEAT; i++)
+            PrecacheAnnouncerClip("meat", GOALS_MEAT[i], RULES_GAME[r]);
+        for (new i; i < sizeof GOALS_FLAG; i++)
+            PrecacheAnnouncerClip("flag", GOALS_FLAG[i], RULES_GAME[r]);
+        for (new i; i < sizeof GOALS_POINTS; i++)
+            PrecacheAnnouncerClip("points", GOALS_POINTS[i], RULES_GAME[r]);
+        for (new f; f < sizeof ARMS_FORMATS; f++)
+            PrecacheAnnouncerClip("arms", ARMS_FORMATS[f], RULES_GAME[r]);
+    }
 }
 
-// 1-based position of a voted goal inside its ballot table, 0 when unknown.
-GoalIndex(value, const goals[], count)
+PrecacheAnnouncerClip(const kind[], const goal[], const rule[])
 {
-    for (new i; i < count; i++)
-        if (goals[i] == value)
-            return i + 1;
-    return 0;
+    new file[64];
+    AnnouncerFileName(file, charsmax(file), kind, goal, rule);
+    if (file_exists(file))
+        precache_generic(file);
 }
 
 public mapm_prepare_votelist(type)
