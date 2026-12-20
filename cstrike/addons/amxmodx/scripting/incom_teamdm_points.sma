@@ -24,7 +24,7 @@ new const TEAM_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
 
 new g_CaptureTime, g_CaptureAward, g_PlayerAward, g_PassiveInterval, g_PassiveAward;
 new g_Radius, g_Height, g_SplitPlayers;
-new g_Beam, g_Hud, g_CaptureHud, g_RenderPoint, g_ActiveGoal;
+new g_Beam, g_Hud, g_RenderPoint, g_ActiveGoal;
 new g_LabelEntities[TEAMDM_POINT_COUNT];
 new Float:g_FlashUntil[TEAMDM_POINT_COUNT];
 new g_Score[3], g_Owner[TEAMDM_POINT_COUNT], g_Attacker[TEAMDM_POINT_COUNT];
@@ -58,7 +58,6 @@ public plugin_init()
     g_Height = register_cvar("incom_points_height", "8");
     g_SplitPlayers = register_cvar("incom_points_split_players", "4");
     g_Hud = CreateHudSyncObj();
-    g_CaptureHud = CreateHudSyncObj();
     register_concmd("amx_point_add", "AddPoint", ADMIN_CFG, "- add a capture point at your feet (max 3)");
     register_concmd("amx_point_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest capture point");
 }
@@ -253,10 +252,7 @@ ResetPoints()
     }
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-        {
             ClearSyncHud(id, g_Hud);
-            ClearSyncHud(id, g_CaptureHud);
-        }
 }
 
 CreatePointLabels()
@@ -314,7 +310,9 @@ AnnounceCaptures(const captured[3])
                 captured[1] ? "Террористы захватили: " : "", labels[1],
                 captured[1] && captured[2] ? "^n" : "",
                 captured[2] ? "Спецназ захватил: " : "", labels[2]);
-            set_hudmessage(230, 220, 160, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.15, -1);
+            // Director HUD stack: transient notice, keeps the regular HUD
+            // channels for the permanent blocks.
+            set_dhudmessage(230, 220, 160, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.0);
         }
         else
         {
@@ -322,12 +320,12 @@ AnnounceCaptures(const captured[3])
                 captured[enemy] ? "Соперник захватил: " : "", labels[enemy],
                 captured[enemy] && captured[team] ? "^n" : "",
                 captured[team] ? "Ваша команда захватила: " : "", labels[team]);
-            set_hudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.15, -1);
+            set_dhudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.0);
             // The match announcer owns the airwaves: the jingle is skipped.
             if (!incom_announcer_busy())
                 client_cmd(id, "spk ^"%s^"", captured[enemy] ? LOST_SOUND : CAPTURE_SOUND);
         }
-        ShowSyncHudMsg(id, g_CaptureHud, "%s", message);
+        show_dhudmessage(id, "%s", message);
     }
 }
 

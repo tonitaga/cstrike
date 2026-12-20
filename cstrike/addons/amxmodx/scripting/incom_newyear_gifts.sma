@@ -217,7 +217,7 @@ new g_Gifts[MAX_GIFTS], g_GiftPoint[MAX_GIFTS], g_GiftSpark[sizeof GIFT_SPARKS];
 new g_GiftKind[MAX_GIFTS];
 new bool:g_GiftIsMine[MAX_GIFTS], bool:g_GiftMineOwnerArmed[MAX_GIFTS];
 new g_GiftMineOwner[MAX_GIFTS];
-new g_GiftMineHud, g_GiftMineScoreInfo;
+new g_GiftMineScoreInfo;
 new g_GiftMineAuth[MAX_GIFTS][40], g_GiftMineName[MAX_GIFTS][MAX_NAME_LENGTH];
 new g_MineState[MAX_PLAYERS + 1], g_MineKind[MAX_PLAYERS + 1], g_MinePoint[MAX_PLAYERS + 1];
 new g_MineStartHealth[MAX_PLAYERS + 1], g_MineStartArmor[MAX_PLAYERS + 1], g_MineStartTeam[MAX_PLAYERS + 1];
@@ -513,7 +513,6 @@ public plugin_init()
 
     register_touch(GIFT_CLASS, "player", "GiftTouch");
     register_forward(FM_AddToFullPack, "GiftMineFullPackPost", true);
-    g_GiftMineHud = CreateHudSyncObj();
     g_GiftMineScoreInfo = get_user_msgid("ScoreInfo");
     register_think(GIFT_CLASS, "GiftExpire");
     // Loaded after the ordinary skin plugins, so an equipped seasonal skin takes precedence.
@@ -1073,20 +1072,22 @@ SpawnWave()
     }
     if (spawned)
     {
+        // Director HUD stack: transient notices must not occupy one of the
+        // four regular HUD channels reserved for the permanent blocks.
         if (legendaryCount)
         {
-            set_hudmessage(255, 201, 70, -1.0, 0.22, 0, 0.0, 6.0, 0.1, 0.3, -1);
-            show_hudmessage(0, "Легендарных подарков: %d!^nВсего подарков на карте: %d", legendaryCount, spawned);
+            set_dhudmessage(255, 201, 70, -1.0, 0.22, 0, 0.0, 6.0, 0.1, 0.3);
+            show_dhudmessage(0, "Легендарных подарков: %d!^nВсего подарков на карте: %d", legendaryCount, spawned);
         }
         else if (rareCount)
         {
-            set_hudmessage(110, 210, 255, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2, -1);
-            show_hudmessage(0, "Подарков: %d, редких: %d^nПодойди к коробке, чтобы подобрать её.", spawned, rareCount);
+            set_dhudmessage(110, 210, 255, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2);
+            show_dhudmessage(0, "Подарков: %d, редких: %d^nПодойди к коробке, чтобы подобрать её.", spawned, rareCount);
         }
         else
         {
-            set_hudmessage(255, 200, 75, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2, -1);
-            show_hudmessage(0, "Подарки на карте: +%d!^nПодойди к коробке, чтобы подобрать её.", spawned);
+            set_dhudmessage(255, 200, 75, -1.0, 0.22, 0, 0.0, 5.0, 0.1, 0.2);
+            show_dhudmessage(0, "Подарки на карте: +%d!^nПодойди к коробке, чтобы подобрать её.", spawned);
         }
         new players[MAX_PLAYERS], count;
         get_players(players, count, "ch");
@@ -1340,8 +1341,10 @@ OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
     new remaining = MineCooldownRemaining(key);
     if (remaining > 0)
     {
-        set_hudmessage(255, 200, 130, -1.0, 0.42, 0, 0.0, 1.0, 0.05, 0.0);
-        ShowSyncHudMsg(id, g_GiftMineHud, "Минирование^nДоступно через %d сек.", remaining);
+        // Director HUD stack, below the tree prompt (y 0.42): one-shot
+        // notices never occupy a regular HUD channel.
+        set_dhudmessage(255, 200, 130, -1.0, 0.47, 0, 0.0, 2.5, 0.05, 0.0);
+        show_dhudmessage(id, "Минирование^nДоступно через %d сек.", remaining);
         return;
     }
 
@@ -1350,8 +1353,8 @@ OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
     g_MinePoint[id] = point;
     CopyPoint(g_MineOrigin[id], origin);
     g_MineOfferExpires[id] = get_gametime() + MINE_OFFER_SECONDS;
-    set_hudmessage(144, 235, 180, -1.0, 0.42, 0, 0.0, 1.0, 0.05, 0.0);
-    ShowSyncHudMsg(id, g_GiftMineHud, "Можно заминировать подарок^nУдерживай [E] на месте подбора");
+    set_dhudmessage(144, 235, 180, -1.0, 0.47, 0, 0.0, 2.5, 0.05, 0.0);
+    show_dhudmessage(id, "Можно заминировать подарок^nУдерживай [E] на месте подбора");
     set_task(0.1, "TaskGiftMinePlant", TASK_GIFT_MINE + id, "", 0, "b");
 }
 

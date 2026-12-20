@@ -21,9 +21,8 @@ new const Float:FLAG_BASE_OFFSET = 13.71;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
 new g_DepotRadius, g_DepotDiameter, g_DepotHeight, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
-new g_AnnouncementHud;
-new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Flag, g_Carrier, g_CarrierTeam, g_Glow, g_ScoreHud, g_CarrierHud;
+new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Score[3];
 new Float:g_Depot[3][3], Float:g_Center[3];
 new Float:g_HoldStarted, Float:g_NextHud, Float:g_PickupStarted[MAX_PLAYERS + 1];
@@ -56,7 +55,6 @@ public plugin_init()
     g_CarrierColor = register_cvar("incom_flag_carrier_color", "220 85 255");
     g_ScoreHud = CreateHudSyncObj();
     g_CarrierHud = CreateHudSyncObj();
-    g_AnnouncementHud = CreateHudSyncObj();
     RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilled", true);
     register_forward(FM_AddToFullPack, "OnFlagPlayerPack", true);
@@ -537,14 +535,16 @@ ApplyPendingFlagEffects(id)
 
 AnnounceFlagSpawn()
 {
-    set_hudmessage(255, 222, 150, -1.0, 0.45, 0, 0.0, 2.5, 0.0, 0.2, -1);
+    // Director HUD stack: transient notice, must not steal a regular HUD
+    // channel from the permanent blocks (score HUD, gift HUD, AES informer).
+    set_dhudmessage(255, 222, 150, -1.0, 0.45, 0, 0.0, 2.5, 0.0, 0.0);
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
         {
             // The match announcer owns the airwaves: the jingle is skipped.
             if (!incom_announcer_busy())
                 client_cmd(id, "spk ^"%s^"", FLAG_SPAWN_SOUND);
-            ShowSyncHudMsg(id, g_AnnouncementHud, "Флаг появился в центре карты");
+            show_dhudmessage(id, "Флаг появился в центре карты");
         }
 }
 

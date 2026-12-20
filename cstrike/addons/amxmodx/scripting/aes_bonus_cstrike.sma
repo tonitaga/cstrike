@@ -45,7 +45,7 @@ enum DamagerModes
 	ModeIfVisible
 };
 
-new g_PlayerPos[MAX_PLAYERS + 1], g_iSyncMsg, g_iSyncMsg2, DamagerModes:g_ModeDam[MAX_PLAYERS + 1];
+new g_PlayerPos[MAX_PLAYERS + 1], DamagerModes:g_ModeDam[MAX_PLAYERS + 1];
 new const Float:g_flCoords[][] = { {0.55, 0.55}, {0.5, 0.55}, {0.55, 0.5}, {0.45, 0.5}, {0.45, 0.45}, {0.5, 0.45}, {0.55, 0.45}, {0.45, 0.55} };
 new g_players[MAX_PLAYERS + 1];
 new bool: g_PointDam[MAX_PLAYERS + 1] = false;
@@ -61,9 +61,6 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayer_TakeDamage, "CBasePlayer_TakeDamage", false);
 	RegisterHookChain(RG_CBasePlayer_Killed, "CBasePlayer_Killed_Post", true);
 	register_event ("Damage", "EventDamage", "b", "2!0");
-
-	g_iSyncMsg = CreateHudSyncObj();
-	g_iSyncMsg2 = CreateHudSyncObj();
 }
 
 public plugin_cfg()
@@ -128,14 +125,16 @@ public EventDamage(iVictim)
 	{
 		if (g_ModeDam[iKiller] == ModeAll || (g_ModeDam[iKiller] == ModeIfVisible && is_visible(iVictim, iKiller)))
 		{
-			set_hudmessage(0, 100, 200, Float:g_flCoords[iPos][0], Float:g_flCoords[iPos][1], 0, 0.0, 1.0, 0.0, 0.0);
-			ShowSyncHudMsg(iKiller, g_iSyncMsg, "%i^n", read_data(2));
+			// Director HUD stack: per-kill numbers must not steal a regular
+			// HUD channel from the permanent blocks while a match is running.
+			set_dhudmessage(0, 100, 200, Float:g_flCoords[iPos][0], Float:g_flCoords[iPos][1], 0, 0.0, 1.0, 0.0, 0.0);
+			show_dhudmessage(iKiller, "%i", read_data(2));
 		}
 	}
 	if (g_PointDam[iVictim])
 	{
-		set_hudmessage(200, 100, 0, Float:g_flCoords[iPos][0], Float:g_flCoords[iPos][1], 0, 0.0, 1.0, 0.0, 0.0);
-		ShowSyncHudMsg(iVictim, g_iSyncMsg2, "%i^n", read_data(2));
+		set_dhudmessage(200, 100, 0, Float:g_flCoords[iPos][0], Float:g_flCoords[iPos][1], 0, 0.0, 1.0, 0.0, 0.0);
+		show_dhudmessage(iVictim, "%i", read_data(2));
 	}
 }
 

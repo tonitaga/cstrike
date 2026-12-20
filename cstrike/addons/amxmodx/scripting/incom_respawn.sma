@@ -102,7 +102,7 @@ new g_WeaponsChooseEnabled;
 new g_GlowColor;
 new g_HUDColor;
 new g_HUDEnabled;
-new g_ProtectionHud;
+new g_ProtectionHudTaskOffset = 2000; // Повторяющийся показ надписи «Вы неуязвимы»
 new g_RandomWeaponsEnabled;
 
 new g_GodmodeTaskOffset = 1000; // Базовый оффсет для задач неуязвимости
@@ -180,7 +180,6 @@ public plugin_init()
 
 
 	RegisterHamPlayer(Ham_TakeDamage, "OnPlayerTakeDamage");
-	g_ProtectionHud = CreateHudSyncObj();
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeAttack");
 	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeSecondaryAttack");
 	RegisterHookChain(RG_CBaseEntity_FireBullets, "OnFireWeapon");
@@ -398,6 +397,7 @@ public client_disconnected(playerId)
 {
     remove_task(playerId);
     remove_task(g_GodmodeTaskOffset + playerId);
+    remove_task(g_ProtectionHudTaskOffset + playerId);
 }
 
 public OnAgentChoose(playerId)
@@ -650,7 +650,11 @@ public RespawnPlayerTask(playerData[])
 
 		if (get_pcvar_num(g_HUDEnabled))
 		{
-			ShowHudMessage(playerId, "Вы неуязвимы", godmodeDuration)
+			ShowProtectionHud(playerId);
+			// Director HUD cannot be cleared early, so the notice is shown in
+			// one-second portions: after protection ends it fades out in under
+			// a second instead of lingering on screen.
+			set_task(0.8, "ProtectionHudTick", g_ProtectionHudTaskOffset + playerId, .flags = "b");
 		}
 	}
 	else
@@ -728,7 +732,7 @@ CancelProtectionOnAttack(playerId)
 RemoveProtection(playerId)
 {
     StopGodmodeEffects(playerId);
-    ClearSyncHud(playerId, g_ProtectionHud);
+    remove_task(g_ProtectionHudTaskOffset + playerId);
 }
 
 public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
@@ -746,23 +750,37 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 	return HAM_IGNORED;
 }
 
-stock ShowHudMessage(id, const message[], Float:durationOnScreen)
+stock ShowProtectionHud(playerId)
 {
-	if (!is_user_connected(id))
+	if (!is_user_connected(playerId))
 		return;
 
 	new hudColorStr[32], Float:hudColor[3];
 	get_pcvar_string(g_HUDColor, hudColorStr, charsmax(hudColorStr));
 	ParseColor_RGB(hudColorStr, hudColor);
 
-	set_hudmessage(
+	// Director HUD stack: does not occupy any of the four regular HUD
+	// channels reserved for the permanent blocks (match stats, gift HUD,
+	// AES informer, mode score). Identical text redraws overlap harmlessly.
+	set_dhudmessage(
 		floatround(hudColor[0]),
 		floatround(hudColor[1]),
 		floatround(hudColor[2]),
-		-1.0, 0.3, 0, 6.0, durationOnScreen
+		-1.0, 0.3, 0, 0.0, 1.0, 0.0, 0.0
 	);
+	show_dhudmessage(playerId, "Вы неуязвимы");
+}
 
-	ShowSyncHudMsg(id, g_ProtectionHud, message);
+public ProtectionHudTick(taskId)
+{
+	new playerId = taskId - g_ProtectionHudTaskOffset;
+	if (playerId < 1 || playerId > MaxClients || !is_user_connected(playerId)
+		|| !is_user_alive(playerId) || !task_exists(g_GodmodeTaskOffset + playerId))
+	{
+		remove_task(taskId);
+		return;
+	}
+	ShowProtectionHud(playerId);
 }
 
 stock StartGodmodeEffects(playerId)
