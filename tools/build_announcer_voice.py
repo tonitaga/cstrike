@@ -88,7 +88,9 @@ def convert_to_wav(mp3_path, wav_path, ffmpeg):
         "-ac", "1",                 # mono
         "-ar", SAMPLE_RATE,
         "-sample_fmt", "s16",       # 16 bit PCM
-        "-af", f"apad=pad_dur={TAIL_PAD}",
+        # Game sounds play at a fixed volume: normalize every clip to the same
+        # loudness (EBU R128) and cap the true peak so nothing clips.
+        "-af", f"loudnorm=I=-14:TP=-1.5:LRA=9,apad=pad_dur={TAIL_PAD}",
         str(wav_path),
     ], check=True)
 
