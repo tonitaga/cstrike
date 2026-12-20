@@ -429,6 +429,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 	else if (oldVal == 1 && newVal == 0)
 	{
 		set_cvar_num("amx_incom_weapons_delete_enable", 0);
+		set_cvar_num("amx_incom_kill_streak_reward_enable", 0);
 		
 		// Останавливаем все задачи и выключаем godmode
 		new players[32], count;
@@ -458,6 +459,7 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 ApplyTeamDmCompanionSettings()
 {
     set_cvar_num("amx_incom_weapons_delete_enable", 1);
+    set_cvar_num("amx_incom_kill_streak_reward_enable", 1);
     set_cvar_float("amx_incom_weapons_delete_time", 5.0);
 }
 

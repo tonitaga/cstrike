@@ -1,0 +1,11 @@
+<!doctype html><meta charset=utf-8><title>Топ серий убийств</title>
+<style>
+body{background:#121c26;color:#e5e9ef;font:14px Segoe UI,Tahoma,sans-serif}main{max-width:800px;margin:auto}
+header{background:#1a2936;border-left:3px solid #efbd66;padding:6px 10px;margin-bottom:10px}h1,p{margin:0}p{color:#bcc8d5}
+table{width:100%;border-collapse:collapse;background:#17232e}td,th{padding:6px 8px;border-bottom:1px solid #354454;text-align:left}th,tr:nth-child(even){background:#213241}td+td+td{text-align:right;font-weight:bold}
+tbody tr:nth-child(1){background:#67491e;color:#ffe08c;font-weight:bold}
+tbody tr:nth-child(2){background:#40556a;color:#ecf6ff;font-weight:bold}
+tbody tr:nth-child(3){background:#58392c;color:#ffc49c;font-weight:bold}
+</style>
+<main><header><h1>Топ серий убийств</h1><p>%DESCRIPTION%</p></header>
+<table><thead><tr><th>№<th>Игрок<th>Убийства подряд</thead><tbody>%CONTENT%</tbody></table></main>
