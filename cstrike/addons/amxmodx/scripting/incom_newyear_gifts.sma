@@ -472,7 +472,7 @@ public plugin_natives()
 public FilterGiftHudVoteNatives(const name[], index, trap)
 {
     if (!trap && (equal(name, "is_vote_started") || equal(name, "incom_teamdm_shooting_vote_active")
-        || equal(name, "incom_teamdm_match_mode")))
+        || equal(name, "incom_teamdm_ffa_mode") || equal(name, "incom_teamdm_record_mine_blast")))
         return PLUGIN_HANDLED;
     return PLUGIN_CONTINUE;
 }
@@ -1288,7 +1288,7 @@ public GiftMineFullPackPost(entityState, entityIndex, entity, host, hostFlags, p
         return FMRES_IGNORED;
 
     if (LibraryExists("incom_teamdm_shooting", LibType_Library)
-        && incom_teamdm_match_mode() == TEAMDM_MODE_MEAT)
+        && incom_teamdm_ffa_mode())
         return FMRES_IGNORED;
 
     set_es(entityState, ES_RenderFx, kRenderFxGlowShell);
@@ -1510,7 +1510,7 @@ GiftMineTouch(victim, slot)
     get_entvar(mine, var_origin, origin);
     origin[2] += 12.0;
     new Float:radius = float(clamp(get_pcvar_num(g_MineRadius), 1, 200));
-    new players[MAX_PLAYERS], count, killed, fragsEarned;
+    new players[MAX_PLAYERS], count, killed, fragsEarned, victims;
     new Float:scoreBefore = get_entvar(owner, var_frags);
     new bool:ownerDied;
 
@@ -1528,6 +1528,7 @@ GiftMineTouch(victim, slot)
             continue;
 
         killed++;
+        victims |= 1 << (target - 1);
         if (target == owner)
             ownerDied = true;
         else
@@ -1538,6 +1539,9 @@ GiftMineTouch(victim, slot)
     RemoveGift(slot);
     if (killed && is_user_connected(owner))
     {
+        if (LibraryExists("incom_teamdm_shooting", LibType_Library))
+            incom_teamdm_record_mine_blast(owner, victims);
+
         // Keep death events and attribution while crediting mine kills on either team.
         new Float:score = scoreBefore + float(fragsEarned - (ownerDied ? 1 : 0));
         if (Float:get_entvar(owner, var_frags) != score)

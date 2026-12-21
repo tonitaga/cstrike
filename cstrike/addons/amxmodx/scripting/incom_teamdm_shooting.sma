@@ -144,6 +144,7 @@ public plugin_natives()
     register_native("incom_teamdm_flag_goal", "NativeFlagGoal");
     register_native("incom_teamdm_record_objective", "NativeRecordObjective");
     register_native("incom_teamdm_record_points", "NativeRecordPoints");
+    register_native("incom_teamdm_record_mine_blast", "NativeRecordMineBlast");
     register_native("incom_teamdm_flag_win", "NativeFlagWin");
     register_native("incom_teamdm_points_goal", "NativePointsGoal");
     register_native("incom_teamdm_points_win", "NativePointsWin");
@@ -1416,11 +1417,7 @@ public OnDeathMessage()
     new WeaponIdType:weapon = WeaponIdType:get_weaponid(classname);
     if (weapon == WEAPON_KNIFE)
     {
-        if (g_Stages[victim] > 0)
-        {
-            g_Stages[victim]--;
-            g_Kills[victim] = 0;
-        }
+        RollBackArmsStage(victim);
 
         if (stage == KNIFE_STAGE)
         {
@@ -1443,10 +1440,45 @@ public OnDeathMessage()
     g_NextHud = 0.0;
 }
 
-AdvanceArmsStage(id)
+public NativeRecordMineBlast()
+{
+    if (!ArmsActive())
+        return;
+
+    new owner = get_param(1), victims = get_param(2);
+    new bool:canPromote = IsVoter(owner) && g_MatchAuthReady[owner] && is_user_alive(owner)
+        && !(victims & (1 << (owner - 1)));
+    new TeamName:ownerTeam = canPromote ? get_member(owner, m_iTeam) : TEAM_UNASSIGNED;
+    new promotions;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!(victims & (1 << (id - 1))) || !IsVoter(id) || !g_MatchAuthReady[id])
+            continue;
+
+        RollBackArmsStage(id);
+        if (canPromote && (g_ArmsFfa || get_member(id, m_iTeam) != ownerTeam))
+            promotions++;
+    }
+
+    // Reaching the final stage is allowed, but only a knife kill wins.
+    if (promotions && g_Stages[owner] < KNIFE_STAGE)
+        AdvanceArmsStage(owner, promotions);
+    g_NextHud = 0.0;
+}
+
+RollBackArmsStage(id)
+{
+    if (g_Stages[id] > 0)
+    {
+        g_Stages[id]--;
+        g_Kills[id] = 0;
+    }
+}
+
+AdvanceArmsStage(id, stages = 1)
 {
     g_Kills[id] = 0;
-    g_Stages[id]++;
+    g_Stages[id] = min(KNIFE_STAGE, g_Stages[id] + stages);
     RequestFrame("EquipAfterKill", get_user_userid(id));
 }
 
