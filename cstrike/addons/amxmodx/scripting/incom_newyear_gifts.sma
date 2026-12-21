@@ -471,7 +471,8 @@ public plugin_natives()
 
 public FilterGiftHudVoteNatives(const name[], index, trap)
 {
-    if (!trap && (equal(name, "is_vote_started") || equal(name, "incom_teamdm_shooting_vote_active")))
+    if (!trap && (equal(name, "is_vote_started") || equal(name, "incom_teamdm_shooting_vote_active")
+        || equal(name, "incom_teamdm_match_mode")))
         return PLUGIN_HANDLED;
     return PLUGIN_CONTINUE;
 }
@@ -1284,6 +1285,10 @@ public GiftMineFullPackPost(entityState, entityIndex, entity, host, hostFlags, p
 
     new owner = g_GiftMineOwner[slot];
     if (!is_user_alive(host) || !is_user_connected(owner) || cs_get_user_team(host) != cs_get_user_team(owner))
+        return FMRES_IGNORED;
+
+    if (LibraryExists("incom_teamdm_shooting", LibType_Library)
+        && incom_teamdm_match_mode() == TEAMDM_MODE_MEAT)
         return FMRES_IGNORED;
 
     set_es(entityState, ES_RenderFx, kRenderFxGlowShell);
