@@ -66,3 +66,10 @@ native bool:is_vote_will_in_next_round();
  * @return                      true/false
  */
 native bool:is_last_round();
+
+/**
+ * Runs when the scheduler enters intermission, before it queues the map change.
+ *
+ * @return Minimum number of seconds to keep the intermission open, or 0.
+ */
+forward mapm_intermission_delay();

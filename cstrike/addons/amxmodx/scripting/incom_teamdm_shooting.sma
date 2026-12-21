@@ -90,7 +90,7 @@ new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
 new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
 new bool:g_HasLayout;
-new bool:g_DeMap, bool:g_CsMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
+new bool:g_DeMap, bool:g_CsMap, bool:g_DmMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
 new bool:g_AwpMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
 new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_ModeVoteDone;
@@ -101,12 +101,34 @@ new Float:g_ReadyAt, Float:g_PrepareUntil, Float:g_Deadline, Float:g_NextMenu, F
 new Float:g_NextAvailability;
 const RESULT_LIMIT = 5;
 new g_Objectives[MAX_PLAYERS + 1], g_ContributedPoints[MAX_PLAYERS + 1];
+enum _:MatchPlayer
+{
+    MATCH_NAME[MAX_NAME_LENGTH],
+    MATCH_SLOT,
+    MATCH_TEAM,
+    MATCH_STAGE,
+    MATCH_STAGE_KILLS,
+    MATCH_KILLS,
+    MATCH_DEATHS,
+    MATCH_DAMAGE,
+    MATCH_OBJECTIVES,
+    MATCH_POINTS,
+    MATCH_ARCHIVED
+};
+new Trie:g_MatchArchiveIndex;
+new Array:g_MatchArchive;
+new g_MatchAuth[MAX_PLAYERS + 1][35];
+new bool:g_MatchAuthReady[MAX_PLAYERS + 1];
+new g_LastMatchTeam[MAX_PLAYERS + 1];
+new g_ObjectiveScore[3];
 // Per-match scoreboard feeding the winner MOTD: kills, deaths and damage.
 new g_TeamKills[3], g_WinTeam, g_MeatTotalKills;
 new g_MatchKills[MAX_PLAYERS + 1], g_MatchDeaths[MAX_PLAYERS + 1], g_MatchDamage[MAX_PLAYERS + 1];
 // Winner MOTD grows past the stock 1536 constant on full teams: keep room
 // for every row, AMXX show_motd chunks long pages on its own.
 new g_WinnerMotd[4096], g_NextMap[32];
+new bool:g_MapIntermission;
+new Float:g_ResultUntil;
 // Match announcer (docs/announcer.md): one clip per mode combination.
 new Float:g_AnnouncerUntil;
 new bool:g_HudFlip;
@@ -125,6 +147,7 @@ public plugin_natives()
     register_native("incom_teamdm_flag_win", "NativeFlagWin");
     register_native("incom_teamdm_points_goal", "NativePointsGoal");
     register_native("incom_teamdm_points_win", "NativePointsWin");
+    register_native("incom_teamdm_objective_score", "NativeObjectiveScore");
 }
 
 public plugin_precache()
@@ -133,9 +156,10 @@ public plugin_precache()
     get_mapname(map, charsmax(map));
     g_DeMap = equali(map, "de_", 3) != 0;
     g_CsMap = equali(map, "cs_", 3) != 0;
-    g_AwpMap = containi(map, "awp") >= 0;
+    g_DmMap = equali(map, "dm_", 3) != 0;
+    g_AwpMap = !g_DmMap && containi(map, "awp") >= 0;
     // awp/35hp maps vote for ammo instead of hitbox rules and skip the arms race.
-    g_AmmoMap = g_AwpMap || containi(map, "35hp") >= 0;
+    g_AmmoMap = !g_DmMap && (g_AwpMap || containi(map, "35hp") >= 0);
     // Announcer recordings are optional: missing combinations are simply
     // skipped. The mp3 channel never collides with gameplay sounds, unlike
     // the engine sound channel that weapon fire kept cutting mid-sentence.
@@ -161,6 +185,8 @@ public plugin_init()
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
+    g_MatchArchiveIndex = TrieCreate();
+    g_MatchArchive = ArrayCreate(MatchPlayer);
     g_MenuCallback = menu_makecallback("AllowVoteItem");
     register_event("DeathMsg", "OnDeathMessage", "a");
     register_forward(FM_CmdStart, "OnPlayerCommand");
@@ -212,6 +238,8 @@ RefreshAvailability()
 
 public plugin_end()
 {
+    TrieDestroy(g_MatchArchiveIndex);
+    ArrayDestroy(g_MatchArchive);
     // If the plugin unloads mid-series, incom_music must not stay paused.
     AnnouncerNotifyMusic("OnAnnouncerFinished");
     // Both cvars survive changelevel, so restore whatever the map started with.
@@ -251,7 +279,7 @@ public NativeFfaMode()
 // False once the ammo vote picks «Обычные» on awp maps: AWP shots stop exploding.
 public NativeExplosiveAmmo()
 {
-    return g_ExplosiveAmmo;
+    return !g_DmMap && g_ExplosiveAmmo;
 }
 
 // True while the announcer series is playing; sounds should wait for it.
@@ -298,6 +326,15 @@ public NativeFlagWin()
 public NativePointsGoal()
 {
     return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_POINTS ? g_PointsGoal : 0;
+}
+
+public NativeObjectiveScore()
+{
+    if (!g_MatchWon && (g_Mode == TEAMDM_MODE_FLAG || g_Mode == TEAMDM_MODE_POINTS))
+    {
+        g_ObjectiveScore[1] = get_param(1);
+        g_ObjectiveScore[2] = get_param(2);
+    }
 }
 
 public NativePointsWin()
@@ -506,7 +543,7 @@ public UpdateMatch()
         g_HudFlip = !g_HudFlip;
     }
 
-    if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon)
+    if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon || g_MapIntermission)
         return;
     if (g_Ballot == BALLOT_NONE && now >= g_NextAvailability)
     {
@@ -571,7 +608,13 @@ UpdateVotePreparation(Float:now)
     if (now >= g_PrepareUntil)
     {
         g_PrepareUntil = 0.0;
-        StartBallot(BALLOT_MODE);
+        if (g_DmMap)
+        {
+            g_SelectedMode = TEAMDM_MODE_MEAT;
+            StartBallot(BALLOT_MEATGOAL);
+        }
+        else
+            StartBallot(BALLOT_MODE);
         return;
     }
 
@@ -965,14 +1008,20 @@ public OnRoundRestart()
     g_ExplosiveAmmo = g_PendingExplosive;
     g_TeamGoal = g_PendingTeamGoal;
     g_MeatGoal = g_PendingMeatGoal;
-    if (g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT)
-        ResetMatchStats();
+    ResetMatchStats();
     StartMatchAnnouncer();
 }
 
 // The scoreboard starts empty on the restart that applies the voted mode.
 ResetMatchStats()
 {
+    TrieClear(g_MatchArchiveIndex);
+    ArrayClear(g_MatchArchive);
+    arrayset(g_ObjectiveScore, 0, sizeof g_ObjectiveScore);
+    arrayset(g_Stages, 0, sizeof g_Stages);
+    arrayset(g_Kills, 0, sizeof g_Kills);
+    arrayset(g_Objectives, 0, sizeof g_Objectives);
+    arrayset(g_ContributedPoints, 0, sizeof g_ContributedPoints);
     g_TeamKills[1] = 0;
     g_TeamKills[2] = 0;
     g_WinTeam = 0;
@@ -1160,6 +1209,11 @@ PrecacheAnnouncerClip(const kind[], const goal[], const rule[])
 
 public mapm_prepare_votelist(type)
 {
+    AbortMatchSetup();
+}
+
+AbortMatchSetup()
+{
     if (g_AwaitingRestart)
     {
         g_AwaitingRestart = false;
@@ -1170,11 +1224,86 @@ public mapm_prepare_votelist(type)
 
 public client_disconnected(id)
 {
+    if (g_MatchAuth[id][0] && g_Mode != TEAMDM_MODE_PENDING && !g_MatchWon)
+        ArchiveMatchPlayer(id);
+    g_MatchAuth[id][0] = 0;
+    g_MatchAuthReady[id] = false;
+    g_LastMatchTeam[id] = 0;
     g_VoteDarkened[id] = false;
     g_Votes[id] = -1;
     g_Stages[id] = g_Kills[id] = g_Objectives[id] = g_ContributedPoints[id] = 0;
     g_MatchKills[id] = g_MatchDeaths[id] = g_MatchDamage[id] = 0;
     g_Granting[id] = false;
+}
+
+public client_authorized(id, const authId[])
+{
+    g_MatchAuthReady[id] = true;
+    if (is_user_bot(id) || is_user_hltv(id) || contain(authId, ":") < 0
+        || !(equali(authId, "STEAM_", 6) || equali(authId, "VALVE_", 6)))
+        return;
+
+    copy(g_MatchAuth[id], charsmax(g_MatchAuth[]), authId);
+    new index, row[MatchPlayer];
+    if (!TrieGetCell(g_MatchArchiveIndex, authId, index))
+        return;
+
+    ArrayGetArray(g_MatchArchive, index, row);
+    if (!row[MATCH_ARCHIVED])
+        return;
+    row[MATCH_ARCHIVED] = false;
+    ArraySetArray(g_MatchArchive, index, row);
+    g_Stages[id] = row[MATCH_STAGE];
+    g_Kills[id] = row[MATCH_STAGE_KILLS];
+    g_MatchKills[id] += row[MATCH_KILLS];
+    g_MatchDeaths[id] += row[MATCH_DEATHS];
+    g_MatchDamage[id] += row[MATCH_DAMAGE];
+    g_Objectives[id] += row[MATCH_OBJECTIVES];
+    g_ContributedPoints[id] += row[MATCH_POINTS];
+    if (!g_LastMatchTeam[id])
+        g_LastMatchTeam[id] = row[MATCH_TEAM];
+    if (ArmsActive() && is_user_alive(id))
+        GiveArmsWeapon(id, true);
+}
+
+ReadMatchPlayer(id, row[MatchPlayer])
+{
+    get_user_name(id, row[MATCH_NAME], MAX_NAME_LENGTH - 1);
+    row[MATCH_SLOT] = id;
+    row[MATCH_TEAM] = _:get_member(id, m_iTeam);
+    if (row[MATCH_TEAM] != _:TEAM_TERRORIST && row[MATCH_TEAM] != _:TEAM_CT)
+        row[MATCH_TEAM] = g_LastMatchTeam[id];
+    row[MATCH_STAGE] = g_Stages[id];
+    row[MATCH_STAGE_KILLS] = g_Kills[id];
+    row[MATCH_KILLS] = g_MatchKills[id];
+    row[MATCH_DEATHS] = g_MatchDeaths[id];
+    row[MATCH_DAMAGE] = g_MatchDamage[id];
+    row[MATCH_OBJECTIVES] = g_Objectives[id];
+    row[MATCH_POINTS] = g_ContributedPoints[id];
+}
+
+bool:HasMatchProgress(id)
+{
+    return g_Stages[id] || g_Kills[id] || g_MatchKills[id] || g_MatchDeaths[id]
+        || g_MatchDamage[id] || g_Objectives[id] || g_ContributedPoints[id];
+}
+
+ArchiveMatchPlayer(id)
+{
+    new index, row[MatchPlayer];
+    if (!IsVoter(id) && !HasMatchProgress(id))
+        return;
+
+    ReadMatchPlayer(id, row);
+    row[MATCH_SLOT] = 0;
+    row[MATCH_ARCHIVED] = true;
+    if (TrieGetCell(g_MatchArchiveIndex, g_MatchAuth[id], index))
+        ArraySetArray(g_MatchArchive, index, row);
+    else
+    {
+        index = ArrayPushArray(g_MatchArchive, row);
+        TrieSetCell(g_MatchArchiveIndex, g_MatchAuth[id], index);
+    }
 }
 
 public client_putinserver(id)
@@ -1185,6 +1314,8 @@ public client_putinserver(id)
 
 public OnPlayerSpawn(id)
 {
+    if (IsVoter(id))
+        g_LastMatchTeam[id] = _:get_member(id, m_iTeam);
     if (IsVoteActive() && IsHuman(id))
         SetVoteScreen(id, true);
     if (ArmsActive() && is_user_alive(id))
@@ -1273,6 +1404,9 @@ public OnDeathMessage()
     new attacker = read_data(1), victim = read_data(2);
     if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim))
         return;
+    // A reconnect may join before authorization identifies its original stage.
+    if (!g_MatchAuthReady[attacker] || !g_MatchAuthReady[victim])
+        return;
     if (!g_ArmsFfa && get_member(attacker, m_iTeam) == get_member(victim, m_iTeam))
         return;
 
@@ -1326,25 +1460,30 @@ public EquipAfterKill(userId)
 // Deaths always count, world kills included; only player frags push the teams.
 TrackTeamDeath(attacker, victim)
 {
-    if (victim >= 1 && victim <= MaxClients && is_user_connected(victim))
-        g_MatchDeaths[victim]++;
-    if (attacker < 1 || attacker > MaxClients || attacker == victim || !is_user_connected(attacker)
-        || victim < 1 || victim > MaxClients || !is_user_connected(victim))
+    if (!IsVoter(victim))
+        return;
+    if (1 <= attacker <= MaxClients && !IsHuman(attacker))
+        return;
+    g_MatchDeaths[victim]++;
+    if (attacker == victim || !IsVoter(attacker))
         return;
 
-    g_MatchKills[attacker]++;
     // Nominal teams live on in the FFA meat match, so only the team match
     // counts cross-team frags toward its goal.
     new attackerTeam = _:get_member(attacker, m_iTeam);
     if (PlainMatchActive()
         && attackerTeam != _:get_member(victim, m_iTeam) && (attackerTeam == 1 || attackerTeam == 2))
     {
+        g_MatchKills[attacker]++;
         g_TeamKills[attackerTeam]++;
         CheckTeamGoal(attackerTeam);
     }
     // In the meat match every player kill moves one shared counter.
     if (MeatMatchActive())
+    {
+        g_MatchKills[attacker]++;
         CheckMeatGoal(++g_MeatTotalKills);
+    }
 }
 
 CheckMeatGoal(total)
@@ -1352,15 +1491,19 @@ CheckMeatGoal(total)
     if (total < g_MeatGoal)
         return;
 
-    new topId = FindResultPlayer(0, 0);
-    if (!topId)
+    new Array:players = BuildResultPlayers();
+    if (!ArraySize(players))
+    {
+        ArrayDestroy(players);
         return;
+    }
 
-    new details[128];
+    new details[128], top[MatchPlayer];
+    ArrayGetArray(players, 0, top);
     formatex(details, charsmax(details), "Мясорубка<br>Норма %d суммарных убийств выполнена", g_MeatGoal);
-    new winner[MAX_NAME_LENGTH];
-    get_user_name(topId, winner, charsmax(winner));
-    FinishMatch(winner, details, topId);
+    ShowMatchResult(top[MATCH_NAME], details, players, false);
+    ArrayDestroy(players);
+    set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
 }
 
 CheckTeamGoal(scoringTeam)
@@ -1385,7 +1528,7 @@ public OnMatchTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 {
     if (!PlainMatchActive() && !MeatMatchActive())
         return HC_CONTINUE;
-    if (attacker < 1 || attacker > MaxClients || attacker == victim)
+    if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim))
         return HC_CONTINUE;
     // Friendly fire is off in the team match: hits on teammates deal no
     // damage and must not inflate the MOTD numbers.
@@ -1415,24 +1558,80 @@ public OnMeatKilled(victim, attacker, gib)
 
 FinishMatch(const winner[], const details[], winnerId = 0)
 {
+    new Array:players = BuildResultPlayers(winnerId);
+    ShowMatchResult(winner, details, players, false);
+    ArrayDestroy(players);
+    set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
+}
+
+public mapm_intermission_delay()
+{
+    g_MapIntermission = true;
+    AbortMatchSetup();
+    remove_task(TASK_NEXT_MAP);
+    if (g_MatchWon)
+        return max(0, floatround(g_ResultUntil - get_gametime(), floatround_ceil));
+    if (!TeamDmEnabled() || g_Mode == TEAMDM_MODE_PENDING
+        || (g_Mode == TEAMDM_MODE_PLAIN && !PlainMatchActive()))
+        return 0;
+
+    new Array:players = BuildResultPlayers();
+    new leader[MAX_NAME_LENGTH], details[160], mode[40];
+    GetModeName(g_Mode, mode, charsmax(mode));
+    copy(leader, charsmax(leader), "Ничья");
+    if (g_Mode == TEAMDM_MODE_ARMS || g_Mode == TEAMDM_MODE_MEAT)
+    {
+        new first[MatchPlayer], second[MatchPlayer], count = ArraySize(players);
+        if (count)
+        {
+            ArrayGetArray(players, 0, first);
+            if (count > 1)
+                ArrayGetArray(players, 1, second);
+            if (ResultScore(first) > 0 && (count == 1 || ResultScore(first) > ResultScore(second)))
+                copy(leader, charsmax(leader), first[MATCH_NAME]);
+        }
+        if (g_Mode == TEAMDM_MODE_ARMS)
+            formatex(details, charsmax(details), "%s<br>Карта завершена до финального убийства ножом", mode);
+        else
+            formatex(details, charsmax(details), "%s<br>Суммарные убийства %d / %d · Личный результат лидера: %d",
+                mode, g_MeatTotalKills, g_MeatGoal, first[MATCH_KILLS]);
+    }
+    else
+    {
+        new terrorists = g_Mode == TEAMDM_MODE_PLAIN ? g_TeamKills[1] : g_ObjectiveScore[1];
+        new counterTerrorists = g_Mode == TEAMDM_MODE_PLAIN ? g_TeamKills[2] : g_ObjectiveScore[2];
+        if (terrorists != counterTerrorists)
+            copy(leader, charsmax(leader), terrorists > counterTerrorists ? "Террористы" : "Спецназ");
+        formatex(details, charsmax(details), "%s<br>Террористы %d : %d Спецназ", mode, terrorists, counterTerrorists);
+    }
+
+    ShowMatchResult(leader, details, players, true);
+    ArrayDestroy(players);
+    return RESULT_SECONDS;
+}
+
+ShowMatchResult(const winner[], const details[], Array:players, bool:mapEnded)
+{
     g_MatchWon = true;
+    g_ResultUntil = get_gametime() + float(RESULT_SECONDS);
     new ignored;
     ExecuteForward(g_ResultForward, ignored);
-    BuildWinnerMotd(winner, details, winnerId);
+    BuildWinnerMotd(winner, details, players, mapEnded);
     for (new id = 1; id <= MaxClients; id++)
         if (IsHuman(id))
         {
             ClearSyncHud(id, g_Hud);
+            ClearSyncHud(id, g_ScoreHud[0]);
+            ClearSyncHud(id, g_ScoreHud[1]);
             show_motd(id, g_WinnerMotd, "Итоги TeamDM");
         }
-    set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
 }
 
-BuildWinnerMotd(const winner[], const details[], winnerId)
+BuildWinnerMotd(const winner[], const details[], Array:players, bool:mapEnded)
 {
     new bool:arms = g_Mode == TEAMDM_MODE_ARMS, bool:points = g_Mode == TEAMDM_MODE_POINTS;
     new bool:stats = g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT;
-    new displayed, rawName[MAX_NAME_LENGTH], name[75], metric[128], pointsCell[48], header[80];
+    new row[MatchPlayer], name[75], metric[128], pointsCell[48], header[80];
     EscapeMotdName(winner, name, charsmax(name));
     if (stats)
         copy(header, charsmax(header), "<th>Убийств</th><th>Смертей</th><th>У/С</th><th>Урон</th>");
@@ -1440,45 +1639,42 @@ BuildWinnerMotd(const winner[], const details[], winnerId)
         formatex(header, charsmax(header), "<th>%s</th>%s",
             arms ? "Этап" : (points ? "Захваты" : "Доставки"), points ? "<th>Очки</th>" : "");
     new len = formatex(g_WinnerMotd, charsmax(g_WinnerMotd),
-        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>ПОБЕДА</b><h1%s>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th>%s</tr>",
-        arms ? " style=font-size:44px" : "", name, details, header);
+        "<meta charset=utf-8><style>body{background:#10182b;color:#e8f2ff;font:14px Segoe UI,Verdana,sans-serif;text-align:center}h1{color:#ffd55d;font-size:34px;margin:6px 0}table{margin:auto;width:90%%;border-collapse:collapse;background:#1a2945;font:14px Segoe UI,Verdana,sans-serif}td,th{padding:5px;border-bottom:1px solid #375071}.first{background:#694815;color:#fff4bb;font-size:19px;font-weight:bold}</style><b>%s</b><h1%s>%s</h1><p>%s</p><table><tr><th>Место</th><th>Игрок</th>%s</tr>",
+        mapEnded ? "КАРТА ЗАВЕРШЕНА" : "ПОБЕДА", arms ? " style=font-size:44px" : "", name, details, header);
 
-    // The arms race highlights the champion above a short podium of three.
-    new limit = arms ? 3 : RESULT_LIMIT;
+    new limit = RESULT_LIMIT;
     if (stats)
         limit = g_Mode == TEAMDM_MODE_MEAT ? MEAT_STATS_ROWS : TEAM_STATS_ROWS;
+    limit = min(limit, ArraySize(players));
     for (new place = 1; place <= limit; place++)
     {
-        new id = FindResultPlayer(displayed, winnerId);
-        if (!id)
-            break;
-
-        displayed |= 1 << (id - 1);
-        get_user_name(id, rawName, charsmax(rawName));
-        EscapeMotdName(rawName, name, charsmax(name));
+        ArrayGetArray(players, place - 1, row);
+        EscapeMotdName(row[MATCH_NAME], name, charsmax(name));
         if (stats)
         {
             // Integer ratio math: kills*100/deaths keeps the two decimals.
-            new ratio = g_MatchKills[id] * 100 / max(g_MatchDeaths[id], 1);
+            new ratio = row[MATCH_KILLS] * 100 / max(row[MATCH_DEATHS], 1);
             formatex(metric, charsmax(metric), "<td>%d</td><td>%d</td><td>%d.%02d</td><td>%d</td>",
-                g_MatchKills[id], g_MatchDeaths[id], ratio / 100, ratio % 100, g_MatchDamage[id]);
+                row[MATCH_KILLS], row[MATCH_DEATHS], ratio / 100, ratio % 100, row[MATCH_DAMAGE]);
             len += formatex(g_WinnerMotd[len], charsmax(g_WinnerMotd) - len,
                 "<tr%s><td>%d</td><td>%s</td>%s</tr>", place == 1 ? " class=first" : "", place, name, metric);
             continue;
         }
         if (arms)
         {
-            if (id == winnerId || g_Stages[id] == KNIFE_STAGE)
-                formatex(metric, charsmax(metric), "%d/%d", g_Stages[id] + 1, sizeof ARMS_WEAPONS);
+            new stage = row[MATCH_STAGE];
+            if (stage == KNIFE_STAGE)
+                formatex(metric, charsmax(metric), "%d/%d · %s", stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage]);
             else
-                formatex(metric, charsmax(metric), "%d/%d (%d/2)", g_Stages[id] + 1, sizeof ARMS_WEAPONS, g_Kills[id]);
+                formatex(metric, charsmax(metric), "%d/%d · %s (%d/%d)",
+                    stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage], row[MATCH_STAGE_KILLS], KILLS_PER_WEAPON);
         }
         else
-            num_to_str(g_Objectives[id], metric, charsmax(metric));
+            num_to_str(row[MATCH_OBJECTIVES], metric, charsmax(metric));
 
         if (points)
         {
-            new units = g_ContributedPoints[id], fraction = units % TEAMDM_POINT_PRECISION;
+            new units = row[MATCH_POINTS], fraction = units % TEAMDM_POINT_PRECISION;
             if (fraction)
                 formatex(pointsCell, charsmax(pointsCell), "<td>%d,%02d</td>", units / TEAMDM_POINT_PRECISION, fraction);
             else
@@ -1491,44 +1687,59 @@ BuildWinnerMotd(const winner[], const details[], winnerId)
     add(g_WinnerMotd, charsmax(g_WinnerMotd), "</table>");
 }
 
-FindResultPlayer(displayed, winnerId)
+Array:BuildResultPlayers(winnerId = 0)
 {
-    if (winnerId && !(displayed & (1 << (winnerId - 1))))
-        return winnerId;
-
-    new bool:stats = g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT;
-    new best, bestValue = -1, bestDeaths, bestDamage;
+    new Array:players = ArrayCreate(MatchPlayer);
+    new row[MatchPlayer];
     for (new id = 1; id <= MaxClients; id++)
     {
-        if ((displayed & (1 << (id - 1))) || !IsVoter(id))
+        if (!IsHuman(id) || (!IsVoter(id) && !HasMatchProgress(id)))
             continue;
-        // Team tables list the winners only.
-        if (g_Mode == TEAMDM_MODE_PLAIN && _:get_member(id, m_iTeam) != g_WinTeam)
-            continue;
-
-        new value = g_Mode == TEAMDM_MODE_ARMS ? g_Stages[id] * KILLS_PER_WEAPON + g_Kills[id] : g_Objectives[id];
-        new deaths, damage;
-        if (stats)
-        {
-            value = g_MatchKills[id];
-            deaths = g_MatchDeaths[id];
-            damage = g_MatchDamage[id];
-        }
-        else if (g_Mode == TEAMDM_MODE_POINTS)
-            value = g_ContributedPoints[id];
-
-        if (value > bestValue
-            || (value == bestValue && stats && deaths < bestDeaths)
-            || (value == bestValue && stats && deaths == bestDeaths && damage > bestDamage)
-            || (g_Mode == TEAMDM_MODE_POINTS && value == bestValue && g_Objectives[id] > g_Objectives[best]))
-        {
-            best = id;
-            bestValue = value;
-            bestDeaths = deaths;
-            bestDamage = damage;
-        }
+        ReadMatchPlayer(id, row);
+        if (!g_WinTeam || row[MATCH_TEAM] == g_WinTeam)
+            ArrayPushArray(players, row);
     }
-    return best;
+    for (new index; index < ArraySize(g_MatchArchive); index++)
+    {
+        ArrayGetArray(g_MatchArchive, index, row);
+        if (row[MATCH_ARCHIVED] && (!g_WinTeam || row[MATCH_TEAM] == g_WinTeam))
+            ArrayPushArray(players, row);
+    }
+    new preferred[1];
+    preferred[0] = winnerId;
+    ArraySortEx(players, "CompareResultPlayers", preferred, sizeof preferred);
+    return players;
+}
+
+ResultScore(const row[MatchPlayer])
+{
+    switch (g_Mode)
+    {
+        case TEAMDM_MODE_ARMS: return row[MATCH_STAGE] * KILLS_PER_WEAPON + row[MATCH_STAGE_KILLS];
+        case TEAMDM_MODE_POINTS: return row[MATCH_POINTS];
+        case TEAMDM_MODE_FLAG: return row[MATCH_OBJECTIVES];
+    }
+    return row[MATCH_KILLS];
+}
+
+public CompareResultPlayers(Array:players, const left[MatchPlayer], const right[MatchPlayer], const preferred[], size)
+{
+    if (preferred[0] && (left[MATCH_SLOT] == preferred[0]) != (right[MATCH_SLOT] == preferred[0]))
+        return left[MATCH_SLOT] == preferred[0] ? -1 : 1;
+
+    new leftScore = ResultScore(left), rightScore = ResultScore(right);
+    if (leftScore != rightScore)
+        return leftScore > rightScore ? -1 : 1;
+    if (g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT)
+    {
+        if (left[MATCH_DEATHS] != right[MATCH_DEATHS])
+            return left[MATCH_DEATHS] < right[MATCH_DEATHS] ? -1 : 1;
+        if (left[MATCH_DAMAGE] != right[MATCH_DAMAGE])
+            return left[MATCH_DAMAGE] > right[MATCH_DAMAGE] ? -1 : 1;
+    }
+    if (g_Mode == TEAMDM_MODE_POINTS && left[MATCH_OBJECTIVES] != right[MATCH_OBJECTIVES])
+        return left[MATCH_OBJECTIVES] > right[MATCH_OBJECTIVES] ? -1 : 1;
+    return strcmp(left[MATCH_NAME], right[MATCH_NAME], true);
 }
 
 EscapeMotdName(const source[], target[], maxlength)
@@ -1556,6 +1767,8 @@ EscapeMotdName(const source[], target[], maxlength)
 
 public AdvanceAfterResult()
 {
+    if (g_MapIntermission)
+        return;
     if (g_NextMap[0] && is_map_valid(g_NextMap))
     {
         server_cmd("changelevel ^"%s^"", g_NextMap);
@@ -1572,7 +1785,7 @@ public mapm_can_be_extended(type)
 
 public mapm_vote_canceled(type)
 {
-    if (!g_MatchWon || task_exists(TASK_NEXT_MAP))
+    if (!g_MatchWon || g_MapIntermission || task_exists(TASK_NEXT_MAP))
         return;
 
     new current[32], fallback[32];
@@ -1587,6 +1800,8 @@ public mapm_vote_canceled(type)
 
 public mapm_vote_finished(const map[], type, totalVotes)
 {
+    if (g_MapIntermission)
+        return;
     new current[32];
     get_mapname(current, charsmax(current));
     if (equali(current, map) || !is_map_valid(map))

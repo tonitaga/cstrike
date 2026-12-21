@@ -2,6 +2,7 @@
 #include <amxmisc>
 #include <engine>
 #include <fakemeta>
+#include <reapi>
 #include <incom_teamdm_shooting>
 #include <incom_teamdm_layout>
 
@@ -35,6 +36,7 @@ new Float:g_Ring[TEAMDM_POINT_COUNT][SEGMENTS][3];
 new Float:g_Progress[TEAMDM_POINT_COUNT], Float:g_NextPassive[TEAMDM_POINT_COUNT];
 new Float:g_NextPlayerAward[TEAMDM_POINT_COUNT][MAX_PLAYERS + 1];
 new Float:g_NextHud, Float:g_LastTick, Float:g_RingRadius, Float:g_NextReload;
+new Float:g_PausedAt;
 new g_PointDir[160], g_PointFile[224];
 
 public plugin_precache()
@@ -124,9 +126,38 @@ public UpdatePoints()
     new Float:radius = floatclamp(get_pcvar_float(g_Radius), 16.0, 256.0);
     if (radius != g_RingRadius)
         BuildRings(radius);
+    new teams[3];
     new standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3];
-    CountOccupants(standing, occupants, radius);
+    CountOccupants(standing, occupants, teams, radius);
     new Float:captureTime = floatmax(0.1, get_pcvar_float(g_CaptureTime));
+    if (!teams[1] || !teams[2])
+    {
+        if (!g_PausedAt)
+        {
+            g_PausedAt = now;
+            g_NextHud = 0.0;
+            for (new point; point < g_ActiveCount; point++)
+            {
+                g_Attacker[point] = 0;
+                g_Progress[point] = 0.0;
+                arrayset(g_NextPlayerAward[point], 0, sizeof g_NextPlayerAward[]);
+            }
+        }
+        if (now >= g_NextHud)
+        {
+            g_NextHud = now + 0.6;
+            ShowPointsHud(standing, captureTime, true);
+        }
+        return;
+    }
+    if (g_PausedAt)
+    {
+        for (new point; point < g_ActiveCount; point++)
+            if (g_NextPassive[point])
+                g_NextPassive[point] += now - g_PausedAt;
+        g_PausedAt = elapsed = 0.0;
+        g_NextHud = 0.0;
+    }
     new playerAward = clamp(get_pcvar_num(g_PlayerAward), 0, 1000);
 
     new captured[3], available[3];
@@ -153,9 +184,10 @@ public UpdatePoints()
     {
         new owner = g_Owner[point];
         if (owner)
-            UpdatePointScore(point, occupants[point][owner], now, playerAward);
+            UpdatePointScore(point, standing[point][3 - owner] ? 0 : occupants[point][owner], now, playerAward);
     }
 
+    incom_teamdm_objective_score(g_Score[1], g_Score[2]);
     if (max(g_Score[1], g_Score[2]) >= goal && g_Score[1] != g_Score[2])
     {
         incom_teamdm_points_win(g_Score[1] > g_Score[2] ? 1 : 2, g_Score[1], g_Score[2]);
@@ -173,7 +205,7 @@ public UpdatePoints()
     if (now >= g_NextHud)
     {
         g_NextHud = now + 0.6;
-        ShowPointsHud(standing, captureTime);
+        ShowPointsHud(standing, captureTime, false);
     }
 }
 
@@ -184,7 +216,7 @@ SelectActivePoints()
     new players;
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || get_member(id, m_iJoiningState) != JOINED)
             continue;
         new team = get_user_team(id);
         if (team == 1 || team == 2)
@@ -223,9 +255,11 @@ SelectActivePoints()
 
 ResetPoints()
 {
+    g_PausedAt = 0.0;
     g_ActiveGoal = 0;
     g_NextHud = 0.0;
     arrayset(g_Score, 0, sizeof g_Score);
+    incom_teamdm_objective_score(0, 0);
     for (new i; i < TEAMDM_POINT_COUNT; i++)
     {
         g_Owner[i] = g_Attacker[i] = 0;
@@ -314,17 +348,20 @@ AnnounceCaptures(const captured[3])
     }
 }
 
-CountOccupants(standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3], Float:radius)
+CountOccupants(standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3], teams[3], Float:radius)
 {
     new Float:origin[3], Float:center[3], Float:x, Float:y, Float:fraction, team;
     new trace = create_tr2();
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (!is_user_alive(id) || is_user_bot(id) || is_user_hltv(id))
+        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || get_member(id, m_iJoiningState) != JOINED)
             continue;
 
         team = get_user_team(id);
         if (team != 1 && team != 2)
+            continue;
+        teams[team]++;
+        if (!is_user_alive(id))
             continue;
         pev(id, pev_origin, origin);
         for (new point; point < g_ActiveCount; point++)
@@ -448,7 +485,7 @@ RecordPointShares(players, playerCount, points)
         }
 }
 
-ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime)
+ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime, bool:paused)
 {
     new owners[3], points[192], len;
     for (new i; i < g_ActiveCount; i++)
@@ -468,8 +505,9 @@ ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime)
     set_hudmessage(170, 220, 245, 0.03, 0.14, 0, 0.0, 0.85, 0.0, 0.0, -1);
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            ShowSyncHudMsg(id, g_Hud, "Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s",
-                g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points);
+            ShowSyncHudMsg(id, g_Hud, "Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s%s",
+                g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points,
+                paused ? "^nОжидание соперников" : "");
 }
 
 BuildRings(Float:radius)

@@ -35,6 +35,7 @@ new Float:g_CenterRing[CENTER_SEGMENTS][3], Float:g_NextCenterRing;
 new g_CarrierRgb[3];
 new bool:g_MapReady, bool:g_CenterReady;
 new Float:g_NextCenterCheck;
+new Float:g_PausedAt;
 
 public plugin_precache()
 {
@@ -168,7 +169,7 @@ bool:FindCenter()
 
 bool:IsParticipant(id)
 {
-    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || get_member(id, m_iJoiningState) != JOINED)
         return false;
     new team = get_user_team(id);
     return team == 1 || team == 2;
@@ -176,26 +177,49 @@ bool:IsParticipant(id)
 
 bool:CanPlay()
 {
-    if (!g_MapReady || !get_pcvar_num(g_Respawn) || !incom_teamdm_flag_goal())
-        return false;
-    new count;
+    new teams[3];
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
-            count++;
-    return count >= clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients);
+            teams[get_user_team(id)]++;
+    return teams[1] > 0 && teams[2] > 0
+        && teams[1] + teams[2] >= clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients);
 }
 
 public UpdateFlag()
 {
-    if (!CanPlay())
+    new goal = incom_teamdm_flag_goal();
+    if (!g_MapReady || !get_pcvar_num(g_Respawn) || !goal)
     {
         ClearCarrier();
         RemoveFlag();
         g_CenterReady = false;
         g_NextCenterCheck = 0.0;
+        g_PausedAt = 0.0;
         return;
     }
     new Float:now = get_gametime();
+    if (!CanPlay())
+    {
+        if (!g_PausedAt)
+        {
+            g_PausedAt = now;
+            ClearCarrier();
+            RemoveFlag();
+            g_NextHud = 0.0;
+        }
+        if (now >= g_NextHud)
+        {
+            g_NextHud = now + 0.5;
+            ShowFlagScore(goal, true);
+        }
+        return;
+    }
+    if (g_PausedAt)
+    {
+        g_FlagReady = now + floatmax(0.0, g_FlagReady - g_PausedAt);
+        g_PausedAt = 0.0;
+        g_NextHud = 0.0;
+    }
     if (!g_CenterReady)
     {
         if (now < g_NextCenterCheck)
@@ -215,10 +239,7 @@ public UpdateFlag()
     if (refresh)
     {
         g_NextHud = now + 0.5;
-        set_hudmessage(247, 215, 150, 0.03, 0.14, 0, 0.0, 0.6, 0.0, 0.0, -1);
-        for (new id = 1; id <= MaxClients; id++)
-            if (IsParticipant(id))
-                ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d", g_Score[1], g_Score[2], incom_teamdm_flag_goal());
+        ShowFlagScore(goal, false);
         // Both delivery zones stay visible to everyone for the whole mode.
         DrawDepots();
     }
@@ -252,6 +273,15 @@ public UpdateFlag()
         DropFlag(g_Carrier);
     else
         UpdateCarrier(now, refresh);
+}
+
+ShowFlagScore(goal, bool:paused)
+{
+    set_hudmessage(247, 215, 150, 0.03, 0.14, 0, 0.0, 0.6, 0.0, 0.0, -1);
+    for (new id = 1; id <= MaxClients; id++)
+        if (IsParticipant(id))
+            ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d%s",
+                g_Score[1], g_Score[2], goal, paused ? "^nОжидание соперников" : "");
 }
 
 FindCarrier(Float:now, bool:refresh)
@@ -529,6 +559,7 @@ DeliverFlag()
     if (!CanPlay())
         return;
     g_Score[team]++;
+    incom_teamdm_objective_score(g_Score[1], g_Score[2]);
     incom_teamdm_record_objective(carrier);
     get_user_name(carrier, name, charsmax(name));
     ScheduleFlagSpawn(g_RespawnDelay);

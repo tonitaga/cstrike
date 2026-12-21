@@ -78,6 +78,9 @@ new IgnoreFlags:g_bIgnoreCheckStart;
 
 new g_sPrefix[32];
 new g_sCurMap[MAPNAME_LENGTH];
+new g_hIntermissionForward;
+new Float:g_fChatTimeBeforeIntermission;
+new bool:g_bIntermissionDelayed;
 
 public plugin_init()
 {
@@ -124,6 +127,7 @@ public plugin_init()
     register_event("HLTV", "event_newround", "a", "1=0", "2=0");
     // register_event("TextMsg", "event_restart", "a", "2=#Game_Commencing", "2=#Game_will_restart_in");
     register_event(EVENT_SVC_INTERMISSION, "event_intermission", "a");
+    g_hIntermissionForward = CreateMultiForward("mapm_intermission_delay", ET_STOP);
 
     set_task(10.0, "task_checktime", TASK_CHECKTIME, .flags = "b");
 }
@@ -198,6 +202,10 @@ public native_is_last_round(plugin, params)
 }
 public plugin_end()
 {
+    if(g_bIntermissionDelayed) {
+        set_float(CHATTIME, g_fChatTimeBeforeIntermission);
+    }
+    DestroyForward(g_hIntermissionForward);
     if(g_fOldTimeLimit > 0.0) {
         set_float(TIMELIMIT, g_fOldTimeLimit);
     }
@@ -377,18 +385,21 @@ public event_restart()
 */
 public event_intermission()
 {
-    if(task_exists(TASK_DELAYED_CHANGE)) {
+    if(g_bIntermissionDelayed) {
         log_amx("double intermission, how?");
         return;
     }
-    new Float:chattime = get_float(CHATTIME);
+    g_bIntermissionDelayed = true;
+    g_fChatTimeBeforeIntermission = get_float(CHATTIME);
+    new result_delay;
+    ExecuteForward(g_hIntermissionForward, result_delay);
+    new Float:chattime = floatmax(g_fChatTimeBeforeIntermission, float(result_delay));
     set_float(CHATTIME, chattime + 1.0);
     set_task(chattime, "delayed_change", TASK_DELAYED_CHANGE);
 }
 public delayed_change()
 {
     new nextmap[MAPNAME_LENGTH]; get_string(NEXTMAP, nextmap, charsmax(nextmap));
-    set_float(CHATTIME, get_float(CHATTIME) - 1.0);
     server_cmd("changelevel %s", nextmap);
 }
 planning_vote(type)

@@ -27,5 +27,6 @@ const TEAMDM_POINT_PRECISION = 100;
 native incom_teamdm_record_objective(id);
 native incom_teamdm_record_points(id, units);
 native incom_teamdm_points_goal();
+native incom_teamdm_objective_score(terrorists, counterTerrorists);
 native incom_teamdm_points_win(team, terrorists, counterTerrorists);
 native incom_teamdm_flag_win(team, terrorists, counterTerrorists);
