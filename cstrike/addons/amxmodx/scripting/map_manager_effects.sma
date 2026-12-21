@@ -150,6 +150,11 @@ public incom_teamdm_match_won()
     g_bTeamDmResult = true;
     clear_vote_fade();
 }
+public mapm_map_extended()
+{
+    g_bTeamDmResult = false;
+}
+
 clear_vote_fade()
 {
     if(!g_bVoteFade) return;

@@ -78,7 +78,7 @@ new IgnoreFlags:g_bIgnoreCheckStart;
 
 new g_sPrefix[32];
 new g_sCurMap[MAPNAME_LENGTH];
-new g_hIntermissionForward;
+new g_hIntermissionForward, g_hMapExtendedForward;
 new Float:g_fChatTimeBeforeIntermission;
 new bool:g_bIntermissionDelayed;
 
@@ -128,6 +128,7 @@ public plugin_init()
     // register_event("TextMsg", "event_restart", "a", "2=#Game_Commencing", "2=#Game_will_restart_in");
     register_event(EVENT_SVC_INTERMISSION, "event_intermission", "a");
     g_hIntermissionForward = CreateMultiForward("mapm_intermission_delay", ET_STOP);
+    g_hMapExtendedForward = CreateMultiForward("mapm_map_extended", ET_IGNORE);
 
     set_task(10.0, "task_checktime", TASK_CHECKTIME, .flags = "b");
 }
@@ -206,6 +207,7 @@ public plugin_end()
         set_float(CHATTIME, g_fChatTimeBeforeIntermission);
     }
     DestroyForward(g_hIntermissionForward);
+    DestroyForward(g_hMapExtendedForward);
     if(g_fOldTimeLimit > 0.0) {
         set_float(TIMELIMIT, g_fOldTimeLimit);
     }
@@ -397,6 +399,20 @@ public event_intermission()
     set_float(CHATTIME, chattime + 1.0);
     set_task(chattime, "delayed_change", TASK_DELAYED_CHANGE);
 }
+
+public incom_teamdm_match_won()
+{
+    // Let the result and map vote finish even when the map timer is about to expire.
+    if(g_bIntermissionDelayed || g_fOldTimeLimit > 0.0) {
+        return;
+    }
+
+    g_fOldTimeLimit = get_float(TIMELIMIT);
+    if(g_fOldTimeLimit > 0.0) {
+        set_float(TIMELIMIT, 0.0);
+    }
+}
+
 public delayed_change()
 {
     new nextmap[MAPNAME_LENGTH]; get_string(NEXTMAP, nextmap, charsmax(nextmap));
@@ -408,8 +424,9 @@ planning_vote(type)
     if(get_num(VOTE_IN_NEW_ROUND)) {
         g_bVoteInNewRound = true;
 
-        g_fOldTimeLimit = get_float(TIMELIMIT);
-        if(g_fOldTimeLimit > 0.0) {
+        new Float:timelimit = get_float(TIMELIMIT);
+        if(timelimit > 0.0) {
+            g_fOldTimeLimit = timelimit;
             set_float(TIMELIMIT, 0.0);
         }
 
@@ -520,6 +537,7 @@ public mapm_vote_finished(const map[], type, total_votes)
     // map extended
     if(can_be_extend) {
         g_iExtendedNum++;
+        g_bChangeMapNextRound = false;
 
         new win_limit = get_num(WINLIMIT);
         new max_rounds = get_num(MAXROUNDS);
@@ -551,6 +569,8 @@ public mapm_vote_finished(const map[], type, total_votes)
         mapm_set_vote_finished(false);
 
         log_amx("[vote_finished]: map extended[%d].", g_iExtendedNum);
+        new ignored;
+        ExecuteForward(g_hMapExtendedForward, ignored);
         return 0;
     }
 

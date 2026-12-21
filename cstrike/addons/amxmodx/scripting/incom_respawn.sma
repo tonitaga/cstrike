@@ -116,6 +116,7 @@ new g_WeaponsVault = INVALID_HANDLE;
 
 new g_FfaGodmodeTime, g_SpawnDistance;
 new bool:g_EnablingFfaAtRestart;
+new bool:g_ClassicMap;
 
 new weapon_choose_blocked_by_map = false;
 new bool:g_GloryOverride;
@@ -168,6 +169,10 @@ ShowGloryWeaponsMessage(id)
 public plugin_init()
 {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
+
+	new mapName[64];
+	get_mapname(mapName, charsmax(mapName));
+	g_ClassicMap = equali(mapName, "de_", 3) || equali(mapName, "cs_", 3);
 
 	register_event("DeathMsg", "OnPlayerDeath", "a");
 	register_clcmd("joinclass", "OnAgentChoose");
@@ -222,9 +227,7 @@ public plugin_cfg()
 
 public OnConfigsExecuted()
 {
-    new mapName[64];
-    get_mapname(mapName, charsmax(mapName));
-    new bool:enabled = !equali(mapName, "de_", 3) && !equali(mapName, "cs_", 3);
+    new bool:enabled = !g_ClassicMap;
 
     set_pcvar_num(g_RespawnEnabled, enabled ? 1 : 0);
     UpdateTeamDmRoundRules(enabled);
@@ -311,6 +314,13 @@ public OnTeamDmFfaRulesChanged()
         g_EnablingFfaAtRestart = false;
     }
     UpdateTeamDmRoundRules(true);
+}
+
+public OnTeamDmModeReset()
+{
+    if (g_TeamDmRoundRules[0])
+        UpdateTeamDmRoundRules(false);
+    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
 }
 
 public plugin_precache()
@@ -508,23 +518,74 @@ public CBasePlayer_Killed_Post(playerId, attacker, gibType)
 		SchedulePlayerRespawn(playerId);
 }
 
-// The meat mode respawns everyone at the custom points spread over the map.
+// FFA spawns prefer custom positions and check the view from the final position.
 public CBasePlayer_Spawn_Post(playerId)
 {
 	if (!get_pcvar_num(g_RespawnEnabled) || !is_user_alive(playerId))
 		return;
+	if (!g_ClassicMap)
+	{
+		new ArmorType:armorType;
+		rg_get_user_armor(playerId, armorType);
+		rg_set_user_armor(playerId, 100, armorType == ARMOR_VESTHELM ? ARMOR_VESTHELM : ARMOR_KEVLAR);
+	}
 	if (!incom_teamdm_ffa_mode())
 		return;
-	if (!LibraryExists("incom_spawn_points", LibType_Library))
-		return;
-	if (incom_spawn_count() <= 0)
-		return;
-
 	new Float:origin[3];
-	SelectSpawnPoint(playerId, origin);
-	engfunc(EngFunc_SetOrigin, playerId, origin);
-	new Float:velocity[3];
-	set_entvar(playerId, var_velocity, velocity);
+	if (LibraryExists("incom_spawn_points", LibType_Library) && incom_spawn_count() > 0)
+	{
+		SelectSpawnPoint(playerId, origin);
+		engfunc(EngFunc_SetOrigin, playerId, origin);
+		set_entvar(playerId, var_velocity, NULL_VECTOR);
+	}
+	else
+		get_entvar(playerId, var_origin, origin);
+
+	FixFfaSpawnView(playerId, origin);
+}
+
+FixFfaSpawnView(playerId, const Float:origin[3])
+{
+    const Float:scanDistance = 256.0;
+    const Float:nearWall = 96.0;
+    new Float:eye[3], Float:angles[3], Float:end[3], Float:fraction;
+    get_entvar(playerId, var_view_ofs, eye);
+    for (new axis; axis < 3; axis++)
+        eye[axis] += origin[axis];
+    get_entvar(playerId, var_angles, angles);
+    end[2] = eye[2];
+
+    new trace = create_tr2();
+    new Float:originalYaw = angles[1], Float:bestYaw = originalYaw, Float:bestFraction;
+    for (new direction; direction < 16; direction++)
+    {
+        new Float:offset = float((direction + 1) / 2) * 22.5;
+        new Float:yaw = originalYaw + (direction % 2 ? offset : -offset);
+        end[0] = eye[0] + scanDistance * floatcos(yaw, degrees);
+        end[1] = eye[1] + scanDistance * floatsin(yaw, degrees);
+        engfunc(EngFunc_TraceLine, eye, end, IGNORE_MONSTERS, playerId, trace);
+        get_tr2(trace, TR_flFraction, fraction);
+        if (get_tr2(trace, TR_StartSolid))
+            continue;
+        if (!direction && fraction * scanDistance >= nearWall)
+            break;
+        if (fraction > bestFraction)
+        {
+            bestFraction = fraction;
+            bestYaw = yaw;
+            if (fraction >= 1.0)
+                break;
+        }
+    }
+    free_tr2(trace);
+
+    if (bestYaw == originalYaw)
+        return;
+    angles[0] = angles[2] = 0.0;
+    angles[1] = bestYaw;
+    set_entvar(playerId, var_angles, angles);
+    set_entvar(playerId, var_v_angle, angles);
+    set_entvar(playerId, var_fixangle, 1);
 }
 
 // Smart pick: drop points too close to living players, then prefer points

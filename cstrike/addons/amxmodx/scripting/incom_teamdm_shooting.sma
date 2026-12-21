@@ -1,5 +1,6 @@
 #include <amxmodx>
 #include <fakemeta>
+#include <nvault>
 #include <map_manager>
 #include <reapi>
 #include <incom_teamdm_shooting>
@@ -87,6 +88,7 @@ new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_TeamGoal, g_PendingTeamGoal, g_MeatGoal, g_PendingMeatGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
 new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
+new g_ArmsPeak[MAX_PLAYERS + 1];
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
 new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
 new bool:g_HasLayout;
@@ -94,6 +96,8 @@ new bool:g_DeMap, bool:g_CsMap, bool:g_DmMap, bool:g_BlockedMap, bool:g_HasSpawn
 new bool:g_AwpMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
 new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_ModeVoteDone;
+new bool:g_FfaEnabledRespawn, bool:g_RevotePending;
+new g_SemiclipDefault;
 new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_ExplosiveAmmo = true, bool:g_PendingExplosive = true;
 new bool:g_AmmoMap, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_FragsBefore[MAX_PLAYERS + 1];
@@ -104,10 +108,12 @@ new g_Objectives[MAX_PLAYERS + 1], g_ContributedPoints[MAX_PLAYERS + 1];
 enum _:MatchPlayer
 {
     MATCH_NAME[MAX_NAME_LENGTH],
+    MATCH_AUTH[35],
     MATCH_SLOT,
     MATCH_TEAM,
     MATCH_STAGE,
     MATCH_STAGE_KILLS,
+    MATCH_PEAK,
     MATCH_KILLS,
     MATCH_DEATHS,
     MATCH_DAMAGE,
@@ -132,6 +138,8 @@ new Float:g_ResultUntil;
 // Match announcer (docs/announcer.md): one clip per mode combination.
 new Float:g_AnnouncerUntil;
 new bool:g_HudFlip;
+
+#include <incom_teamdm_stats>
 
 public plugin_natives()
 {
@@ -188,6 +196,7 @@ public plugin_init()
     g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
     g_MatchArchiveIndex = TrieCreate();
     g_MatchArchive = ArrayCreate(MatchPlayer);
+    InitTeamDmStats();
     g_MenuCallback = menu_makecallback("AllowVoteItem");
     register_event("DeathMsg", "OnDeathMessage", "a");
     register_forward(FM_CmdStart, "OnPlayerCommand");
@@ -239,6 +248,7 @@ RefreshAvailability()
 
 public plugin_end()
 {
+    CloseTeamDmStats();
     TrieDestroy(g_MatchArchiveIndex);
     ArrayDestroy(g_MatchArchive);
     // If the plugin unloads mid-series, incom_music must not stay paused.
@@ -320,7 +330,7 @@ public NativeFlagWin()
     new details[128];
     formatex(details, charsmax(details), "Захват флага<br>Террористы %d : %d Спецназ",
         terrorists, counterTerrorists);
-    FinishMatch(team == 1 ? "Террористы" : "Спецназ", details);
+    FinishMatch(team == 1 ? "Террористы" : "Спецназ", details, .winningTeam = team);
     return 1;
 }
 
@@ -347,7 +357,7 @@ public NativePointsWin()
     new details[128];
     formatex(details, charsmax(details), "Захват точек<br>Террористы %d : %d Спецназ",
         terrorists, counterTerrorists);
-    FinishMatch(team == 1 ? "Террористы" : "Спецназ", details);
+    FinishMatch(team == 1 ? "Террористы" : "Спецназ", details, .winningTeam = team);
     return 1;
 }
 
@@ -581,7 +591,7 @@ public UpdateMatch()
             return;
         }
         if (g_ReadyAt == 0.0)
-            g_ReadyAt = now + float(clamp(get_pcvar_num(g_VoteDelay), 0, 300));
+            g_ReadyAt = now + (g_RevotePending ? 0.0 : float(clamp(get_pcvar_num(g_VoteDelay), 0, 300)));
         if (now >= g_ReadyAt)
             UpdateVotePreparation(now);
         return;
@@ -886,9 +896,10 @@ ApplyVoteResult(shooting)
     server_cmd("sv_restart 1");
 }
 
-// The meat mode needs respawn, friendly fire and no bomb for the rest of the map.
+// FFA owns these settings until the next match or map change.
 ActivateFfa()
 {
+    g_FfaEnabledRespawn = !TeamDmEnabled();
     if (callfunc_begin("OnTeamDmFfaRulesChanged", "incom_respawn.amxx") == 1)
         callfunc_end();
     if (g_FriendlyFire && !g_FriendlyFireChanged)
@@ -912,14 +923,68 @@ ActivateFfa()
     else
         server_print("[INCOM TeamDM] mp_freeforall cvar not found, teammate damage stays reduced");
     // Semiclip would let players walk through and fade out allies, which makes
-    // no sense when everyone is an enemy. ReSemiclip rereads its config on the
-    // next map load, so nothing has to be turned back here.
+    // no sense when everyone is an enemy.
     if (!g_SemiclipOff)
     {
+        g_SemiclipDefault = GetMapSemiclipSetting();
         g_SemiclipOff = true;
         server_cmd("semiclip_option semiclip 0");
         server_exec();
     }
+}
+
+GetMapSemiclipSetting()
+{
+    new map[32], prefix[32], path[96], value = 1;
+    get_mapname(map, charsmax(map));
+    ReadSemiclipSetting("addons/resemiclip/config.ini", value);
+    new split = contain(map, "_");
+    if (split > 0)
+    {
+        copy(prefix, split, map);
+        formatex(path, charsmax(path), "addons/resemiclip/maps/prefix_%s.ini", prefix);
+        ReadSemiclipSetting(path, value);
+    }
+    formatex(path, charsmax(path), "addons/resemiclip/maps/%s.ini", map);
+    ReadSemiclipSetting(path, value);
+    return value;
+}
+
+ReadSemiclipSetting(const path[], &value)
+{
+    new file = fopen(path, "rt");
+    if (!file)
+        return;
+    new line[96], key[24], setting[24];
+    while (fgets(file, line, charsmax(line)))
+    {
+        strtok2(line, key, charsmax(key), setting, charsmax(setting), '=', TRIM_FULL);
+        if (equali(key, "semiclip"))
+            value = clamp(str_to_num(setting), 0, 1);
+    }
+    fclose(file);
+}
+
+RestoreFfaSettings()
+{
+    if (!g_SemiclipOff)
+        return;
+    if (g_FreeForAllChanged && get_pcvar_num(g_FreeForAll) == 1)
+        set_pcvar_num(g_FreeForAll, g_PreviousFreeForAll);
+    if (g_FriendlyFireChanged && get_pcvar_num(g_FriendlyFire) == 1)
+        set_pcvar_num(g_FriendlyFire, g_PreviousFriendlyFire);
+    if (g_SemiclipOff)
+    {
+        server_cmd("semiclip_option semiclip %d", g_SemiclipDefault);
+        server_exec();
+    }
+    if (g_FfaEnabledRespawn && TeamDmEnabled())
+        set_pcvar_num(g_TeamDm, 0);
+    else if (callfunc_begin("OnTeamDmModeReset", "incom_respawn.amxx") == 1)
+        callfunc_end();
+
+    g_FfaEnabledRespawn = false;
+    g_FriendlyFireChanged = g_FreeForAllChanged = g_SemiclipOff = false;
 }
 
 CloseBallot()
@@ -1003,6 +1068,7 @@ public OnRoundRestart()
         return;
     }
     g_Mode = g_SelectedMode;
+    g_RevotePending = false;
     if (g_Mode == TEAMDM_MODE_MEAT || (g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa))
         ActivateFfa();
     g_HeadsOnly = g_PendingHeads;
@@ -1016,11 +1082,13 @@ public OnRoundRestart()
 // The scoreboard starts empty on the restart that applies the voted mode.
 ResetMatchStats()
 {
+    g_StatsMatchStarted = get_gametime();
     TrieClear(g_MatchArchiveIndex);
     ArrayClear(g_MatchArchive);
     arrayset(g_ObjectiveScore, 0, sizeof g_ObjectiveScore);
     arrayset(g_Stages, 0, sizeof g_Stages);
     arrayset(g_Kills, 0, sizeof g_Kills);
+    arrayset(g_ArmsPeak, 0, sizeof g_ArmsPeak);
     arrayset(g_Objectives, 0, sizeof g_Objectives);
     arrayset(g_ContributedPoints, 0, sizeof g_ContributedPoints);
     g_TeamKills[1] = 0;
@@ -1233,6 +1301,7 @@ public client_disconnected(id)
     g_VoteDarkened[id] = false;
     g_Votes[id] = -1;
     g_Stages[id] = g_Kills[id] = g_Objectives[id] = g_ContributedPoints[id] = 0;
+    g_ArmsPeak[id] = 0;
     g_MatchKills[id] = g_MatchDeaths[id] = g_MatchDamage[id] = 0;
     g_Granting[id] = false;
 }
@@ -1256,6 +1325,7 @@ public client_authorized(id, const authId[])
     ArraySetArray(g_MatchArchive, index, row);
     g_Stages[id] = row[MATCH_STAGE];
     g_Kills[id] = row[MATCH_STAGE_KILLS];
+    g_ArmsPeak[id] = row[MATCH_PEAK];
     g_MatchKills[id] += row[MATCH_KILLS];
     g_MatchDeaths[id] += row[MATCH_DEATHS];
     g_MatchDamage[id] += row[MATCH_DAMAGE];
@@ -1270,12 +1340,14 @@ public client_authorized(id, const authId[])
 ReadMatchPlayer(id, row[MatchPlayer])
 {
     get_user_name(id, row[MATCH_NAME], MAX_NAME_LENGTH - 1);
+    copy(row[MATCH_AUTH], sizeof g_MatchAuth[] - 1, g_MatchAuth[id]);
     row[MATCH_SLOT] = id;
     row[MATCH_TEAM] = _:get_member(id, m_iTeam);
     if (row[MATCH_TEAM] != _:TEAM_TERRORIST && row[MATCH_TEAM] != _:TEAM_CT)
         row[MATCH_TEAM] = g_LastMatchTeam[id];
     row[MATCH_STAGE] = g_Stages[id];
     row[MATCH_STAGE_KILLS] = g_Kills[id];
+    row[MATCH_PEAK] = g_ArmsPeak[id];
     row[MATCH_KILLS] = g_MatchKills[id];
     row[MATCH_DEATHS] = g_MatchDeaths[id];
     row[MATCH_DAMAGE] = g_MatchDamage[id];
@@ -1285,7 +1357,7 @@ ReadMatchPlayer(id, row[MatchPlayer])
 
 bool:HasMatchProgress(id)
 {
-    return g_Stages[id] || g_Kills[id] || g_MatchKills[id] || g_MatchDeaths[id]
+    return g_ArmsPeak[id] || g_MatchKills[id] || g_MatchDeaths[id]
         || g_MatchDamage[id] || g_Objectives[id] || g_ContributedPoints[id];
 }
 
@@ -1433,6 +1505,8 @@ public OnDeathMessage()
     {
         if (++g_Kills[attacker] == KILLS_PER_WEAPON)
             AdvanceArmsStage(attacker);
+        else
+            g_ArmsPeak[attacker] = max(g_ArmsPeak[attacker], stage * KILLS_PER_WEAPON + g_Kills[attacker]);
     }
     else
         return;
@@ -1479,6 +1553,7 @@ AdvanceArmsStage(id, stages = 1)
 {
     g_Kills[id] = 0;
     g_Stages[id] = min(KNIFE_STAGE, g_Stages[id] + stages);
+    g_ArmsPeak[id] = max(g_ArmsPeak[id], g_Stages[id] * KILLS_PER_WEAPON);
     RequestFrame("EquipAfterKill", get_user_userid(id));
 }
 
@@ -1552,7 +1627,7 @@ CheckTeamGoal(scoringTeam)
     new details[128];
     formatex(details, charsmax(details), "Командный бой<br>Террористы %d : %d Спецназ",
         g_TeamKills[1], g_TeamKills[2]);
-    FinishMatch(g_WinTeam == 1 ? "Террористы" : "Спецназ", details);
+    FinishMatch(g_WinTeam == 1 ? "Террористы" : "Спецназ", details, .winningTeam = g_WinTeam);
 }
 
 // Damage sums feed the winner MOTD; pre-armor numbers are close enough.
@@ -1588,10 +1663,10 @@ public OnMeatKilled(victim, attacker, gib)
     set_entvar(attacker, var_frags, g_FragsBefore[attacker] + 1.0);
 }
 
-FinishMatch(const winner[], const details[], winnerId = 0)
+FinishMatch(const winner[], const details[], winnerId = 0, winningTeam = 0)
 {
     new Array:players = BuildResultPlayers(winnerId);
-    ShowMatchResult(winner, details, players, false);
+    ShowMatchResult(winner, details, players, false, winningTeam);
     ArrayDestroy(players);
     set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
 }
@@ -1642,10 +1717,13 @@ public mapm_intermission_delay()
     return RESULT_SECONDS;
 }
 
-ShowMatchResult(const winner[], const details[], Array:players, bool:mapEnded)
+ShowMatchResult(const winner[], const details[], Array:players, bool:mapEnded, winningTeam = 0)
 {
     g_MatchWon = true;
+    if (!mapEnded)
+        g_NextMap[0] = 0;
     g_ResultUntil = get_gametime() + float(RESULT_SECONDS);
+    SaveTeamDmMatch(players, mapEnded, winningTeam);
     new ignored;
     ExecuteForward(g_ResultForward, ignored);
     BuildWinnerMotd(winner, details, players, mapEnded);
@@ -1677,10 +1755,12 @@ BuildWinnerMotd(const winner[], const details[], Array:players, bool:mapEnded)
     new limit = RESULT_LIMIT;
     if (stats)
         limit = g_Mode == TEAMDM_MODE_MEAT ? MEAT_STATS_ROWS : TEAM_STATS_ROWS;
-    limit = min(limit, ArraySize(players));
-    for (new place = 1; place <= limit; place++)
+    for (new index, place = 1; index < ArraySize(players) && place <= limit; index++)
     {
-        ArrayGetArray(players, place - 1, row);
+        ArrayGetArray(players, index, row);
+        if (g_Mode == TEAMDM_MODE_PLAIN && g_WinTeam && row[MATCH_TEAM] != g_WinTeam)
+            continue;
+
         EscapeMotdName(row[MATCH_NAME], name, charsmax(name));
         if (stats)
         {
@@ -1690,6 +1770,7 @@ BuildWinnerMotd(const winner[], const details[], Array:players, bool:mapEnded)
                 row[MATCH_KILLS], row[MATCH_DEATHS], ratio / 100, ratio % 100, row[MATCH_DAMAGE]);
             len += formatex(g_WinnerMotd[len], charsmax(g_WinnerMotd) - len,
                 "<tr%s><td>%d</td><td>%s</td>%s</tr>", place == 1 ? " class=first" : "", place, name, metric);
+            place++;
             continue;
         }
         if (arms)
@@ -1715,6 +1796,7 @@ BuildWinnerMotd(const winner[], const details[], Array:players, bool:mapEnded)
 
         len += formatex(g_WinnerMotd[len], charsmax(g_WinnerMotd) - len, "<tr%s><td>%d</td><td>%s</td><td>%s</td>%s</tr>",
             place == 1 ? " class=first" : "", place, name, metric, pointsCell);
+        place++;
     }
     add(g_WinnerMotd, charsmax(g_WinnerMotd), "</table>");
 }
@@ -1728,13 +1810,12 @@ Array:BuildResultPlayers(winnerId = 0)
         if (!IsHuman(id) || (!IsVoter(id) && !HasMatchProgress(id)))
             continue;
         ReadMatchPlayer(id, row);
-        if (!g_WinTeam || row[MATCH_TEAM] == g_WinTeam)
-            ArrayPushArray(players, row);
+        ArrayPushArray(players, row);
     }
     for (new index; index < ArraySize(g_MatchArchive); index++)
     {
         ArrayGetArray(g_MatchArchive, index, row);
-        if (row[MATCH_ARCHIVED] && (!g_WinTeam || row[MATCH_TEAM] == g_WinTeam))
+        if (row[MATCH_ARCHIVED])
             ArrayPushArray(players, row);
     }
     new preferred[1];
@@ -1810,9 +1891,28 @@ public AdvanceAfterResult()
         mapm_start_vote(VOTE_BY_CMD);
 }
 
-public mapm_can_be_extended(type)
+public mapm_map_extended()
 {
-    return g_MatchWon ? EXTEND_BLOCKED : EXTEND_ALLOWED;
+    if (!g_MatchWon || g_MapIntermission)
+        return;
+    remove_task(TASK_NEXT_MAP);
+    RequestFrame("ResetMatchAfterExtension");
+}
+
+public ResetMatchAfterExtension()
+{
+    if (!g_MatchWon || g_MapIntermission)
+        return;
+
+    g_Mode = g_SelectedMode = TEAMDM_MODE_PENDING;
+    g_MatchWon = g_ModeVoteDone = g_HeadsOnly = g_PendingHeads = g_ArmsFfa = false;
+    g_ExplosiveAmmo = g_PendingExplosive = true;
+    g_FlagGoal = g_PointsGoal = g_TeamGoal = g_PendingTeamGoal = g_MeatGoal = g_PendingMeatGoal = 0;
+    g_NextMap[0] = 0;
+    g_RevotePending = true;
+    AbortMatchSetup();
+    ResetMatchStats();
+    RestoreFfaSettings();
 }
 
 public mapm_vote_canceled(type)
@@ -1824,10 +1924,8 @@ public mapm_vote_canceled(type)
     get_mapname(current, charsmax(current));
     get_cvar_string("amx_nextmap", fallback, charsmax(fallback));
     if (is_map_valid(fallback) && !equali(current, fallback))
-    {
         copy(g_NextMap, charsmax(g_NextMap), fallback);
-        set_task(1.0, "AdvanceAfterResult", TASK_NEXT_MAP);
-    }
+    set_task(1.0, "AdvanceAfterResult", TASK_NEXT_MAP);
 }
 
 public mapm_vote_finished(const map[], type, totalVotes)
@@ -1836,7 +1934,12 @@ public mapm_vote_finished(const map[], type, totalVotes)
         return;
     new current[32];
     get_mapname(current, charsmax(current));
-    if (equali(current, map) || !is_map_valid(map))
+    if (!is_vote_finished() || equali(current, map))
+    {
+        g_NextMap[0] = 0;
+        return;
+    }
+    if (!is_map_valid(map))
     {
         g_NextMap[0] = 0;
         if (g_MatchWon && !task_exists(TASK_NEXT_MAP))

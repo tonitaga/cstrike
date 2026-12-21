@@ -195,6 +195,8 @@ public UpdateFlag()
         g_CenterReady = false;
         g_NextCenterCheck = 0.0;
         g_PausedAt = 0.0;
+        g_FlagReady = 0.0;
+        g_Score[1] = g_Score[2] = 0;
         return;
     }
     new Float:now = get_gametime();

@@ -73,3 +73,6 @@ native bool:is_last_round();
  * @return Minimum number of seconds to keep the intermission open, or 0.
  */
 forward mapm_intermission_delay();
+
+// Runs after the scheduler applies a successful map extension.
+forward mapm_map_extended();
