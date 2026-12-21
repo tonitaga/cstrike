@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Карты
 
 - Добавлена `cs_mansion_snow` в пул MapManager.
+- Добавлена `dm_wintercore` в пул MapManager. Для карты настроены точки спавна «Мясорубки» и точки появления подарков.
 
 ## [0.27.0]
 
