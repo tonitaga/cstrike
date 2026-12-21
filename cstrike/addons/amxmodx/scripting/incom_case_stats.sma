@@ -5,7 +5,8 @@
 #include <sqlx>
 
 #define CASE_STATS_MAX 2147483000
-#define CASE_HISTORY_LIMIT 200
+#define CASE_OPENING_BATCH_LIMIT 200
+#define CASE_RECENT_SKINS_WINDOW 200
 #define CASE_HISTORY_PAGE_SIZE 7
 #define CASE_HISTORY_DEFAULT_MASK 28
 
@@ -30,7 +31,9 @@ enum _:CaseStat
 
 new g_Vault = INVALID_HANDLE;
 new g_MotdUrl, g_HistoryView;
+new g_HistoryBoundary[MAX_PLAYERS + 1], bool:g_HistoryNewer[MAX_PLAYERS + 1];
 
+#include <incom_case_history_sql>
 #include <incom_inventory_top>
 
 public plugin_natives()
@@ -56,11 +59,14 @@ public plugin_init()
         set_fail_state("Unable to open the lifetime case statistics vault");
 
     set_task(150.0, "VaultSync", .flags = "b");
+    set_task(10.0, "RetryPendingCaseHistory", .flags = "b");
 }
 
 public plugin_end()
 {
     CloseInventoryTop();
+    if (g_CaseHistoryDb != Empty_Handle && SQL_SetAffinity("sqlite"))
+        SQL_FreeHandle(g_CaseHistoryDb);
     if (g_Vault != INVALID_HANDLE)
         nvault_close(g_Vault);
 }
@@ -68,6 +74,29 @@ public plugin_end()
 public VaultSync()
 {
     SyncStatsVault();
+}
+
+public RetryPendingCaseHistory()
+{
+    static current;
+    new key[40], auth[80], rangeKey[64], head, last;
+    for (new seen; seen < MaxClients; seen++)
+    {
+        current = current % MaxClients + 1;
+        if (!GetPlayerKey(current, key, charsmax(key)))
+            continue;
+        ReadPendingHistoryHead(key, rangeKey, charsmax(rangeKey), head, last);
+        if (!last)
+            continue;
+        PrepareCaseHistory(key, auth, charsmax(auth), last);
+        break;
+    }
+}
+
+public client_disconnected(id)
+{
+    g_HistoryBoundary[id] = 0;
+    g_HistoryNewer[id] = false;
 }
 
 bool:SyncStatsVault()
@@ -155,82 +184,64 @@ AddStatDeltas(stats[CaseStat], const deltas[CaseStat])
 
 public NativeRecordOpenings(plugin, params)
 {
-    new id = get_param(1), key[40], deltas[CaseStat], stats[CaseStat];
+    new id = get_param(1), key[40], auth[80], deltas[CaseStat], stats[CaseStat];
     if (!GetPlayerKey(id, key, charsmax(key)) || !ReadStatDeltas(deltas)
-        || deltas[StatCases] < 1 || deltas[StatCases] > CASE_HISTORY_LIMIT)
+        || deltas[StatCases] < 1 || deltas[StatCases] > CASE_OPENING_BATCH_LIMIT)
         return 0;
 
     new count = deltas[StatCases];
-    new skins[CASE_HISTORY_LIMIT], groups[CASE_HISTORY_LIMIT], credits[CASE_HISTORY_LIMIT];
+    new skins[CASE_OPENING_BATCH_LIMIT], groups[CASE_OPENING_BATCH_LIMIT], credits[CASE_OPENING_BATCH_LIMIT];
     get_array(7, skins, count);
     get_array(8, groups, count);
     get_array(9, credits, count);
     new tokens = get_param(10) != 0;
 
     LoadStats(key, stats);
-    new mask = LoadHistoryMask(key), slot[56], record[48];
-    count = min(count, CASE_STATS_MAX - stats[StatCases]);
+    new rangeKey[64], head, last;
+    ReadPendingHistoryHead(key, rangeKey, charsmax(rangeKey), head, last);
+    new previous = max(stats[StatCases], last);
+    new bool:connected = PrepareCaseHistory(key, auth, charsmax(auth), previous);
+    stats[StatCases] = previous;
+    new mask = LoadHistoryMask(key), rows[CASE_OPENING_BATCH_LIMIT][HistoryEntry], recorded;
+    count = min(count, CASE_STATS_MAX - previous);
     for (new i; i < count; i++)
     {
-        new number = stats[StatCases] + i + 1;
-        HistorySlotKey(key, number, slot, charsmax(slot));
         if (groups[i] < 0 || groups[i] >= sizeof HISTORY_GROUPS || !(mask & (1 << groups[i]))
             || skins[i] < 0 || skins[i] > 65535 || credits[i] < 0)
-        {
-            nvault_remove(g_Vault, slot);
             continue;
-        }
-        formatex(record, charsmax(record), "%d %d %d %d", number, skins[i], credits[i], tokens);
-        nvault_set(g_Vault, slot, record);
+        rows[recorded][HistoryCaseNumber] = previous + i + 1;
+        rows[recorded][HistorySkin] = skins[i];
+        rows[recorded][HistoryCredit] = credits[i];
+        rows[recorded][HistoryTokens] = tokens;
+        recorded++;
     }
     AddStatDeltas(stats, deltas);
+    if (count)
+    {
+        QueuePendingCaseHistory(key, rows, recorded, stats[StatCases]);
+        WriteRecentCaseHistory(key, rows, recorded);
+    }
     SaveStats(key, stats);
-    return SyncStatsVault();
+    // Persist the case sequence and outbox before SQLite can commit them.
+    if (!SyncStatsVault())
+        return 0;
+    if (count && connected)
+        FlushPendingCaseHistory(key, auth, stats[StatCases]);
+    return 1;
 }
 
 public NativeRecentSkins(plugin, params)
 {
-    new id = get_param(1), limit = clamp(get_param(3), 0, CASE_HISTORY_LIMIT);
-    new key[40], stats[CaseStat], entry[HistoryEntry], skins[CASE_HISTORY_LIMIT], count;
+    new id = get_param(1), limit = clamp(get_param(3), 0, CASE_RECENT_SKINS_WINDOW);
+    new key[40], stats[CaseStat], skins[CASE_RECENT_SKINS_WINDOW];
     if (!limit || !GetPlayerKey(id, key, charsmax(key)))
         return 0;
 
     LoadStats(key, stats);
-    new latest = stats[StatCases], stop = max(0, latest - CASE_HISTORY_LIMIT);
-    for (new number = latest; number > stop && count < limit; number--)
-    {
-        if (!LoadHistoryEntry(key, number, entry) || entry[HistoryCredit])
-            continue;
-        new bool:seen;
-        for (new i; i < count; i++)
-            if (skins[i] == entry[HistorySkin])
-            {
-                seen = true;
-                break;
-            }
-        if (!seen)
-            skins[count++] = entry[HistorySkin];
-    }
+    new count = ReadRecentCaseHistory(key, stats[StatCases], skins, limit);
     if (count)
         set_array(2, skins, count);
     return count;
-}
-
-HistorySlotKey(const key[], number, slot[], length)
-{
-    formatex(slot, length, "history:%s:%d", key, (number - 1) % CASE_HISTORY_LIMIT);
-}
-
-bool:LoadHistoryEntry(const key[], number, entry[HistoryEntry])
-{
-    new slot[56], text[48], values[HistoryEntry][12];
-    HistorySlotKey(key, number, slot, charsmax(slot));
-    if (!nvault_get(g_Vault, slot, text, charsmax(text))
-        || parse(text, values[0], 11, values[1], 11, values[2], 11, values[3], 11) != HistoryEntry)
-        return false;
-    for (new i; i < HistoryEntry; i++)
-        entry[i] = str_to_num(values[i]);
-    return entry[HistoryCaseNumber] == number;
 }
 
 LoadHistoryMask(const key[])
@@ -265,7 +276,7 @@ public SelectCaseStatsMenu(id, menu, item)
     switch (item)
     {
         case 0: ShowCaseStats(id);
-        case 1: ShowHistoryPages(id);
+        case 1: ShowHistoryPages(id, g_HistoryBoundary[id] ? g_HistoryBoundary[id] : CASE_STATS_MAX, g_HistoryNewer[id]);
         case 2: ShowHistorySettings(id);
     }
     return PLUGIN_HANDLED;
@@ -304,86 +315,137 @@ public SelectHistorySetting(id, menu, item)
     return PLUGIN_HANDLED;
 }
 
-ShowHistoryPages(id)
+bool:ReadCaseHistoryForPlayer(id, auth[], length)
 {
-    new key[40], stats[CaseStat], entry[HistoryEntry];
+    new key[40], stats[CaseStat];
     if (!GetPlayerKey(id, key, charsmax(key)))
-        return;
+        return false;
     LoadStats(key, stats);
-    new pageCount, first, last, latest;
-    new menu = menu_create("\yИстория выпадений^n\wВыбери диапазон номеров кейсов", "SelectHistoryPage");
-    for (new number = stats[StatCases], stop = max(0, number - CASE_HISTORY_LIMIT); number > stop; number--)
+    new lastCase = stats[StatCases];
+    if (PrepareCaseHistory(key, auth, length, lastCase))
     {
-        if (!LoadHistoryEntry(key, number, entry))
-            continue;
-        if (!latest)
-            latest = number;
-        if (pageCount == 0)
-            first = number;
-        last = number;
-        if (++pageCount == CASE_HISTORY_PAGE_SIZE)
+        if (lastCase > stats[StatCases])
         {
-            AddHistoryPage(menu, first, last);
-            pageCount = 0;
+            stats[StatCases] = lastCase;
+            SaveStats(key, stats);
         }
+        return true;
     }
-    if (pageCount)
-        AddHistoryPage(menu, first, last);
-    if (menu_items(menu) <= 1)
+    client_print_color(id, print_team_red, "^4[Статистика]^1 История выпадений временно недоступна.");
+    return false;
+}
+
+ShowHistoryPages(id, boundary = CASE_STATS_MAX, bool:newer = false)
+{
+    new auth[80];
+    if (!ReadCaseHistoryForPlayer(id, auth, charsmax(auth)))
+        return PLUGIN_HANDLED;
+
+    new Handle:query;
+    if (newer)
+        query = CaseHistoryQuery("SELECT case_no FROM case_history WHERE auth = '%s' AND case_no > %d ORDER BY case_no ASC LIMIT %d",
+            auth, boundary, CASE_HISTORY_CHUNK + 1);
+    else
+        query = CaseHistoryQuery("SELECT case_no FROM case_history WHERE auth = '%s' AND case_no <= %d ORDER BY case_no DESC LIMIT %d",
+            auth, boundary, CASE_HISTORY_CHUNK + 1);
+    if (query == Empty_Handle)
+        return PLUGIN_HANDLED;
+
+    new numbers[CASE_HISTORY_CHUNK], count;
+    while (count < sizeof numbers && SQL_MoreResults(query))
     {
-        menu_destroy(menu);
-        ShowCaseHistory(id, latest);
-        return;
+        numbers[count++] = SQL_ReadResult(query, 0);
+        SQL_NextRow(query);
     }
-    menu_additem(menu, "\dНазад", "back");
-    menu_setprop(menu, MPROP_BACKNAME, "Пред. страница");
-    menu_setprop(menu, MPROP_NEXTNAME, "След. страница");
-    menu_setprop(menu, MPROP_EXITNAME, "Закрыть");
+    new bool:extra = SQL_MoreResults(query) != 0;
+    SQL_FreeHandle(query);
+    if (!count)
+        return ShowCaseHistory(id, 0);
+
+    g_HistoryBoundary[id] = boundary;
+    g_HistoryNewer[id] = newer;
+    new bool:hasNewer = newer ? extra : boundary < CASE_STATS_MAX;
+    new bool:hasOlder = newer || extra;
+    if (count <= CASE_HISTORY_PAGE_SIZE && !hasNewer && !hasOlder)
+        return ShowCaseHistory(id, numbers[0], numbers[count - 1]);
+
+    new first = numbers[newer ? count - 1 : 0], last = numbers[newer ? 0 : count - 1];
+    new menu = menu_create("\yИстория выпадений^n\wВыбери диапазон номеров кейсов", "SelectHistoryPage");
+    new info[16];
+    if (hasNewer)
+    {
+        formatex(info, charsmax(info), "n%d", first);
+        menu_additem(menu, "Более новые выпадения", info);
+        menu_additem(menu, "К последним выпадениям", "latest");
+    }
+    for (new i; i < count; i += CASE_HISTORY_PAGE_SIZE)
+    {
+        new end = min(i + CASE_HISTORY_PAGE_SIZE, count) - 1;
+        AddHistoryPage(menu, numbers[newer ? count - 1 - i : i], numbers[newer ? count - 1 - end : end]);
+    }
+    if (hasOlder)
+    {
+        formatex(info, charsmax(info), "o%d", last - 1);
+        menu_additem(menu, "Более старые выпадения", info);
+    }
+    menu_setprop(menu, MPROP_EXITNAME, "Назад");
     menu_display(id, menu);
+    return PLUGIN_HANDLED;
 }
 
 AddHistoryPage(menu, first, last)
 {
-    new info[16], label[80];
+    new info[24], label[80];
     if (first == last)
         formatex(label, charsmax(label), "Кейс #%d", first);
     else
         formatex(label, charsmax(label), "Кейсы #%d–#%d", last, first);
-    num_to_str(first, info, charsmax(info));
+    formatex(info, charsmax(info), "%d:%d", first, last);
     menu_additem(menu, label, info);
 }
 
 public SelectHistoryPage(id, menu, item)
 {
-    new info[16], access;
+    new info[24], access;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, info, charsmax(info));
     menu_destroy(menu);
+    if (item == MENU_EXIT)
+        return ShowCaseStatsMenu(id);
     if (!valid)
         return PLUGIN_HANDLED;
-    if (equal(info, "back"))
-        return ShowCaseStatsMenu(id);
-    return ShowCaseHistory(id, str_to_num(info));
+    if (equal(info, "latest"))
+        return ShowHistoryPages(id);
+    if (info[0] == 'n' || info[0] == 'o')
+        return ShowHistoryPages(id, str_to_num(info[1]), info[0] == 'n');
+    new first[12], last[12];
+    strtok2(info, first, charsmax(first), last, charsmax(last), ':');
+    return ShowCaseHistory(id, str_to_num(first), str_to_num(last));
 }
 
-ShowCaseHistory(id, first)
+ShowCaseHistory(id, first, last = 1)
 {
-    new key[40], stats[CaseStat], entry[HistoryEntry], url[256], address[511], row[40];
-    if (!GetPlayerKey(id, key, charsmax(key)) || !GetCaseStatsUrl(id, url, charsmax(url)))
+    new auth[80], url[256], address[511], row[40];
+    if (!GetCaseStatsUrl(id, url, charsmax(url)) || !ReadCaseHistoryForPlayer(id, auth, charsmax(auth)))
         return PLUGIN_HANDLED;
-    LoadStats(key, stats);
+
     formatex(address, charsmax(address), "%s%cview=%d-%d#!history;",
         url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_HistoryView);
-    for (new number = min(first, stats[StatCases]), stop = max(0, stats[StatCases] - CASE_HISTORY_LIMIT), count;
-         number > stop && count < CASE_HISTORY_PAGE_SIZE; number--)
+    if (first)
     {
-        if (!LoadHistoryEntry(key, number, entry))
-            continue;
-        formatex(row, charsmax(row), "%d,%d,%d,%d;", number,
-            entry[HistorySkin], entry[HistoryCredit], entry[HistoryTokens]);
-        if (strlen(address) + strlen(row) > charsmax(address))
-            break;
-        add(address, charsmax(address), row);
-        count++;
+        new Handle:query = CaseHistoryQuery("SELECT case_no, skin, credit, tokens FROM case_history WHERE auth = '%s' AND case_no BETWEEN %d AND %d ORDER BY case_no DESC LIMIT %d",
+            auth, last, first, CASE_HISTORY_PAGE_SIZE);
+        if (query == Empty_Handle)
+            return PLUGIN_HANDLED;
+        while (SQL_MoreResults(query))
+        {
+            formatex(row, charsmax(row), "%d,%d,%d,%d;", SQL_ReadResult(query, 0), SQL_ReadResult(query, 1),
+                SQL_ReadResult(query, 2), SQL_ReadResult(query, 3));
+            if (strlen(address) + strlen(row) > charsmax(address))
+                break;
+            add(address, charsmax(address), row);
+            SQL_NextRow(query);
+        }
+        SQL_FreeHandle(query);
     }
     show_motd(id, address, "История выпадений");
     return PLUGIN_HANDLED;

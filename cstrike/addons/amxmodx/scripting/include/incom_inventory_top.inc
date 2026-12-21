@@ -25,6 +25,7 @@ enum _:InventoryTopRow
 }
 
 new Handle:g_InventoryTopDb = Empty_Handle;
+new g_InventoryTopSqlDriver[12];
 new Array:g_InventoryTopAccounts = Invalid_Array, Array:g_InventoryTopValues = Invalid_Array;
 new Trie:g_InventoryTopValuesByAccount = Invalid_Trie;
 new bool:g_InventoryTopLoading;
@@ -74,7 +75,7 @@ public RequestInventoryTop(id)
 
 bool:GetInventoryTopTable(table[], length)
 {
-    new type[12], host[64], user[64], pass[64], db[64];
+    new host[64], user[64], pass[64], db[64];
     if (!cvar_exists("csstats_sql_table"))
         return false;
     get_cvar_string("csstats_sql_table", table, length);
@@ -86,8 +87,8 @@ bool:GetInventoryTopTable(table[], length)
 
     if (g_InventoryTopDb == Empty_Handle)
     {
-        get_cvar_string("csstats_sql_type", type, charsmax(type));
-        if (!SQL_SetAffinity(type))
+        get_cvar_string("csstats_sql_type", g_InventoryTopSqlDriver, charsmax(g_InventoryTopSqlDriver));
+        if (!SQL_SetAffinity(g_InventoryTopSqlDriver))
             return false;
         get_cvar_string("csstats_sql_host", host, charsmax(host));
         get_cvar_string("csstats_sql_user", user, charsmax(user));
@@ -95,12 +96,12 @@ bool:GetInventoryTopTable(table[], length)
         get_cvar_string("csstats_sql_db", db, charsmax(db));
         g_InventoryTopDb = SQL_MakeDbTuple(host, user, pass, db);
     }
-    return g_InventoryTopDb != Empty_Handle;
+    return g_InventoryTopDb != Empty_Handle && SQL_SetAffinity(g_InventoryTopSqlDriver);
 }
 
 public OnInventoryTopAccounts(failState, Handle:query, const error[], errorCode, const data[], size, Float:queueTime)
 {
-    if (failState != TQUERY_SUCCESS)
+    if (failState != TQUERY_SUCCESS || !SQL_SetAffinity(g_InventoryTopSqlDriver))
     {
         log_amx("Unable to read inventory ranking account names (%d): %s", errorCode, error);
         FinishInventoryTop(false);
@@ -289,6 +290,6 @@ CloseInventoryTop()
     ClearInventoryTopValues();
     if (g_InventoryTopAccounts != Invalid_Array)
         ArrayDestroy(g_InventoryTopAccounts);
-    if (g_InventoryTopDb != Empty_Handle)
+    if (g_InventoryTopDb != Empty_Handle && SQL_SetAffinity(g_InventoryTopSqlDriver))
         SQL_FreeHandle(g_InventoryTopDb);
 }
