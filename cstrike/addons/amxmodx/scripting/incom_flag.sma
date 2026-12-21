@@ -277,7 +277,7 @@ public UpdateFlag()
 
 ShowFlagScore(goal, bool:paused)
 {
-    set_hudmessage(247, 215, 150, 0.03, 0.14, 0, 0.0, 0.6, 0.0, 0.0, -1);
+    set_hudmessage(247, 215, 150, -1.0, 0.87, 0, 0.0, 0.6, 0.0, 0.0, -1);
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
             ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d%s",
