@@ -195,8 +195,6 @@ public UpdateFlag()
         g_CenterReady = false;
         g_NextCenterCheck = 0.0;
         g_PausedAt = 0.0;
-        g_FlagReady = 0.0;
-        g_Score[1] = g_Score[2] = 0;
         return;
     }
     new Float:now = get_gametime();
@@ -275,6 +273,14 @@ public UpdateFlag()
         DropFlag(g_Carrier);
     else
         UpdateCarrier(now, refresh);
+}
+
+public incom_teamdm_match_reset()
+{
+    ClearCarrier();
+    RemoveFlag();
+    g_FlagReady = 0.0;
+    g_Score[1] = g_Score[2] = 0;
 }
 
 ShowFlagScore(goal, bool:paused)

@@ -5,7 +5,7 @@
 
 const TEAMDM_HISTORY_LIMIT = 20;
 const TEAMDM_HISTORY_PAGE = 3;
-const TEAMDM_STATS_VERSION = 1;
+const TEAMDM_STATS_VERSION = 2;
 const TEAMDM_STATS_MODES = sizeof MODE_NAMES;
 
 enum _:TeamDmRecord
@@ -15,7 +15,8 @@ enum _:TeamDmRecord
     RECORD_PODIUMS,
     RECORD_BEST,
     RECORD_SECONDARY,
-    RECORD_FASTEST
+    RECORD_FASTEST,
+    RECORD_BEST_MINE_KILLS
 };
 
 enum _:TeamDmHistory
@@ -27,6 +28,7 @@ enum _:TeamDmHistory
     HISTORY_OTHER,
     HISTORY_PERSONAL,
     HISTORY_EXTRA,
+    HISTORY_MINE_KILLS,
     HISTORY_MAP[32]
 };
 
@@ -40,11 +42,44 @@ enum
 new g_TeamDmStatsVault = INVALID_HANDLE;
 new Float:g_StatsMatchStarted;
 
+PurgeLegacyTeamDmStats()
+{
+    new const resetKey[] = "legacy_stats_reset";
+    if (nvault_get(g_TeamDmStatsVault, resetKey))
+        return;
+
+    new dataDir[96], vaultPath[144], journalPath[144];
+    get_localinfo("amxx_datadir", dataDir, charsmax(dataDir));
+    formatex(vaultPath, charsmax(vaultPath), "%s/vault/incom_teamdm_stats.vault", dataDir);
+    formatex(journalPath, charsmax(journalPath), "%s/vault/incom_teamdm_stats.journal", dataDir);
+    if (file_exists(vaultPath) || file_exists(journalPath))
+    {
+        new legacyVault = nvault_open("incom_teamdm_stats");
+        if (legacyVault == INVALID_HANDLE)
+        {
+            log_amx("Unable to clear the retired TeamDM statistics vault.");
+            return;
+        }
+        nvault_prune(legacyVault, 0, 0);
+        nvault_close(legacyVault);
+        // An empty nVault has only its 10-byte header. Retry on the next map if the write failed.
+        if (file_size(vaultPath) != 10 || file_size(journalPath) > 0)
+        {
+            log_amx("The retired TeamDM statistics vault was not cleared on disk.");
+            return;
+        }
+    }
+
+    nvault_pset(g_TeamDmStatsVault, resetKey, "1");
+}
+
 InitTeamDmStats()
 {
-    g_TeamDmStatsVault = nvault_open("incom_teamdm_stats");
+    g_TeamDmStatsVault = nvault_open("incom_teamdm_match_stats");
     if (g_TeamDmStatsVault == INVALID_HANDLE)
         log_amx("Unable to open TeamDM match statistics vault.");
+    else
+        PurgeLegacyTeamDmStats();
 
     register_clcmd("say /stats-teamdm", "ShowTeamDmStatsMenu");
     register_clcmd("say_team /stats-teamdm", "ShowTeamDmStatsMenu");
@@ -75,18 +110,21 @@ LoadTeamDmProfile(const auth[], records[TEAMDM_STATS_MODES][TeamDmRecord],
     if (!nvault_get(g_TeamDmStatsVault, auth, data, charsmax(data)))
         return 0;
 
-    new position;
-    if (ReadTeamDmStatNumber(data, position) != TEAMDM_STATS_VERSION)
+    new position, version = ReadTeamDmStatNumber(data, position);
+    if (version < 1 || version > TEAMDM_STATS_VERSION)
         return 0;
 
+    new recordFields = version == 1 ? RECORD_BEST_MINE_KILLS : TeamDmRecord;
     for (new mode; mode < TEAMDM_STATS_MODES; mode++)
-        for (new stat; stat < TeamDmRecord; stat++)
+        for (new stat; stat < recordFields; stat++)
             records[mode][stat] = ReadTeamDmStatNumber(data, position);
 
     new count = min(ReadTeamDmStatNumber(data, position), TEAMDM_HISTORY_LIMIT);
+    new historyFields = version == 1 ? HISTORY_MINE_KILLS : HISTORY_MAP;
     for (new i; i < count; i++)
     {
-        for (new field; field < HISTORY_MAP; field++)
+        history[i][HISTORY_MINE_KILLS] = 0;
+        for (new field; field < historyFields; field++)
             history[i][field] = ReadTeamDmStatNumber(data, position);
         if (position < 0)
             return i;
@@ -140,6 +178,7 @@ SaveTeamDmMatch(Array:players, bool:mapEnded, winningTeam)
 
         new bool:won = solo ? place == 0 : team == winningTeam;
         entry[HISTORY_OUTCOME] = mapEnded ? MATCH_INCOMPLETE : (won ? MATCH_VICTORY : MATCH_LOSS);
+        entry[HISTORY_MINE_KILLS] = row[MATCH_MINE_KILLS];
         if (solo)
         {
             entry[HISTORY_SCORE] = place + 1;
@@ -199,6 +238,7 @@ RecordTeamDmMatch(const auth[], const entry[TeamDmHistory], best, secondary, ela
         records[mode][RECORD_PODIUMS]++;
     records[mode][RECORD_BEST] = max(records[mode][RECORD_BEST], best);
     records[mode][RECORD_SECONDARY] = max(records[mode][RECORD_SECONDARY], secondary);
+    records[mode][RECORD_BEST_MINE_KILLS] = max(records[mode][RECORD_BEST_MINE_KILLS], entry[HISTORY_MINE_KILLS]);
 
     count = min(count + 1, TEAMDM_HISTORY_LIMIT);
     for (new i = count - 1; i > 0; i--)
@@ -318,7 +358,7 @@ ShowTeamDmHistoryMotd(id, const history[TEAMDM_HISTORY_LIMIT][TeamDmHistory], co
     else
     {
         length += formatex(motd[length], charsmax(motd) - length,
-            "<small>Матчи %d–%d из %d · новые сверху</small><table>", first + 1, last, count);
+            "<small>Матчи %d–%d из %d</small><table>", first + 1, last, count);
         for (new i = first; i < last; i++)
         {
             EscapeMotdName(history[i][HISTORY_MAP], map, charsmax(map));
@@ -326,9 +366,10 @@ ShowTeamDmHistoryMotd(id, const history[TEAMDM_HISTORY_LIMIT][TeamDmHistory], co
             FormatTeamDmHistoryRow(history[i], result, charsmax(result), personal, charsmax(personal));
             new outcome = history[i][HISTORY_OUTCOME];
             length += formatex(motd[length], charsmax(motd) - length,
-                "<tr><td><b>%s</b><br>%s<br><small>%s</small><td>%s<br>%s<br><small>%s</small>",
+                "<tr><td><b>%s</b><br>%s<br><small>%s</small><td>%s<br>%s<br><small>%s · мины %d</small>",
                 MODE_NAMES[history[i][HISTORY_MODE] - TEAMDM_MODE_PLAIN], map, date, result, personal,
-                outcome == MATCH_VICTORY ? "Победа" : (outcome == MATCH_LOSS ? "Поражение" : "Цель не достигнута"));
+                outcome == MATCH_VICTORY ? "Победа" : (outcome == MATCH_LOSS ? "Поражение" : "Цель не достигнута"),
+                history[i][HISTORY_MINE_KILLS]);
         }
         add(motd, charsmax(motd), "</table>");
     }
@@ -373,6 +414,7 @@ ShowTeamDmRecordMotd(id, modeIndex, const record[TeamDmRecord])
         format(motd, charsmax(motd), "%s<table><tr><td>Матчи<td>%d<tr><td>Победы<td>%d", motd,
             record[RECORD_MATCHES], record[RECORD_WINS]);
         new mode = modeIndex + TEAMDM_MODE_PLAIN;
+        format(motd, charsmax(motd), "%s<tr><td>Рекорд убийств подарками<td>%d", motd, record[RECORD_BEST_MINE_KILLS]);
         if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_MEAT)
             format(motd, charsmax(motd), "%s<tr><td>Финишей в топ-3<td>%d", motd, record[RECORD_PODIUMS]);
 
