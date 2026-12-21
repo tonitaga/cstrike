@@ -93,7 +93,7 @@ new bool:g_HasLayout;
 new bool:g_DeMap, bool:g_CsMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
 new bool:g_AwpMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
-new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_DePlainDone;
+new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_ModeVoteDone;
 new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_ExplosiveAmmo = true, bool:g_PendingExplosive = true;
 new bool:g_AmmoMap, bool:g_AwaitingRestart, bool:g_MatchWon;
 new Float:g_FragsBefore[MAX_PLAYERS + 1];
@@ -330,7 +330,7 @@ bool:FfaMode()
 // Voting happens on TeamDM maps and on de_* maps with enough meat spawn points.
 bool:VoteAllowed()
 {
-    if (g_BlockedMap || g_DePlainDone || g_CsMap)
+    if (g_BlockedMap || g_ModeVoteDone || g_CsMap)
         return false;
     if (g_DeMap)
         return g_HasSpawns;
@@ -751,11 +751,11 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
         case BALLOT_MODE:
         {
             g_SelectedMode = g_ModeChoices[winner];
-            if (g_DeMap && g_SelectedMode == TEAMDM_MODE_PLAIN)
+            if (!total || (g_DeMap && g_SelectedMode == TEAMDM_MODE_PLAIN))
             {
                 // The map keeps its usual rules: no restart, no further ballots.
                 ClearVoteScreens();
-                g_DePlainDone = true;
+                g_ModeVoteDone = true;
                 g_ReadyAt = 0.0;
                 client_print_color(0, print_team_default, "^4[Режим]^1 Карта продолжится в обычном режиме.");
                 return;
@@ -839,17 +839,14 @@ ApplyVoteResult(shooting)
         client_print_color(0, print_team_default, "^4[Режим]^1 %s.", title);
     if (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa)
         client_print_color(0, print_team_default, "^4[Режим]^1 Гонка вооружений: каждый сам за себя.");
-    // Both FFA formats (meat and arms race) need friendly fire to work.
-    if (g_SelectedMode == TEAMDM_MODE_MEAT || (g_SelectedMode == TEAMDM_MODE_ARMS && g_ArmsFfa))
-        ActivateFfa();
     server_cmd("sv_restart 1");
 }
 
 // The meat mode needs respawn, friendly fire and no bomb for the rest of the map.
 ActivateFfa()
 {
-    if (g_TeamDm && !get_pcvar_num(g_TeamDm))
-        set_pcvar_num(g_TeamDm, 1);
+    if (callfunc_begin("OnTeamDmFfaRulesChanged", "incom_respawn.amxx") == 1)
+        callfunc_end();
     if (g_FriendlyFire && !g_FriendlyFireChanged)
     {
         g_PreviousFriendlyFire = get_pcvar_num(g_FriendlyFire);
@@ -955,12 +952,15 @@ public OnRoundRestart()
     if (!g_AwaitingRestart)
         return;
     g_AwaitingRestart = false;
-    if (!TeamDmEnabled() || is_vote_started() || is_vote_finished())
+    if (!g_TeamDm || (!TeamDmEnabled() && !(g_DeMap && g_SelectedMode == TEAMDM_MODE_MEAT))
+        || is_vote_started() || is_vote_finished())
     {
         g_ReadyAt = 0.0;
         return;
     }
     g_Mode = g_SelectedMode;
+    if (g_Mode == TEAMDM_MODE_MEAT || (g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa))
+        ActivateFfa();
     g_HeadsOnly = g_PendingHeads;
     g_ExplosiveAmmo = g_PendingExplosive;
     g_TeamGoal = g_PendingTeamGoal;
@@ -968,10 +968,6 @@ public OnRoundRestart()
     if (g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT)
         ResetMatchStats();
     StartMatchAnnouncer();
-    // The FFA flag changed with the mode: incom_respawn refreshes the round
-    // end rules (meat must not end by the timer or by the bomb).
-    if (callfunc_begin("OnTeamDmFfaRulesChanged", "incom_respawn.amxx") == 1)
-        callfunc_end();
 }
 
 // The scoreboard starts empty on the restart that applies the voted mode.

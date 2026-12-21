@@ -67,30 +67,20 @@ public plugin_cfg()
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_points.cfg^"");
     server_exec();
     LoadCapturePoints();
-    if (g_PointCount >= 2)
-        set_task(TICK, "UpdatePoints", .flags = "b");
+    set_task(TICK, "UpdatePoints", .flags = "b");
 }
 
 LoadCapturePoints()
 {
     BuildPaths();
     new Float:points[TEAMDM_POINT_COUNT][3], count;
-    if (LoadTeamDmCapturePoints(points, count) && count >= 2)
-    {
-        g_PointCount = count;
-        for (new i; i < count; i++)
-            g_Point[i] = points[i];
-        return;
-    }
+    LoadTeamDmCapturePoints(points, count);
+    if (count < 2 && LoadTeamDmLayout(points))
+        count = TEAMDM_POINT_COUNT;
 
-    // Fall back to the shared layout file for maps without per-map points.
-    new Float:layout[TEAMDM_POINT_COUNT][3];
-    if (LoadTeamDmLayout(layout))
-    {
-        g_PointCount = TEAMDM_POINT_COUNT;
-        for (new i; i < TEAMDM_POINT_COUNT; i++)
-            g_Point[i] = layout[i];
-    }
+    g_PointCount = count;
+    for (new i; i < count; i++)
+        g_Point[i] = points[i];
 }
 
 BuildPaths()
@@ -113,21 +103,16 @@ public UpdatePoints()
         return;
     }
 
-    // Points added with amx_point_add mid-map become playable without a map change.
     new Float:now = get_gametime();
-    if (g_PointCount < 2)
-    {
-        if (now >= g_NextReload)
-        {
-            g_NextReload = now + 2.0;
-            LoadCapturePoints();
-        }
-        if (g_PointCount < 2)
-            return;
-    }
-
     if (!g_ActiveGoal)
     {
+        if (now < g_NextReload)
+            return;
+        g_NextReload = now + 2.0;
+        LoadCapturePoints();
+        if (g_PointCount < 2)
+            return;
+
         g_ActiveGoal = goal;
         g_LastTick = now;
         SelectActivePoints();
@@ -570,20 +555,20 @@ public AddPoint(id, flags, command)
 
     if (g_PointCount == MAX_CAPTURE_POINTS)
     {
-        console_print(id, "[Points] Capture point limit reached (%d).", MAX_CAPTURE_POINTS);
+        console_print(id, "[Points] Capture point limit reached (%d). Remove a point with amx_point_remove first.", MAX_CAPTURE_POINTS);
         return PLUGIN_HANDLED;
     }
 
     new Float:origin[3];
     pev(id, pev_origin, origin);
+    if (!TraceTeamDmPointFloor(origin))
+    {
+        console_print(id, "[Points] There is no floor under this position.");
+        return PLUGIN_HANDLED;
+    }
     if (NearPoint(origin) >= 0)
     {
         console_print(id, "[Points] A capture point already exists within %.0f units.", MIN_POINT_DISTANCE);
-        return PLUGIN_HANDLED;
-    }
-    if (!HasFloorUnder(origin))
-    {
-        console_print(id, "[Points] There is no floor under this position.");
         return PLUGIN_HANDLED;
     }
 
@@ -640,20 +625,6 @@ NearPoint(const Float:origin[3], Float:radius = MIN_POINT_DISTANCE)
         if (get_distance_f(origin, g_Point[i]) <= radius)
             return i;
     return -1;
-}
-
-bool:HasFloorUnder(const Float:origin[3])
-{
-    new Float:start[3], Float:end[3], Float:fraction;
-    new trace = create_tr2();
-    start = origin;
-    end = origin;
-    start[2] += 16.0;
-    end[2] -= 64.0;
-    engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, trace);
-    get_tr2(trace, TR_flFraction, fraction);
-    free_tr2(trace);
-    return fraction < 1.0;
 }
 
 // Atomic save: write a temporary file first, then swap it into place.

@@ -11,12 +11,9 @@
 // Same sound the New Year gift mines use: the AWP acts as an explosive round.
 #define EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define LETHAL_DAMAGE 9999.0
-// Time window in which the kill of a flagged victim is rewritten to the AWP.
-#define ATTRIBUTION_WINDOW 0.5
 
 new g_Enable, g_DeathMsg;
 new g_AwpHitBy[MAX_PLAYERS + 1];
-new Float:g_AwpHitAt[MAX_PLAYERS + 1];
 new bool:g_AwpMap;
 
 public plugin_precache()
@@ -65,9 +62,9 @@ public OnPlayerTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
         return HC_CONTINUE;
 
     g_AwpHitBy[victim] = attacker;
-    g_AwpHitAt[victim] = get_gametime();
     emit_sound(victim, CHAN_ITEM, EXPLOSION_SOUND, VOL_NORM, ATTN_NORM, 0, PITCH_NORM);
     new taken = ExecuteHamB(Ham_TakeDamage, victim, inflictor, attacker, LETHAL_DAMAGE, DMG_GRENADE);
+    g_AwpHitBy[victim] = 0;
     SetHookChainReturn(ATYPE_INTEGER, taken);
     return HC_SUPERCEDE;
 }
@@ -96,12 +93,11 @@ public OnDeathMessage(msgId, destination, receiver)
     if (!get_pcvar_num(g_Enable) || !IsExplosiveAmmo())
         return PLUGIN_CONTINUE;
     new victim = get_msg_arg_int(2);
-    if (victim < 1 || victim > MaxClients
-        || get_gametime() - g_AwpHitAt[victim] > ATTRIBUTION_WINDOW)
+    if (victim < 1 || victim > MaxClients || !g_AwpHitBy[victim])
         return PLUGIN_CONTINUE;
     // Only the shooter of the explosive round may appear as the AWP killer.
     if (get_msg_arg_int(1) != g_AwpHitBy[victim])
         return PLUGIN_CONTINUE;
-    set_msg_arg_int(3, ARG_BYTE, _:WEAPON_AWP);
+    set_msg_arg_string(4, "awp");
     return PLUGIN_CONTINUE;
 }

@@ -115,6 +115,7 @@ new g_WeaponsAuthId[MAX_PLAYERS + 1][40];
 new g_WeaponsVault = INVALID_HANDLE;
 
 new g_FfaGodmodeTime, g_SpawnDistance;
+new bool:g_EnablingFfaAtRestart;
 
 new weapon_choose_blocked_by_map = false;
 new bool:g_GloryOverride;
@@ -303,7 +304,13 @@ UpdateTeamDmRoundRules(bool:enabled)
 // flag switches when meat starts, and the round rules follow it.
 public OnTeamDmFfaRulesChanged()
 {
-    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
+    if (!get_pcvar_num(g_RespawnEnabled))
+    {
+        g_EnablingFfaAtRestart = true;
+        set_pcvar_num(g_RespawnEnabled, 1);
+        g_EnablingFfaAtRestart = false;
+    }
+    UpdateTeamDmRoundRules(true);
 }
 
 public plugin_precache()
@@ -424,7 +431,8 @@ public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 		ApplyTeamDmCompanionSettings();
 
 		client_print(0, print_center, "%L", LANG_PLAYER, "TEAM_DM_ENABLE");
-		server_cmd("sv_restart 1");
+		if (!g_EnablingFfaAtRestart)
+			server_cmd("sv_restart 1");
 	}
 	else if (oldVal == 1 && newVal == 0)
 	{

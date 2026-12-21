@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0]
+
+### TeamDM
+
+- Место появления флага отмечено белым прерывистым кольцом на полу. После доставки кольцо пульсирует последние 3 секунды перед появлением нового флага.
+- Отмена запуска «Мясорубки» или FFA-гонки при голосовании MapManager сохраняет текущие правила игры. Если никто не выбрал режим, карта продолжается без перезапуска.
+- Точки, добавленные через `amx_point_add`, привязываются к полу и доступны при запуске режима на текущей карте. Разрывная AWP правильно отображается в ленте убийств, а признак попадания в голову сохраняется.
+
+### Карты
+
+- Добавлена `cs_mansion_snow` в пул MapManager.
+
 ## [0.27.0]
 
 ### Режимы TeamDM

@@ -14,6 +14,9 @@ new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
 new const SPAWN_CLASS[][] = {"", "info_player_deathmatch", "info_player_start"};
 new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
 const DEPOT_SEGMENTS = 16;
+const CENTER_SEGMENTS = 24;
+const Float:CENTER_RING_RADIUS = 54.0;
+const Float:CENTER_RING_PULSE_SECONDS = 3.0;
 // Delivery zones use the same team colors as the capture point rings.
 new const DEPOT_BORDER[3][3] = {{155, 195, 235}, {255, 65, 65}, {60, 170, 255}};
 new const DEPOT_WALL[3][3] = {{35, 75, 145}, {145, 35, 35}, {35, 75, 145}};
@@ -28,8 +31,10 @@ new Float:g_Depot[3][3], Float:g_Center[3];
 new Float:g_HoldStarted, Float:g_NextHud, Float:g_PickupStarted[MAX_PLAYERS + 1];
 new Float:g_FlagReady, Float:g_ReturnAt, Float:g_RingRadius;
 new Float:g_Ring[3][DEPOT_SEGMENTS][3];
+new Float:g_CenterRing[CENTER_SEGMENTS][3], Float:g_NextCenterRing;
 new g_CarrierRgb[3];
-new bool:g_MapReady;
+new bool:g_MapReady, bool:g_CenterReady;
+new Float:g_NextCenterCheck;
 
 public plugin_precache()
 {
@@ -67,7 +72,7 @@ public plugin_cfg()
     server_exec();
     g_EffectDuration = get_cvar_pointer("incom_newyear_gifts_effect_duration");
     g_Respawn = get_cvar_pointer("amx_incom_respawn_enable");
-    if (g_Respawn && FindDepot(1) && FindDepot(2) && FindCenter())
+    if (g_Respawn && FindDepot(1) && FindDepot(2))
     {
         g_MapReady = true;
         set_task(0.1, "UpdateFlag", .flags = "b");
@@ -158,7 +163,6 @@ bool:FindCenter()
                 return true;
             }
     free_tr2(trace);
-    log_amx("No safe flag origin near the team spawn midpoint.");
     return false;
 }
 
@@ -187,9 +191,27 @@ public UpdateFlag()
     {
         ClearCarrier();
         RemoveFlag();
+        g_CenterReady = false;
+        g_NextCenterCheck = 0.0;
         return;
     }
-    new Float:now = get_gametime(), bool:refresh = now >= g_NextHud;
+    new Float:now = get_gametime();
+    if (!g_CenterReady)
+    {
+        if (now < g_NextCenterCheck)
+            return;
+        new bool:firstCheck = g_NextCenterCheck == 0.0;
+        g_NextCenterCheck = now + 2.0;
+        g_CenterReady = FindCenter();
+        if (!g_CenterReady)
+        {
+            if (firstCheck)
+                log_amx("No safe flag origin near the team spawn midpoint.");
+            return;
+        }
+        BuildCenterRing();
+    }
+    new bool:refresh = now >= g_NextHud;
     if (refresh)
     {
         g_NextHud = now + 0.5;
@@ -199,6 +221,11 @@ public UpdateFlag()
                 ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d", g_Score[1], g_Score[2], incom_teamdm_flag_goal());
         // Both delivery zones stay visible to everyone for the whole mode.
         DrawDepots();
+    }
+    if (now >= g_NextCenterRing)
+    {
+        g_NextCenterRing = now + 0.2;
+        DrawCenterRing(now);
     }
     if (now < g_FlagReady)
         return;
@@ -296,6 +323,55 @@ bool:IsInDepot(const Float:point[3], team, Float:radius)
     return x*x + y*y <= radius*radius && floatabs(point[2] - g_Depot[team][2]) <= 64.0;
 }
 
+BuildCenterRing()
+{
+    new Float:start[3], Float:end[3], Float:fraction;
+    new Float:floor = g_Center[2] - FLAG_BASE_OFFSET;
+    new trace = create_tr2();
+
+    for (new i; i < CENTER_SEGMENTS; i++)
+    {
+        new Float:angle = 360.0 * float(i) / float(CENTER_SEGMENTS);
+        g_CenterRing[i][0] = g_Center[0];
+        g_CenterRing[i][1] = g_Center[1];
+        g_CenterRing[i][2] = floor + 2.0;
+        for (new step = 4; step > 0; step--)
+        {
+            // Pull segments onto the floor when a wide ring would overhang a ledge.
+            new Float:reach = CENTER_RING_RADIUS * float(step) / 4.0;
+            start[0] = end[0] = g_Center[0] + reach * floatcos(angle, degrees);
+            start[1] = end[1] = g_Center[1] + reach * floatsin(angle, degrees);
+            start[2] = floor + 24.0;
+            end[2] = floor - 16.0;
+            engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, trace);
+            get_tr2(trace, TR_flFraction, fraction);
+            if (fraction < 1.0 && !get_tr2(trace, TR_StartSolid))
+            {
+                get_tr2(trace, TR_vecEndPos, g_CenterRing[i]);
+                g_CenterRing[i][2] += 2.0;
+                break;
+            }
+        }
+    }
+
+    free_tr2(trace);
+}
+
+DrawCenterRing(Float:now)
+{
+    new Float:remaining = g_FlagReady - now;
+    new brightness = 190, width = 16;
+    if (remaining > 0.0 && remaining <= CENTER_RING_PULSE_SECONDS)
+    {
+        new Float:pulse = (1.0 + floatcos(remaining * 360.0, degrees)) * 0.5;
+        brightness = 105 + floatround(pulse * 150.0);
+        width = 13 + floatround(pulse * 10.0);
+    }
+
+    for (new i; i < CENTER_SEGMENTS; i += 2)
+        DrawZoneBeam(g_CenterRing[i], g_CenterRing[i + 1], 0.0, 0.0, 0, true, brightness, width, 4);
+}
+
 BuildDepotRings(Float:radius)
 {
     new Float:start[3], Float:end[3], Float:fraction, Float:angle;
@@ -338,19 +414,19 @@ DrawDepotCylinder(team, Float:radius)
     for (new i; i < DEPOT_SEGMENTS; i++)
     {
         new next = (i + 1) % DEPOT_SEGMENTS;
-        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, team, true, 175);
-        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], height, height, team, true, 145);
+        DrawZoneBeam(g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, team, true, 175);
+        DrawZoneBeam(g_Ring[team][i], g_Ring[team][next], height, height, team, true, 145);
         if (i % 2 == 0)
-            DrawDepotBeam(g_Ring[team][i], g_Ring[team][i], 0.0, height, team, false, 190);
+            DrawZoneBeam(g_Ring[team][i], g_Ring[team][i], 0.0, height, team, false, 190);
     }
 }
 
-DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, team, bool:border, brightness)
+DrawZoneBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, team, bool:border, brightness, width = 16, life = 6)
 {
     // Broadcast through the PVS so every nearby player sees the zone at once.
     new Float:visibilityOrigin[3];
     for (new axis; axis < 3; axis++)
-        visibilityOrigin[axis] = g_Depot[team][axis];
+        visibilityOrigin[axis] = team ? g_Depot[team][axis] : g_Center[axis];
     visibilityOrigin[2] += 36.0;
     engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, visibilityOrigin, 0);
     write_byte(TE_BEAMPOINTS);
@@ -363,12 +439,11 @@ DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float
     write_short(g_Glow);
     write_byte(0);
     write_byte(0);
-    write_byte(6);
-    write_byte(16);
+    write_byte(life);
+    write_byte(width);
     write_byte(0);
-    write_byte(border ? DEPOT_BORDER[team][0] : DEPOT_WALL[team][0]);
-    write_byte(border ? DEPOT_BORDER[team][1] : DEPOT_WALL[team][1]);
-    write_byte(border ? DEPOT_BORDER[team][2] : DEPOT_WALL[team][2]);
+    for (new channel; channel < 3; channel++)
+        write_byte(team ? (border ? DEPOT_BORDER[team][channel] : DEPOT_WALL[team][channel]) : 255);
     write_byte(brightness);
     write_byte(0);
     message_end();
