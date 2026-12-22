@@ -5,8 +5,9 @@
 
 const TEAMDM_HISTORY_LIMIT = 20;
 const TEAMDM_HISTORY_PAGE = 3;
-const TEAMDM_STATS_VERSION = 2;
+const TEAMDM_STATS_VERSION = 3;
 const TEAMDM_STATS_MODES = sizeof MODE_NAMES;
+const TEAMDM_LEGACY_STATS_MODES = TEAMDM_MODE_MEAT - TEAMDM_MODE_PLAIN + 1;
 
 enum _:TeamDmRecord
 {
@@ -88,7 +89,10 @@ InitTeamDmStats()
 CloseTeamDmStats()
 {
     if (g_TeamDmStatsVault != INVALID_HANDLE)
+    {
         nvault_close(g_TeamDmStatsVault);
+        g_TeamDmStatsVault = INVALID_HANDLE;
+    }
 }
 
 ReadTeamDmStatNumber(const data[], &position)
@@ -115,7 +119,8 @@ LoadTeamDmProfile(const auth[], records[TEAMDM_STATS_MODES][TeamDmRecord],
         return 0;
 
     new recordFields = version == 1 ? RECORD_BEST_MINE_KILLS : TeamDmRecord;
-    for (new mode; mode < TEAMDM_STATS_MODES; mode++)
+    new storedModes = version < 3 ? TEAMDM_LEGACY_STATS_MODES : TEAMDM_STATS_MODES;
+    for (new mode; mode < storedModes; mode++)
         for (new stat; stat < recordFields; stat++)
             records[mode][stat] = ReadTeamDmStatNumber(data, position);
 
@@ -129,7 +134,7 @@ LoadTeamDmProfile(const auth[], records[TEAMDM_STATS_MODES][TeamDmRecord],
         if (position < 0)
             return i;
         position = argparse(data, position, history[i][HISTORY_MAP], 31);
-        if (history[i][HISTORY_MODE] < TEAMDM_MODE_PLAIN || history[i][HISTORY_MODE] > TEAMDM_MODE_MEAT
+        if (history[i][HISTORY_MODE] < TEAMDM_MODE_PLAIN || history[i][HISTORY_MODE] >= TEAMDM_MODE_PLAIN + storedModes
             || !history[i][HISTORY_MAP])
             return i;
     }
@@ -245,6 +250,27 @@ RecordTeamDmMatch(const auth[], const entry[TeamDmHistory], best, secondary, ela
         history[i] = history[i - 1];
     history[0] = entry;
     SaveTeamDmProfile(auth, records, history, count);
+}
+
+// Scores follow the player's squad. Outcome is -1/0/1 for unfinished/loss/win.
+public incom_retake_player_result(const auth[], score, otherScore, outcome, kills, defuses)
+{
+    if (g_TeamDmStatsVault == INVALID_HANDLE)
+        return;
+
+    if (contain(auth, ":") < 0 || !(equali(auth, "STEAM_", 6) || equali(auth, "VALVE_", 6)))
+        return;
+
+    new entry[TeamDmHistory];
+    entry[HISTORY_MODE] = TEAMDM_MODE_RETAKE;
+    entry[HISTORY_TIME] = get_systime();
+    entry[HISTORY_OUTCOME] = outcome < 0 ? MATCH_INCOMPLETE : (outcome ? MATCH_VICTORY : MATCH_LOSS);
+    entry[HISTORY_SCORE] = score;
+    entry[HISTORY_OTHER] = otherScore;
+    entry[HISTORY_PERSONAL] = kills;
+    entry[HISTORY_EXTRA] = defuses;
+    get_mapname(entry[HISTORY_MAP], 31);
+    RecordTeamDmMatch(auth, entry, entry[HISTORY_PERSONAL], entry[HISTORY_EXTRA], 0);
 }
 
 bool:CanViewTeamDmStats(id)
@@ -365,11 +391,20 @@ ShowTeamDmHistoryMotd(id, const history[TEAMDM_HISTORY_LIMIT][TeamDmHistory], co
             format_time(date, charsmax(date), "%d.%m.%Y %H:%M", history[i][HISTORY_TIME]);
             FormatTeamDmHistoryRow(history[i], result, charsmax(result), personal, charsmax(personal));
             new outcome = history[i][HISTORY_OUTCOME];
+            new outcomeName[48];
+            copy(outcomeName, charsmax(outcomeName),
+                outcome == MATCH_VICTORY ? "Победа" : (outcome == MATCH_LOSS ? "Поражение" : "Цель не достигнута"));
+            if (history[i][HISTORY_MODE] == TEAMDM_MODE_RETAKE)
+            {
+                length += formatex(motd[length], charsmax(motd) - length,
+                    "<tr><td><b>%s</b><br>%s<br><small>%s</small><td>%s<br><small>%s</small>",
+                    MODE_NAMES[TEAMDM_MODE_RETAKE - TEAMDM_MODE_PLAIN], map, date, result, outcomeName);
+                continue;
+            }
             length += formatex(motd[length], charsmax(motd) - length,
                 "<tr><td><b>%s</b><br>%s<br><small>%s</small><td>%s<br>%s<br><small>%s · мины %d</small>",
                 MODE_NAMES[history[i][HISTORY_MODE] - TEAMDM_MODE_PLAIN], map, date, result, personal,
-                outcome == MATCH_VICTORY ? "Победа" : (outcome == MATCH_LOSS ? "Поражение" : "Цель не достигнута"),
-                history[i][HISTORY_MINE_KILLS]);
+                outcomeName, history[i][HISTORY_MINE_KILLS]);
         }
         add(motd, charsmax(motd), "</table>");
     }
@@ -390,6 +425,7 @@ FormatTeamDmHistoryRow(const entry[TeamDmHistory], result[], resultLen, personal
         case TEAMDM_MODE_FLAG: formatex(personal, personalLen, "Доставок: %d", value);
         case TEAMDM_MODE_POINTS: formatex(personal, personalLen, "Захваты %d · очки %d,%02d",
             value, extra / TEAMDM_POINT_PRECISION, extra % TEAMDM_POINT_PRECISION);
+        case TEAMDM_MODE_RETAKE: personal[0] = 0;
         default: formatex(personal, personalLen, "Убийства %d · смерти %d", value, extra);
     }
 }
@@ -414,7 +450,8 @@ ShowTeamDmRecordMotd(id, modeIndex, const record[TeamDmRecord])
         format(motd, charsmax(motd), "%s<table><tr><td>Матчи<td>%d<tr><td>Победы<td>%d", motd,
             record[RECORD_MATCHES], record[RECORD_WINS]);
         new mode = modeIndex + TEAMDM_MODE_PLAIN;
-        format(motd, charsmax(motd), "%s<tr><td>Рекорд убийств подарками<td>%d", motd, record[RECORD_BEST_MINE_KILLS]);
+        if (mode != TEAMDM_MODE_RETAKE)
+            format(motd, charsmax(motd), "%s<tr><td>Рекорд убийств подарками<td>%d", motd, record[RECORD_BEST_MINE_KILLS]);
         if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_MEAT)
             format(motd, charsmax(motd), "%s<tr><td>Финишей в топ-3<td>%d", motd, record[RECORD_PODIUMS]);
 
@@ -435,6 +472,9 @@ ShowTeamDmRecordMotd(id, modeIndex, const record[TeamDmRecord])
                 format(motd, charsmax(motd), "%s<tr><td>Рекорд захватов<td>%d<tr><td>Рекорд личных очков<td>%d,%02d", motd,
                     record[RECORD_BEST], record[RECORD_SECONDARY] / TEAMDM_POINT_PRECISION,
                     record[RECORD_SECONDARY] % TEAMDM_POINT_PRECISION);
+            case TEAMDM_MODE_RETAKE:
+                format(motd, charsmax(motd), "%s<tr><td>Рекорд убийств<td>%d<tr><td>Рекорд обезвреживаний C4<td>%d", motd,
+                    record[RECORD_BEST], record[RECORD_SECONDARY]);
             default:
                 format(motd, charsmax(motd), "%s<tr><td>Рекорд убийств<td>%d<tr><td>Рекорд урона<td>%d", motd,
                     record[RECORD_BEST], record[RECORD_SECONDARY]);

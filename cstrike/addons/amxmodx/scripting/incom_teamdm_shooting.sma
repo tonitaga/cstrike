@@ -26,7 +26,7 @@ new const COUNTDOWN_SOUNDS[][] =
     "sound/fvox/four.wav", "sound/fvox/five.wav"
 };
 
-new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка"};
+new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка", "Перехват"};
 // Same team palette the capture zones and the flag use: gold neutral,
 // red Terrorists, blue Counter-Terrorists.
 new const TEAM_HUD_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
@@ -92,10 +92,10 @@ new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_TeamGoal, g_PendingTeamG
 new g_Votes[MAX_PLAYERS + 1], g_Stages[MAX_PLAYERS + 1], g_Kills[MAX_PLAYERS + 1];
 new g_ArmsPeak[MAX_PLAYERS + 1];
 new bool:g_Granting[MAX_PLAYERS + 1], WeaponIdType:g_WeaponIds[sizeof ARMS_WEAPONS];
-new g_ModeChoices[sizeof MODE_NAMES], g_ModeChoiceCount;
+new g_ModeChoices[MAX_BALLOT_CHOICES], g_ModeChoiceCount;
 new bool:g_HasLayout;
 new bool:g_DeMap, bool:g_CsMap, bool:g_DmMap, bool:g_BlockedMap, bool:g_HasSpawns, bool:g_ArmsFfa;
-new bool:g_AwpMap;
+new bool:g_AwpMap, bool:g_PistolAimMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
 new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_ModeVoteDone;
 new bool:g_FfaEnabledRespawn, bool:g_RevotePending;
@@ -177,6 +177,7 @@ public plugin_precache()
     g_DeMap = equali(map, "de_", 3) != 0;
     g_CsMap = equali(map, "cs_", 3) != 0;
     g_DmMap = equali(map, "dm_", 3) != 0;
+    g_PistolAimMap = equali(map, "aim_deagle") || equali(map, "aim_usp");
     g_AwpMap = !g_DmMap && containi(map, "awp") >= 0;
     // awp/35hp maps vote for ammo instead of hitbox rules and skip the arms race.
     g_AmmoMap = !g_DmMap && (g_AwpMap || containi(map, "35hp") >= 0);
@@ -698,9 +699,8 @@ StartBallot(ballot)
             g_ModeChoiceCount = 0;
             g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
             g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
-            // AWP hitboxes mean nothing on awp/35hp maps: every AWP shot is
-            // explosive and 35hp rounds are knife fights, so no arms race.
-            if (!g_AmmoMap)
+            // The arms rotation would replace the pistol supplied by an aim map.
+            if (!g_AmmoMap && !g_PistolAimMap)
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
             if (g_HasLayout)
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;

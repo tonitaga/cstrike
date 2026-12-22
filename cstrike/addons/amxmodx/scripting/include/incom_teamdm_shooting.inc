@@ -10,7 +10,8 @@ enum _:TeamDmMode
     TEAMDM_MODE_FLAG,
     TEAMDM_MODE_ARMS,
     TEAMDM_MODE_POINTS,
-    TEAMDM_MODE_MEAT
+    TEAMDM_MODE_MEAT,
+    TEAMDM_MODE_RETAKE
 };
 
 native bool:incom_teamdm_shooting_vote_active();

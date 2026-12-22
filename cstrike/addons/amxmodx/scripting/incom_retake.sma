@@ -49,6 +49,14 @@ enum _:SpawnPoint
     Float:POINT_ANGLES[3]
 };
 
+enum _:RetakePlayerStats
+{
+    RETAKE_STATS_AUTH[35],
+    RETAKE_STATS_SQUAD,
+    RETAKE_STATS_KILLS,
+    RETAKE_STATS_DEFUSES
+};
+
 new const DE_MODE_NAMES[][] = {"Обычная игра", "Перехват", "Мясорубка"};
 new const ROUND_CVARS[][] =
 {
@@ -85,6 +93,8 @@ new g_TargetEntity[MAX_BOMB_TARGETS], bool:g_TargetIsBrush[MAX_BOMB_TARGETS], bo
 new Float:g_TargetMin[MAX_BOMB_TARGETS][3], Float:g_TargetMax[MAX_BOMB_TARGETS][3];
 new Float:g_RoundBombOrigin[3];
 new g_Map[64], g_Directory[144], g_File[224], g_NextMap[64];
+new Trie:g_StatsIndex, Array:g_StatsRows, g_StatsForward, g_StatsPlayer[MAX_PLAYERS + 1], g_MatchBomb;
+new bool:g_StatsStarted;
 
 public plugin_natives()
 {
@@ -132,6 +142,9 @@ public plugin_init()
     g_BombDropMsg = get_user_msgid("BombDrop");
     g_ResultForward = CreateMultiForward("incom_retake_match_won", ET_IGNORE);
     g_StartedForward = CreateMultiForward("incom_retake_match_started", ET_IGNORE, FP_CELL);
+    g_StatsForward = CreateMultiForward("incom_retake_player_result", ET_IGNORE, FP_STRING, FP_CELL, FP_CELL, FP_CELL, FP_CELL, FP_CELL);
+    g_StatsIndex = TrieCreate();
+    g_StatsRows = ArrayCreate(RetakePlayerStats);
 
     g_VoteMenu = register_menuid(VOTE_MENU);
     register_menucmd(g_VoteMenu, (1 << 0) | (1 << 1) | (1 << 2), "VoteHandler");
@@ -147,6 +160,8 @@ public plugin_init()
     RegisterHookChain(RG_CBasePlayer_RoundRespawn, "BeforeRespawn");
     RegisterHookChain(RG_HandleMenu_ChooseTeam, "BeforeChooseTeam");
     RegisterHookChain(RG_RoundEnd, "AfterRoundEnd", true);
+    RegisterHookChain(RG_CSGameRules_PlayerKilled, "OnKill");
+    RegisterHookChain(RG_CGrenade_DefuseBombEnd, "OnBombDefused");
     RegisterHookChain(RG_ThrowHeGrenade, "AfterThrowHE", true);
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "BeforeDamage");
     register_event("30", "MapIntermission", "a");
@@ -179,6 +194,10 @@ public plugin_end()
     RestoreSettings();
     if (g_MapEligible)
     {
+        SaveRetakeStats();
+        DestroyForward(g_StatsForward);
+        ArrayDestroy(g_StatsRows);
+        TrieDestroy(g_StatsIndex);
         DestroyForward(g_ResultForward);
         DestroyForward(g_StartedForward);
     }
@@ -188,9 +207,95 @@ public client_disconnected(id)
 {
     g_Ballots[id] = 0;
     g_PlayerSquad[id] = 0;
+    g_StatsPlayer[id] = 0;
     g_LoadoutPending[id] = false;
     g_Show[id] = g_HEQueued[id] = g_Attached[id] = false;
     remove_task(HE_RESERVE_TASK + id);
+}
+
+public client_authorized(id, const authId[])
+{
+    if (g_MapEligible && g_Attached[id] && g_State >= RETAKE_STARTING && g_State < RETAKE_RESULT)
+        TrackRetakePlayer(id, authId);
+}
+
+bool:ValidRetakeAuth(const auth[])
+{
+    return contain(auth, ":") >= 0 && (equali(auth, "STEAM_", 6) || equali(auth, "VALVE_", 6));
+}
+
+TrackRetakePlayer(id, const auth[])
+{
+    if (g_StatsPlayer[id] || !g_PlayerSquad[id] || is_user_bot(id) || is_user_hltv(id) || !ValidRetakeAuth(auth))
+        return;
+
+    new index;
+    if (!TrieGetCell(g_StatsIndex, auth, index))
+    {
+        new row[RetakePlayerStats];
+        copy(row[RETAKE_STATS_AUTH], sizeof row[RETAKE_STATS_AUTH] - 1, auth);
+        row[RETAKE_STATS_SQUAD] = g_PlayerSquad[id];
+        index = ArrayPushArray(g_StatsRows, row);
+        TrieSetCell(g_StatsIndex, auth, index);
+    }
+    g_StatsPlayer[id] = index + 1;
+}
+
+RestoreRetakeSquad(id)
+{
+    new auth[35], index, row[RetakePlayerStats];
+    get_user_authid(id, auth, charsmax(auth));
+    if (TrieGetCell(g_StatsIndex, auth, index))
+    {
+        ArrayGetArray(g_StatsRows, index, row);
+        g_PlayerSquad[id] = row[RETAKE_STATS_SQUAD];
+    }
+}
+
+SaveRetakeStats(winner = -1)
+{
+    if (!g_StatsStarted)
+        return;
+
+    g_StatsStarted = false;
+    new row[RetakePlayerStats], team, outcome, ignored;
+    for (new i; i < ArraySize(g_StatsRows); i++)
+    {
+        ArrayGetArray(g_StatsRows, i, row);
+        team = row[RETAKE_STATS_SQUAD] - 1;
+        outcome = winner < 0 ? -1 : _:(winner == team);
+        ExecuteForward(g_StatsForward, ignored, row[RETAKE_STATS_AUTH],
+            g_Wins[team], g_Wins[1 - team], outcome, row[RETAKE_STATS_KILLS], row[RETAKE_STATS_DEFUSES]);
+    }
+}
+
+IncrementRetakeStat(id, field)
+{
+    new index = g_StatsPlayer[id] - 1, row[RetakePlayerStats];
+    if (index >= 0)
+    {
+        ArrayGetArray(g_StatsRows, index, row);
+        row[field]++;
+        ArraySetArray(g_StatsRows, index, row);
+    }
+}
+
+public OnKill(victim, killer, inflictor)
+{
+    if (g_State != RETAKE_LIVE || !g_StatsStarted)
+        return;
+    if (killer != victim && 1 <= killer <= MaxClients && 1 <= victim <= MaxClients
+        && IsPlaying(killer, true) && IsPlaying(victim, true)
+        && get_member(killer, m_iTeam) != get_member(victim, m_iTeam))
+        IncrementRetakeStat(killer, RETAKE_STATS_KILLS);
+}
+
+public OnBombDefused(bomb, id, bool:defused)
+{
+    // The engine can finish the match inside DefuseBombEnd.
+    if (defused && g_State == RETAKE_LIVE && bomb == g_MatchBomb
+        && 1 <= id <= MaxClients && IsPlaying(id, true) && is_user_alive(id))
+        IncrementRetakeStat(id, RETAKE_STATS_DEFUSES);
 }
 
 bool:MatchActive()
@@ -582,6 +687,9 @@ FinishVote()
     g_Goal = RETAKE_ROUND_GOALS[winner];
     g_Wins[0] = g_Wins[1] = g_TSquad = g_RoundNumber = 0;
     arrayset(g_PlayerSquad, 0, sizeof g_PlayerSquad);
+    arrayset(g_StatsPlayer, 0, sizeof g_StatsPlayer);
+    TrieClear(g_StatsIndex);
+    ArrayClear(g_StatsRows);
     g_SwapPending = false;
     g_State = RETAKE_STARTING;
     ApplySettings();
@@ -641,7 +749,9 @@ ReleaseMapTimeLimit()
 
 StopMatch()
 {
+    SaveRetakeStats();
     ClearLoadouts();
+    g_MatchBomb = 0;
     RestoreSettings();
     g_State = RETAKE_CLASSIC;
     g_SwapPending = false;
@@ -871,6 +981,8 @@ StartBombRound()
     set_member(bomb, m_Grenade_pentCurBombTarget, g_TargetEntity[g_RoundBombTarget]);
     set_member_game(m_bBombDropped, false);
     g_BombUntil = get_member(bomb, m_Grenade_flC4Blow);
+    g_MatchBomb = bomb;
+    g_StatsStarted = true;
     g_State = RETAKE_LIVE;
     if (g_BombDropMsg)
     {
@@ -900,6 +1012,8 @@ public BeforeChooseTeam(id, MenuChooseTeam:slot)
     if (!MatchActive() || slot == MenuChoose_Spec || is_user_bot(id))
         return HC_CONTINUE;
 
+    if (!g_PlayerSquad[id])
+        RestoreRetakeSquad(id);
     new MenuChooseTeam:assigned;
     if (g_PlayerSquad[id])
         assigned = g_PlayerSquad[id] - 1 == g_TSquad ? MenuChoose_T : MenuChoose_CT;
@@ -946,6 +1060,9 @@ EquipSide(const players[], count, TeamName:team)
         SetSpawnPosition(id, point);
         g_Attached[id] = true;
         g_PlayerSquad[id] = (team == TEAM_TERRORIST ? g_TSquad : 1 - g_TSquad) + 1;
+        new auth[35];
+        get_user_authid(id, auth, charsmax(auth));
+        TrackRetakePlayer(id, auth);
         rg_remove_all_items(id);
         rg_give_item(id, "weapon_knife");
         if (g_PistolRound)
@@ -1080,6 +1197,7 @@ ShowMatchHud()
 
 FinishMatch(winner)
 {
+    SaveRetakeStats(winner);
     g_State = RETAKE_RESULT;
     g_ResultUntil = get_gametime() + 6.0;
     g_NextMapCheck = g_ResultUntil;
@@ -1145,10 +1263,16 @@ public RestartAfterExtension()
 
 public MapIntermission()
 {
+    SaveRetakeStats();
     g_Intermission = true;
     ClearLoadouts();
     if (Voting())
         CloseVote();
+}
+
+public server_changelevel(map[])
+{
+    SaveRetakeStats();
 }
 
 public AddPoint(id, flags, command)
