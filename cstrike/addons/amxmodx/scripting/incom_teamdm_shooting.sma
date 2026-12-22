@@ -6,6 +6,7 @@
 #include <incom_teamdm_shooting>
 #include <incom_teamdm_layout>
 #include <incom_spawn_points>
+#include <incom_retake>
 
 enum _:Ballot
 {
@@ -1177,13 +1178,25 @@ bool:MeatMatchActive()
 // incom_announcer_busy() hold their sounds until it is over.
 StartMatchAnnouncer()
 {
-    remove_task(TASK_ANNOUNCER);
-    g_AnnouncerUntil = 0.0;
-
     new file[64];
-    if (!BuildAnnouncerFile(file, charsmax(file)) || !file_exists(file))
+    if (BuildAnnouncerFile(file, charsmax(file)))
+        PlayAnnouncerFile(file);
+}
+
+public incom_retake_match_started(goal)
+{
+    new file[64], rounds[12];
+    num_to_str(goal, rounds, charsmax(rounds));
+    AnnouncerFileName(file, charsmax(file), "retake", rounds, "");
+    PlayAnnouncerFile(file);
+}
+
+PlayAnnouncerFile(const file[])
+{
+    if (!file_exists(file))
         return;
 
+    remove_task(TASK_ANNOUNCER);
     new Float:duration = floatclamp(float(file_size(file)) * 8.0 / 48000.0, 1.0, ANNOUNCER_MAX_SECONDS);
 
     // incom_music holds its sounds synchronously before the clip plays.
@@ -1281,6 +1294,16 @@ PrecacheAnnouncerClips()
     static const GOALS_FLAG[4][4] = { "10", "15", "20", "30" };
     static const GOALS_POINTS[3][4] = { "300", "400", "500" };
     static const ARMS_FORMATS[2][6] = { "team", "ffa" };
+
+    if (g_DeMap)
+    {
+        new rounds[12];
+        for (new i; i < sizeof RETAKE_ROUND_GOALS; i++)
+        {
+            num_to_str(RETAKE_ROUND_GOALS[i], rounds, charsmax(rounds));
+            PrecacheAnnouncerClip("retake", rounds, "");
+        }
+    }
 
     // 35hp maps: no final rule suffix at all.
     if (g_AmmoMap && !g_AwpMap)

@@ -4,14 +4,21 @@
 #include <reapi>
 #include <map_manager>
 #include <incom_teamdm_shooting>
+#include <incom_retake>
 
 #define VOTE_MENU "INCOM Retake Vote"
-#define PREFIX "^4[Ретейк]^1"
+#define LOADOUT_MENU "INCOM Retake Loadout"
+#define PREFIX "^4[Перехват]^1"
 
 const MAX_POINTS = 128;
 const MAX_BOMB_TARGETS = 32;
 const MIN_POINTS = 3;
 const HE_RESERVE_TASK = 12400;
+const LOADOUT_CHOICES = 3;
+const Float:LOADOUT_SECONDS = 5.0;
+const BOMB_SPOT_ATTEMPTS = 64;
+const BOMB_PLANTED = 1;
+new const PLANT_SOUND[] = "weapons/c4_plant.wav";
 
 enum _:RetakeState
 {
@@ -21,7 +28,7 @@ enum _:RetakeState
     RETAKE_CLASSIC,
     RETAKE_MEAT,
     RETAKE_STARTING,
-    RETAKE_PLANT,
+    RETAKE_LOADOUT,
     RETAKE_LIVE,
     RETAKE_BETWEEN,
     RETAKE_RESULT
@@ -42,8 +49,7 @@ enum _:SpawnPoint
     Float:POINT_ANGLES[3]
 };
 
-new const GOALS[] = {10, 15, 20};
-new const DE_MODE_NAMES[][] = {"Обычная игра", "Ретейк", "Мясорубка"};
+new const DE_MODE_NAMES[][] = {"Обычная игра", "Перехват", "Мясорубка"};
 new const ROUND_CVARS[][] =
 {
     "mp_freezetime", "mp_buytime", "mp_autoteambalance", "mp_limitteams",
@@ -51,16 +57,21 @@ new const ROUND_CVARS[][] =
     "mp_plant_c4_anywhere", "mp_give_player_c4"
 };
 new const ROUND_VALUES[][] = {"0", "0", "0", "0", "0", "0", "0", "35", "0", "0"};
-new const T_PISTOLS[][] = {"weapon_glock18", "weapon_deagle", "weapon_glock18"};
-new const CT_PISTOLS[][] = {"weapon_usp", "weapon_deagle", "weapon_usp"};
-new const T_PRIMARY[][] = {"weapon_ak47", "", "weapon_awp"};
-new const CT_PRIMARY[][] = {"weapon_m4a1", "", "weapon_awp"};
+new const LOADOUT_WEAPONS[][] =
+{
+    "weapon_m4a1", "weapon_ak47", "weapon_awp", "weapon_scout",
+    "weapon_galil", "weapon_famas", "weapon_ump45", "weapon_mp5navy"
+};
+new const LOADOUT_LABELS[][] = {"M4A1", "AK-47", "AWP", "Scout", "Galil", "FAMAS", "UMP45", "MP5"};
 
-new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_Hud, g_ResultForward;
-new g_PlantSeconds, g_VoteSeconds, g_VoteDelay, g_MinPlayers, g_C4Seconds, g_TeamDM;
+new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_Hud, g_ResultForward, g_StartedForward;
+new g_VoteSeconds, g_VoteDelay, g_MinPlayers, g_C4Seconds, g_TeamDM, g_PistolInterval, g_BombDropMsg;
 new g_VoteMenu, g_Ballots[MAX_PLAYERS + 1], g_LastVoteSecond, Float:g_VoteReadyAt, Float:g_VoteUntil;
+new g_LoadoutMenu, g_LoadoutOffers[MAX_PLAYERS + 1][LOADOUT_CHOICES];
+new bool:g_LoadoutPending[MAX_PLAYERS + 1], bool:g_PistolRound;
+new Float:g_LoadoutUntil;
 new g_ModeMask, g_ModeChoices[sizeof DE_MODE_NAMES], g_ModeChoiceCount;
-new Float:g_PlantUntil, Float:g_BombUntil, Float:g_ResultUntil, Float:g_NextMapCheck;
+new Float:g_BombUntil, Float:g_ResultUntil, Float:g_NextMapCheck;
 new bool:g_MapEligible, bool:g_Intermission, bool:g_SwapPending, bool:g_SettingsSaved;
 new bool:g_Show[MAX_PLAYERS + 1], bool:g_HEQueued[MAX_PLAYERS + 1];
 new bool:g_Attached[MAX_PLAYERS + 1], bool:g_Restarting, g_SpawnBeam;
@@ -70,7 +81,9 @@ new bool:g_MapLimitHeld;
 new g_ChangedCvars[sizeof ROUND_CVARS], g_PreviousValues[sizeof ROUND_CVARS][24];
 new g_Points[MAX_POINTS][SpawnPoint], g_PointCount;
 new g_BombTargetCount, g_SiteTarget[2], g_RoundBombTarget;
+new g_TargetEntity[MAX_BOMB_TARGETS], bool:g_TargetIsBrush[MAX_BOMB_TARGETS], bool:g_SitePlantable[2];
 new Float:g_TargetMin[MAX_BOMB_TARGETS][3], Float:g_TargetMax[MAX_BOMB_TARGETS][3];
+new Float:g_RoundBombOrigin[3];
 new g_Map[64], g_Directory[144], g_File[224], g_NextMap[64];
 
 public plugin_natives()
@@ -98,7 +111,10 @@ public plugin_precache()
     get_mapname(g_Map, charsmax(g_Map));
     g_MapEligible = equali(g_Map, "de_", 3) != 0;
     if (g_MapEligible)
+    {
         g_SpawnBeam = precache_model("sprites/laserbeam.spr");
+        precache_sound(PLANT_SOUND);
+    }
 }
 
 public plugin_init()
@@ -107,27 +123,30 @@ public plugin_init()
     if (!g_MapEligible)
         return;
 
-    g_PlantSeconds = register_cvar("incom_retake_plant_seconds", "10");
     g_C4Seconds = register_cvar("incom_retake_c4_seconds", "35");
+    g_PistolInterval = register_cvar("incom_retake_pistol_interval", "5");
     g_MinPlayers = register_cvar("incom_retake_min_players", "2");
     g_VoteDelay = register_cvar("incom_retake_vote_delay", "30");
     g_VoteSeconds = register_cvar("incom_retake_vote_seconds", "10");
     g_Hud = CreateHudSyncObj();
+    g_BombDropMsg = get_user_msgid("BombDrop");
     g_ResultForward = CreateMultiForward("incom_retake_match_won", ET_IGNORE);
+    g_StartedForward = CreateMultiForward("incom_retake_match_started", ET_IGNORE, FP_CELL);
 
     g_VoteMenu = register_menuid(VOTE_MENU);
     register_menucmd(g_VoteMenu, (1 << 0) | (1 << 1) | (1 << 2), "VoteHandler");
+    g_LoadoutMenu = register_menuid(LOADOUT_MENU);
+    register_menucmd(g_LoadoutMenu, (1 << LOADOUT_CHOICES) - 1, "ChooseLoadout");
     register_concmd("amx_retake_spawn_add", "AddPoint", ADMIN_CFG, "<A|B> <T|CT>");
     register_concmd("amx_retake_spawn_remove", "RemovePoint", ADMIN_CFG, "<номер>");
     register_concmd("amx_retake_spawn_show", "TogglePoints", ADMIN_CFG, "- показать или скрыть точки");
 
     RegisterHookChain(RG_CSGameRules_RestartRound, "BeforeRestart");
     RegisterHookChain(RG_CSGameRules_RestartRound, "AfterRestart", true);
-    RegisterHookChain(RG_CSGameRules_OnRoundFreezeEnd, "BeginPlantWindow", true);
+    RegisterHookChain(RG_CSGameRules_OnRoundFreezeEnd, "BeginRoundPreparation", true);
     RegisterHookChain(RG_CBasePlayer_RoundRespawn, "BeforeRespawn");
     RegisterHookChain(RG_HandleMenu_ChooseTeam, "BeforeChooseTeam");
     RegisterHookChain(RG_RoundEnd, "AfterRoundEnd", true);
-    RegisterHookChain(RG_PlantBomb, "AfterPlant", true);
     RegisterHookChain(RG_ThrowHeGrenade, "AfterThrowHE", true);
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "BeforeDamage");
     register_event("30", "MapIntermission", "a");
@@ -158,13 +177,17 @@ public plugin_end()
 {
     RestoreSettings();
     if (g_MapEligible)
+    {
         DestroyForward(g_ResultForward);
+        DestroyForward(g_StartedForward);
+    }
 }
 
 public client_disconnected(id)
 {
     g_Ballots[id] = 0;
     g_PlayerSquad[id] = 0;
+    g_LoadoutPending[id] = false;
     g_Show[id] = g_HEQueued[id] = g_Attached[id] = false;
     remove_task(HE_RESERVE_TASK + id);
 }
@@ -207,7 +230,7 @@ bool:SiteReady(site, required)
 
 SiteCapacity(site)
 {
-    if (g_SiteTarget[site] < 0 || g_SiteTarget[site] == g_SiteTarget[1 - site])
+    if (!g_SitePlantable[site] || g_SiteTarget[site] == g_SiteTarget[1 - site])
         return 0;
     new counts[3];
     for (new i; i < g_PointCount; i++)
@@ -221,6 +244,8 @@ ReadBombTargets(const classname[], bool:brush)
     new ent;
     while (g_BombTargetCount < MAX_BOMB_TARGETS && (ent = engfunc(EngFunc_FindEntityByString, ent, "classname", classname)) > 0)
     {
+        g_TargetEntity[g_BombTargetCount] = ent;
+        g_TargetIsBrush[g_BombTargetCount] = brush;
         if (brush)
         {
             get_entvar(ent, var_absmin, g_TargetMin[g_BombTargetCount]);
@@ -238,6 +263,7 @@ ReadBombTargets(const classname[], bool:brush)
 UpdateSiteTargets()
 {
     arrayset(g_SiteTarget, -1, sizeof g_SiteTarget);
+    arrayset(g_SitePlantable, false, sizeof g_SitePlantable);
     for (new site; site < 2; site++)
     {
         new Float:center[3], total;
@@ -253,6 +279,11 @@ UpdateSiteTargets()
         for (new axis; axis < 3; axis++)
             center[axis] /= float(total);
         g_SiteTarget[site] = ClosestBombTarget(center);
+        if (g_SiteTarget[site] >= 0)
+        {
+            new Float:origin[3];
+            g_SitePlantable[site] = FindBombSpot(g_SiteTarget[site], origin);
+        }
     }
 }
 
@@ -275,6 +306,52 @@ ClosestBombTarget(const Float:origin[3])
         }
     }
     return target;
+}
+
+bool:FindBombSpot(target, Float:origin[3], bool:avoidPlayers = false)
+{
+    new Float:from[3], Float:to[3], Float:spot[3], Float:normal[3], Float:head[3], Float:fraction;
+    new bool:brush = g_TargetIsBrush[target], bool:found;
+    new trace = create_tr2();
+    for (new attempt; attempt < BOMB_SPOT_ATTEMPTS; attempt++)
+    {
+        for (new axis; axis < 2; axis++)
+        {
+            new Float:margin = brush ? 0.0 : 128.0;
+            from[axis] = to[axis] = random_float(g_TargetMin[target][axis] - margin, g_TargetMax[target][axis] + margin);
+        }
+        from[2] = g_TargetMax[target][2] + (brush ? -2.0 : 96.0);
+        if (brush && attempt % 2)
+            from[2] = (g_TargetMax[target][2] + g_TargetMin[target][2]) * 0.5;
+        to[2] = g_TargetMin[target][2] - (brush ? 8.0 : 96.0);
+        engfunc(EngFunc_TraceLine, from, to, IGNORE_MONSTERS, 0, trace);
+        get_tr2(trace, TR_flFraction, fraction);
+        if (fraction >= 1.0 || get_tr2(trace, TR_StartSolid))
+            continue;
+        get_tr2(trace, TR_vecPlaneNormal, normal);
+        if (normal[2] < 0.7)
+            continue;
+        get_tr2(trace, TR_vecEndPos, spot);
+        spot[2] += 2.0;
+        head[0] = spot[0];
+        head[1] = spot[1];
+        head[2] = spot[2] + 20.0;
+        if (brush)
+        {
+            engfunc(EngFunc_TraceModel, spot, spot, HULL_POINT, g_TargetEntity[target], trace);
+            if (!get_tr2(trace, TR_StartSolid) && !get_tr2(trace, TR_AllSolid))
+                continue;
+        }
+        engfunc(EngFunc_TraceHull, head, head, avoidPlayers ? DONT_IGNORE_MONSTERS : IGNORE_MONSTERS, HULL_HEAD, 0, trace);
+        if (get_tr2(trace, TR_StartSolid) || get_tr2(trace, TR_AllSolid))
+            continue;
+        for (new axis; axis < 3; axis++)
+            origin[axis] = spot[axis];
+        found = true;
+        break;
+    }
+    free_tr2(trace);
+    return found;
 }
 
 AvailableModes()
@@ -343,12 +420,14 @@ public UpdateRetake()
         AdvanceAfterResult(now);
     else if (MatchActive() && TeamDMEnabled())
         StopMatch();
-    else if (g_State == RETAKE_PLANT || g_State == RETAKE_LIVE || g_State == RETAKE_BETWEEN)
+    else if (g_State == RETAKE_LOADOUT)
     {
-        if (g_State == RETAKE_PLANT && now >= g_PlantUntil)
-            PlantExpired();
+        if (now >= g_LoadoutUntil || !HasPendingLoadouts())
+            FinishLoadouts();
         ShowMatchHud();
     }
+    else if (g_State == RETAKE_LIVE || g_State == RETAKE_BETWEEN)
+        ShowMatchHud();
 }
 
 OpenVote(nextStage, modes = 0)
@@ -412,9 +491,10 @@ DrawVote()
     else
     {
         slots = (1 << 0) | (1 << 1) | (1 << 2);
-        len = formatex(body, charsmax(body), "\yРетейк \w| Победных раундов \r[%d с]^n", left);
-        for (new i; i < sizeof GOALS; i++)
-            len += formatex(body[len], charsmax(body) - len, "^n\w%d. %d \y%d%%", i + 1, GOALS[i], votes[i + 1] * 100 / total);
+        len = formatex(body, charsmax(body), "\yПерехват \w| Победных раундов \r[%d с]^n", left);
+        for (new i; i < sizeof RETAKE_ROUND_GOALS; i++)
+            len += formatex(body[len], charsmax(body) - len, "^n\w%d. %d \y%d%%",
+                i + 1, RETAKE_ROUND_GOALS[i], votes[i + 1] * 100 / total);
     }
     for (new id = 1; id <= MaxClients; id++)
     {
@@ -440,7 +520,7 @@ public VoteHandler(id, key)
         DrawVote();
         return PLUGIN_HANDLED;
     }
-    if (key >= 0 && key < (g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof GOALS))
+    if (key >= 0 && key < (g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof RETAKE_ROUND_GOALS))
     {
         g_Ballots[id] = key + 1;
         if (AllVoted())
@@ -477,7 +557,7 @@ FinishVote()
     new votes[4];
     GetVotes(votes);
     CloseVote();
-    new winner, count = g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof GOALS;
+    new winner, count = g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof RETAKE_ROUND_GOALS;
     for (new i = 1; i < count; i++)
         if (votes[i + 1] > votes[winner + 1])
             winner = i;
@@ -498,7 +578,7 @@ FinishVote()
         return;
     }
 
-    g_Goal = GOALS[winner];
+    g_Goal = RETAKE_ROUND_GOALS[winner];
     g_Wins[0] = g_Wins[1] = g_TSquad = g_RoundNumber = 0;
     arrayset(g_PlayerSquad, 0, sizeof g_PlayerSquad);
     g_SwapPending = false;
@@ -560,6 +640,7 @@ ReleaseMapTimeLimit()
 
 StopMatch()
 {
+    ClearLoadouts();
     RestoreSettings();
     g_State = RETAKE_CLASSIC;
     g_SwapPending = false;
@@ -577,6 +658,7 @@ public BeforeRestart()
     if (g_State == RETAKE_RESULT)
         return HC_SUPERCEDE;
 
+    ClearLoadouts();
     new counts[3], humans[3], available[2], sites;
     CountSides(counts);
     CountSides(humans, true);
@@ -585,12 +667,13 @@ public BeforeRestart()
         if (SiteReady(site, required))
             available[sites++] = site;
 
-    if (!sites || !humans[_:TEAM_TERRORIST] || !humans[_:TEAM_CT] || TeamDMEnabled())
+    if (!sites || !humans[_:TEAM_TERRORIST] || !humans[_:TEAM_CT] || TeamDMEnabled()
+        || !ChooseRoundBombSpot(available, sites))
     {
         StopMatch();
         g_State = RETAKE_WAITING;
         g_VoteReadyAt = 0.0;
-        client_print_color(0, print_team_default, "%s Матч остановлен. Нужны игроки с обеих сторон и свободные точки.", PREFIX);
+        client_print_color(0, print_team_default, "%s Матч остановлен. Нужны обе команды, свободные спауны и место для C4.", PREFIX);
         return HC_CONTINUE;
     }
 
@@ -601,8 +684,6 @@ public BeforeRestart()
         g_SwapPending = false;
     }
 
-    g_Site = available[random(sites)];
-    g_RoundBombTarget = g_SiteTarget[g_Site];
     g_Restarting = true;
     for (new id = 1; id <= MaxClients; id++)
     {
@@ -612,6 +693,22 @@ public BeforeRestart()
             set_member(id, m_bNotKilled, false);
     }
     return HC_CONTINUE;
+}
+
+bool:ChooseRoundBombSpot(const sites[], count)
+{
+    new first = random(count);
+    for (new i; i < count; i++)
+    {
+        new site = sites[(first + i) % count], target = g_SiteTarget[site];
+        if (FindBombSpot(target, g_RoundBombOrigin))
+        {
+            g_Site = site;
+            g_RoundBombTarget = target;
+            return true;
+        }
+    }
+    return false;
 }
 
 public AfterRestart()
@@ -638,29 +735,158 @@ public AfterRestart()
         return;
     }
 
+    g_RoundNumber++;
+    new interval = get_pcvar_num(g_PistolInterval);
+    g_PistolRound = interval > 0 && g_RoundNumber % interval == 0;
+
     EquipSide(tPlayers, tCount, TEAM_TERRORIST);
     EquipSide(ctPlayers, ctCount, TEAM_CT);
 
-    new candidates[MAX_PLAYERS], count;
-    for (new i; i < tCount; i++)
-        if (!is_user_bot(tPlayers[i]))
-            candidates[count++] = tPlayers[i];
-    new bomber = count ? candidates[random(count)] : tPlayers[random(tCount)];
-    rg_give_item(bomber, "weapon_c4");
-
     g_State = RETAKE_STARTING;
-    g_RoundNumber++;
     UpdateScoreboard();
-    set_dhudmessage(235, 231, 210, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.5, 0.0, 0.0);
-    show_dhudmessage(bomber, "Установите C4 на пленте %c", 'A' + g_Site);
 }
 
-public BeginPlantWindow()
+public BeginRoundPreparation()
 {
     if (g_State != RETAKE_STARTING)
         return;
-    g_State = RETAKE_PLANT;
-    g_PlantUntil = get_gametime() + float(clamp(get_pcvar_num(g_PlantSeconds), 3, 60));
+    if (g_PistolRound)
+    {
+        StartBombRound();
+        return;
+    }
+
+    g_State = RETAKE_LOADOUT;
+    g_LoadoutUntil = get_gametime() + LOADOUT_SECONDS;
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_Attached[id] && is_user_alive(id) && IsPlaying(id))
+        {
+            DrawLoadoutOffer(id);
+            if (is_user_bot(id))
+                GiveLoadout(id, 0);
+        }
+    if (!HasPendingLoadouts())
+        StartBombRound();
+}
+
+DrawLoadoutOffer(id)
+{
+    new pool[sizeof LOADOUT_WEAPONS];
+    for (new i; i < sizeof pool; i++)
+        pool[i] = i;
+    for (new i; i < LOADOUT_CHOICES; i++)
+    {
+        new index = random_num(i, sizeof pool - 1);
+        g_LoadoutOffers[id][i] = pool[index];
+        pool[index] = pool[i];
+    }
+
+    g_LoadoutPending[id] = true;
+    if (!is_user_bot(id))
+    {
+        new menu[256], len = formatex(menu, charsmax(menu), "\yПерехват \w| Выбери комплект за 5 секунд^n");
+        for (new i; i < LOADOUT_CHOICES; i++)
+            len += formatex(menu[len], charsmax(menu) - len, "^n\w%d. %s + Deagle",
+                i + 1, LOADOUT_LABELS[g_LoadoutOffers[id][i]]);
+        show_menu(id, (1 << LOADOUT_CHOICES) - 1, menu, floatround(LOADOUT_SECONDS), LOADOUT_MENU);
+    }
+}
+
+public ChooseLoadout(id, key)
+{
+    if (g_State == RETAKE_LOADOUT && g_LoadoutPending[id] && IsPlaying(id, true)
+        && is_user_alive(id) && 0 <= key < LOADOUT_CHOICES && get_gametime() < g_LoadoutUntil)
+    {
+        GiveLoadout(id, key);
+        if (!HasPendingLoadouts())
+            StartBombRound();
+    }
+    return PLUGIN_HANDLED;
+}
+
+bool:HasPendingLoadouts()
+{
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_LoadoutPending[id] && IsPlaying(id, true) && is_user_alive(id))
+            return true;
+    return false;
+}
+
+GiveLoadout(id, choice)
+{
+    GiveWeapon(id, LOADOUT_WEAPONS[g_LoadoutOffers[id][choice]]);
+    GiveWeapon(id, "weapon_deagle");
+    CloseLoadout(id);
+}
+
+CloseLoadout(id)
+{
+    if (!g_LoadoutPending[id])
+        return;
+    g_LoadoutPending[id] = false;
+    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+        return;
+    new menu, keys;
+    get_user_menu(id, menu, keys);
+    if (menu == g_LoadoutMenu)
+        show_menu(id, 0, "^n", 1);
+}
+
+ClearLoadouts()
+{
+    for (new id = 1; id <= MaxClients; id++)
+        CloseLoadout(id);
+}
+
+FinishLoadouts()
+{
+    for (new id = 1; id <= MaxClients; id++)
+        if (g_LoadoutPending[id])
+        {
+            if (IsPlaying(id, true) && is_user_alive(id))
+                GiveLoadout(id, 0);
+            else
+                CloseLoadout(id);
+        }
+    StartBombRound();
+}
+
+StartBombRound()
+{
+    ClearLoadouts();
+    new Float:angles[3];
+    angles[1] = random_float(0.0, 360.0);
+    // Round restart can restore breakable props inside the bombsite.
+    new bomb;
+    if (FindBombSpot(g_RoundBombTarget, g_RoundBombOrigin, true))
+        bomb = rg_plant_bomb(0, g_RoundBombOrigin, angles);
+    if (bomb <= 0)
+    {
+        log_amx("Could not plant C4 on %s, site %c.", g_Map, 'A' + g_Site);
+        StopMatch();
+        rg_round_end(3.0, WINSTATUS_DRAW, ROUND_END_DRAW, .trigger = true);
+        return;
+    }
+    set_member(bomb, m_Grenade_pentCurBombTarget, g_TargetEntity[g_RoundBombTarget]);
+    set_member_game(m_bBombDropped, false);
+    g_BombUntil = get_member(bomb, m_Grenade_flC4Blow);
+    g_State = RETAKE_LIVE;
+    if (g_BombDropMsg)
+    {
+        message_begin(MSG_ALL, g_BombDropMsg);
+        for (new axis; axis < 3; axis++)
+            engfunc(EngFunc_WriteCoord, g_RoundBombOrigin[axis]);
+        write_byte(BOMB_PLANTED);
+        message_end();
+    }
+    engfunc(EngFunc_EmitSound, bomb, CHAN_WEAPON, PLANT_SOUND, VOL_NORM, ATTN_NORM, 0, PITCH_NORM);
+    set_dhudmessage(235, 231, 210, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.5, 0.0, 0.0);
+    show_dhudmessage(0, "C4 установлена на точке %c", 'A' + g_Site);
+    if (g_RoundNumber == 1)
+    {
+        new ignored;
+        ExecuteForward(g_StartedForward, ignored, g_Goal);
+    }
 }
 
 public BeforeRespawn(id)
@@ -707,7 +933,7 @@ public BeforeChooseTeam(id, MenuChooseTeam:slot)
 
 EquipSide(const players[], count, TeamName:team)
 {
-    new indices[MAX_POINTS], size, slot = g_RoundNumber % sizeof T_PRIMARY;
+    new indices[MAX_POINTS], size;
     for (new i; i < g_PointCount; i++)
         if (g_Points[i][POINT_TEAM] == _:team && g_Points[i][POINT_SITE] == g_Site)
             indices[size++] = i;
@@ -721,18 +947,10 @@ EquipSide(const players[], count, TeamName:team)
         g_PlayerSquad[id] = (team == TEAM_TERRORIST ? g_TSquad : 1 - g_TSquad) + 1;
         rg_remove_all_items(id);
         rg_give_item(id, "weapon_knife");
-        if (team == TEAM_TERRORIST)
-        {
-            GiveWeapon(id, T_PISTOLS[slot]);
-            GiveWeapon(id, T_PRIMARY[slot]);
-        }
-        else
-        {
-            GiveWeapon(id, CT_PISTOLS[slot]);
-            GiveWeapon(id, CT_PRIMARY[slot]);
-        }
+        if (g_PistolRound)
+            GiveWeapon(id, team == TEAM_CT ? "weapon_usp" : "weapon_glock18");
         rg_give_defusekit(id, team == TEAM_CT);
-        rg_set_user_armor(id, 100, ARMOR_VESTHELM);
+        rg_set_user_armor(id, g_PistolRound ? 0 : 100, g_PistolRound ? ARMOR_NONE : ARMOR_VESTHELM);
     }
 
     GiveGrenade(players[random(count)], "weapon_flashbang", WEAPON_FLASHBANG);
@@ -796,7 +1014,7 @@ public PlayerCommand(id, command, seed)
     if (!is_user_alive(id))
         return FMRES_IGNORED;
 
-    if (g_State == RETAKE_RESULT || (g_State == RETAKE_PLANT && get_member(id, m_iTeam) == TEAM_CT))
+    if (g_State == RETAKE_RESULT || g_State == RETAKE_STARTING || g_State == RETAKE_LOADOUT)
     {
         set_uc(command, UC_ForwardMove, 0.0);
         set_uc(command, UC_SideMove, 0.0);
@@ -808,58 +1026,24 @@ public PlayerCommand(id, command, seed)
         return FMRES_HANDLED;
     }
 
-    if (g_State == RETAKE_PLANT)
-    {
-        // Let C4 use the original planting animation and bomb-zone checks.
-        new weapon = get_member(id, m_pActiveItem);
-        new Float:origin[3];
-        get_entvar(id, var_origin, origin);
-        if (weapon <= 0 || get_member(weapon, m_iId) != WEAPON_C4 || get_gametime() >= g_PlantUntil
-            || ClosestBombTarget(origin) != g_RoundBombTarget)
-        {
-            set_uc(command, UC_Buttons, get_uc(command, UC_Buttons) & ~(IN_ATTACK | IN_ATTACK2));
-            return FMRES_HANDLED;
-        }
-    }
     return FMRES_IGNORED;
 }
 
 public BeforeDamage()
 {
-    if (g_State != RETAKE_RESULT && g_State != RETAKE_PLANT)
+    if (g_State != RETAKE_RESULT && g_State != RETAKE_STARTING && g_State != RETAKE_LOADOUT)
         return HC_CONTINUE;
     SetHookChainReturn(ATYPE_INTEGER, 0);
     return HC_SUPERCEDE;
 }
 
-public AfterPlant(id, Float:origin[3], Float:velocity[3])
-{
-    if (g_State != RETAKE_PLANT)
-        return;
-    new bomb = GetHookChainReturn(ATYPE_INTEGER);
-    if (bomb <= 0)
-        return;
-    if (get_gametime() >= g_PlantUntil)
-        PlantExpired();
-    else
-    {
-        g_BombUntil = get_member(bomb, m_Grenade_flC4Blow);
-        g_State = RETAKE_LIVE;
-    }
-}
-
-PlantExpired()
-{
-    if (rg_round_end(3.0, WINSTATUS_CTS, ROUND_TARGET_SAVED, .trigger = true))
-        client_print_color(0, print_team_default, "%s Время на установку C4 истекло. Раунд за CT.", PREFIX);
-}
-
 public AfterRoundEnd(WinStatus:status, ScenarioEventEndRound:event, Float:delay)
 {
-    if ((g_State != RETAKE_PLANT && g_State != RETAKE_LIVE)
+    if (g_State < RETAKE_STARTING || g_State > RETAKE_LIVE
         || event <= ROUND_NONE || event >= ROUND_GAME_COMMENCE || !GetHookChainReturn(ATYPE_BOOL))
         return;
 
+    ClearLoadouts();
     g_State = RETAKE_BETWEEN;
     g_SwapPending = true;
     if (status != WINSTATUS_CTS && status != WINSTATUS_TERRORISTS)
@@ -880,16 +1064,16 @@ UpdateScoreboard()
 ShowMatchHud()
 {
     new status[90];
-    if (g_State == RETAKE_PLANT)
-        formatex(status, charsmax(status), "Установка %d с", max(0, floatround(g_PlantUntil - get_gametime(), floatround_ceil)));
+    if (g_State == RETAKE_LOADOUT)
+        formatex(status, charsmax(status), "Выбор оружия %d с", max(0, floatround(g_LoadoutUntil - get_gametime(), floatround_ceil)));
     else if (g_State == RETAKE_LIVE)
         formatex(status, charsmax(status), "C4 %d с", max(0, floatround(g_BombUntil - get_gametime(), floatround_ceil)));
     else
         copy(status, charsmax(status), "Раунд завершён");
 
     set_hudmessage(235, 231, 210, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.3, 0.0, 0.0);
-    ShowSyncHudMsg(0, g_Hud, "Ретейк | Плент %c | %s^nСостав 1 (%s)  %d:%d  Состав 2 (%s) | До %d",
-        'A' + g_Site, status, g_TSquad == 0 ? "T" : "CT", g_Wins[0], g_Wins[1],
+    ShowSyncHudMsg(0, g_Hud, "Перехват%s | Плент %c | %s^nСостав 1 (%s)  %d:%d  Состав 2 (%s) | До %d",
+        g_PistolRound ? " • Пистолетный раунд" : "", 'A' + g_Site, status, g_TSquad == 0 ? "T" : "CT", g_Wins[0], g_Wins[1],
         g_TSquad == 0 ? "CT" : "T", g_Goal);
 }
 
@@ -908,11 +1092,11 @@ FinishMatch(winner)
 
     new motd[624];
     formatex(motd, charsmax(motd),
-        "<meta charset=utf-8><body bgcolor=#10182b text=#e8f2ff style=^"text-align:center;font-family:Verdana^"><p>РЕТЕЙК</p><h1 style=^"color:#ffd55d^">Состав %d победил</h1><h2>%d : %d</h2><p>Состав 1 — Состав 2</p><p>Победители играли за %s в последнем раунде.</p></body>",
+        "<meta charset=utf-8><body bgcolor=#10182b text=#e8f2ff style=^"text-align:center;font-family:Verdana^"><p>ПЕРЕХВАТ</p><h1 style=^"color:#ffd55d^">Состав %d победил</h1><h2>%d : %d</h2><p>Состав 1 — Состав 2</p><p>Победители играли за %s в последнем раунде.</p></body>",
         winner + 1, g_Wins[0], g_Wins[1], winner == g_TSquad ? "T" : "CT");
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            show_motd(id, motd, "Итоги ретейка");
+            show_motd(id, motd, "Итоги «Перехвата»");
 }
 
 AdvanceAfterResult(Float:now)
@@ -961,6 +1145,7 @@ public RestartAfterExtension()
 public MapIntermission()
 {
     g_Intermission = true;
+    ClearLoadouts();
     if (Voting())
         CloseVote();
 }
@@ -971,7 +1156,7 @@ public AddPoint(id, flags, command)
         return PLUGIN_HANDLED;
     if (!is_user_alive(id) || !(get_entvar(id, var_flags) & FL_ONGROUND) || (get_entvar(id, var_flags) & FL_DUCKING))
     {
-        console_print(id, "[Ретейк] Встаньте на пол в полный рост.");
+        console_print(id, "[Перехват] Встаньте на пол в полный рост.");
         return PLUGIN_HANDLED;
     }
 
@@ -985,7 +1170,7 @@ public AddPoint(id, flags, command)
     }
     if (g_PointCount >= MAX_POINTS)
     {
-        console_print(id, "[Ретейк] Лимит точек на карте: %d.", MAX_POINTS);
+        console_print(id, "[Перехват] Лимит точек на карте: %d.", MAX_POINTS);
         return PLUGIN_HANDLED;
     }
 
@@ -994,7 +1179,7 @@ public AddPoint(id, flags, command)
     for (new i; i < g_PointCount; i++)
         if (g_Points[i][POINT_SITE] == point[POINT_SITE] && PointsOverlap(g_Points[i], point))
         {
-            console_print(id, "[Ретейк] Слишком близко к точке #%d.", i + 1);
+            console_print(id, "[Перехват] Слишком близко к точке #%d.", i + 1);
             return PLUGIN_HANDLED;
         }
 
@@ -1002,11 +1187,11 @@ public AddPoint(id, flags, command)
     if (!SavePoints())
     {
         g_PointCount--;
-        console_print(id, "[Ретейк] Не удалось сохранить точку.");
+        console_print(id, "[Перехват] Не удалось сохранить точку.");
         return PLUGIN_HANDLED;
     }
     UpdateSiteTargets();
-    console_print(id, "[Ретейк] Точка #%d добавлена. Плент %c, сторона %s.",
+    console_print(id, "[Перехват] Точка #%d добавлена. Плент %c, сторона %s.",
         g_PointCount, 'A' + point[POINT_SITE], teamText);
     return PLUGIN_HANDLED;
 }
@@ -1020,7 +1205,7 @@ public RemovePoint(id, flags, command)
     new index = str_to_num(value) - 1;
     if (index < 0 || index >= g_PointCount || !is_str_num(value))
     {
-        console_print(id, "[Ретейк] Такой точки нет. Номера показывает amx_retake_spawn_show.");
+        console_print(id, "[Перехват] Такой точки нет. Номера показывает amx_retake_spawn_show.");
         return PLUGIN_HANDLED;
     }
 
@@ -1034,11 +1219,11 @@ public RemovePoint(id, flags, command)
             g_Points[i] = g_Points[i - 1];
         g_Points[index] = point;
         g_PointCount++;
-        console_print(id, "[Ретейк] Не удалось сохранить список.");
+        console_print(id, "[Перехват] Не удалось сохранить список.");
         return PLUGIN_HANDLED;
     }
     UpdateSiteTargets();
-    console_print(id, "[Ретейк] Точка #%d удалена.", index + 1);
+    console_print(id, "[Перехват] Точка #%d удалена.", index + 1);
     return PLUGIN_HANDLED;
 }
 
@@ -1175,7 +1360,7 @@ bool:SavePoints()
     if (!file)
         return false;
 
-    fprintf(file, "; Точки ретейка. Плент T|CT x y z наклон поворот^n");
+    fprintf(file, "; Точки «Перехвата». Плент T|CT x y z наклон поворот^n");
     for (new i; i < g_PointCount; i++)
         fprintf(file, "%c %s %.3f %.3f %.3f %.3f %.3f^n", 'A' + g_Points[i][POINT_SITE],
             g_Points[i][POINT_TEAM] == _:TEAM_TERRORIST ? "T" : "CT",
