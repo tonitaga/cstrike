@@ -54,9 +54,9 @@ new const ROUND_CVARS[][] =
 {
     "mp_freezetime", "mp_buytime", "mp_autoteambalance", "mp_limitteams",
     "mp_roundrespawn_time", "mp_maxrounds", "mp_winlimit", "mp_c4timer",
-    "mp_plant_c4_anywhere", "mp_give_player_c4"
+    "mp_plant_c4_anywhere", "mp_give_player_c4", "mp_roundtime"
 };
-new const ROUND_VALUES[][] = {"0", "0", "0", "0", "0", "0", "0", "35", "0", "0"};
+new const ROUND_VALUES[][] = {"0", "0", "0", "0", "0", "0", "0", "35", "0", "0", "0"};
 new const LOADOUT_WEAPONS[][] =
 {
     "weapon_m4a1", "weapon_ak47", "weapon_awp", "weapon_scout",
@@ -169,7 +169,8 @@ public plugin_cfg()
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_retake.cfg^"");
     server_exec();
     ReadBombTargets("func_bomb_target", true);
-    ReadBombTargets("info_bomb_target", false);
+    if (!g_BombTargetCount)
+        ReadBombTargets("info_bomb_target", false);
     UpdateSiteTargets();
 }
 
