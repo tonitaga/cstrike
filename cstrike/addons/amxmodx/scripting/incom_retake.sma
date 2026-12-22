@@ -135,7 +135,7 @@ public plugin_init()
 
     g_C4Seconds = register_cvar("incom_retake_c4_seconds", "35");
     g_PistolInterval = register_cvar("incom_retake_pistol_interval", "5");
-    g_MinPlayers = register_cvar("incom_retake_min_players", "2");
+    g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("incom_retake_vote_delay", "30");
     g_VoteSeconds = register_cvar("incom_retake_vote_seconds", "10");
     g_Hud = CreateHudSyncObj();
@@ -162,6 +162,7 @@ public plugin_init()
     RegisterHookChain(RG_RoundEnd, "AfterRoundEnd", true);
     RegisterHookChain(RG_CSGameRules_PlayerKilled, "OnKill");
     RegisterHookChain(RG_CGrenade_DefuseBombEnd, "OnBombDefused");
+    RegisterHookChain(RG_CGrenade_ExplodeBomb, "AfterBombExplosion", true);
     RegisterHookChain(RG_ThrowHeGrenade, "AfterThrowHE", true);
     RegisterHookChain(RG_CBasePlayer_TakeDamage, "BeforeDamage");
     register_event("30", "MapIntermission", "a");
@@ -298,6 +299,16 @@ public OnBombDefused(bomb, id, bool:defused)
         IncrementRetakeStat(id, RETAKE_STATS_DEFUSES);
 }
 
+public AfterBombExplosion(bomb, trace, damageType)
+{
+    if (bomb != g_MatchBomb)
+        return;
+
+    new target = g_TargetEntity[g_RoundBombTarget];
+    if (pev_valid(target) == 2 && pev_valid(bomb) == 2)
+        dllfunc(DLLFunc_Use, target, bomb);
+}
+
 bool:MatchActive()
 {
     return g_State >= RETAKE_STARTING;
@@ -315,7 +326,8 @@ bool:TeamDMEnabled()
 
 bool:IsPlaying(id, bool:humansOnly = false)
 {
-    if (!is_user_connected(id) || is_user_hltv(id) || (humansOnly && is_user_bot(id)))
+    if (!is_user_connected(id) || is_user_hltv(id)
+        || (humansOnly && (is_user_bot(id) || get_member(id, m_iJoiningState) != JOINED)))
         return false;
     new TeamName:team = get_member(id, m_iTeam);
     return team == TEAM_TERRORIST || team == TEAM_CT;
@@ -467,7 +479,7 @@ AvailableModes()
 
     new counts[3];
     CountSides(counts, true);
-    if (counts[_:TEAM_TERRORIST] + counts[_:TEAM_CT] < clamp(get_pcvar_num(g_MinPlayers), 2, MaxClients))
+    if (counts[_:TEAM_TERRORIST] + counts[_:TEAM_CT] < clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients))
         return 0;
 
     new modes;
@@ -980,7 +992,8 @@ StartBombRound()
         rg_round_end(3.0, WINSTATUS_DRAW, ROUND_END_DRAW, .trigger = true);
         return;
     }
-    set_member(bomb, m_Grenade_pentCurBombTarget, g_TargetEntity[g_RoundBombTarget]);
+    // ReGameDLL dereferences the planter when a bomb has a linked target.
+    // Trigger the site separately after the ownerless bomb explodes.
     set_member_game(m_bBombDropped, false);
     g_BombUntil = get_member(bomb, m_Grenade_flC4Blow);
     g_MatchBomb = bomb;

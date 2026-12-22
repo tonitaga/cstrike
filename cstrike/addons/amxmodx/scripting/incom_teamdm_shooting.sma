@@ -620,9 +620,10 @@ public UpdateMatch()
         }
     }
 
+    new minimum = clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients);
     if (g_Ballot == BALLOT_NONE)
     {
-        if (players < clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients))
+        if (players < minimum)
         {
             AbortBallot();
             return;
@@ -634,7 +635,7 @@ public UpdateMatch()
         return;
     }
 
-    if (!players)
+    if (!players || (g_DeMap && players < minimum))
     {
         AbortBallot();
         return;
