@@ -699,6 +699,8 @@ FinishVote()
 
 ApplySettings()
 {
+    // Retake always keeps the normal finite reserve, even with custom map settings.
+    set_cvar_num("mp_infinite_ammo", 0);
     if (g_MapTimeLimit)
     {
         g_PreviousMapLimit = get_pcvar_float(g_MapTimeLimit);

@@ -94,7 +94,7 @@ new const AMMO_COUNT = 210
 #define DEFAULT_RANDOM_WEAPONS_ENABLED "0"
 
 new g_RespawnEnabled;
-new g_RoundInfinite;
+new g_RoundInfinite, g_InfiniteAmmo;
 new g_PreviousRoundRules[256], g_TeamDmRoundRules[256];
 new g_GodmodeTime;
 new g_RespawnTime;
@@ -206,6 +206,7 @@ public plugin_init()
 public plugin_cfg()
 {
 	g_RoundInfinite = get_cvar_pointer("mp_round_infinite");
+	g_InfiniteAmmo = get_cvar_pointer("mp_infinite_ammo");
 
 	g_RespawnEnabled       = create_cvar(KEY_ENABLED, DEFAULT_ENABLED, _, "Статус плагина^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
 	g_GodmodeTime          = create_cvar(KEY_GODMODE_TIME, DEFAULT_GODMODE_TIME, _, "Длительность режима бога после возрождения", true, 0.0, true, 10.0);
@@ -231,6 +232,7 @@ public OnConfigsExecuted()
 
     set_pcvar_num(g_RespawnEnabled, enabled ? 1 : 0);
     UpdateTeamDmRoundRules(enabled);
+    UpdateReserveAmmo(enabled);
 
     // These plugins reload their own defaults even if TeamDM stays enabled across maps.
     if (enabled)
@@ -240,8 +242,16 @@ public OnConfigsExecuted()
 public plugin_end()
 {
     UpdateTeamDmRoundRules(false);
+    if (g_InfiniteAmmo)
+        set_pcvar_num(g_InfiniteAmmo, 0);
     if (g_WeaponsVault != INVALID_HANDLE)
         nvault_close(g_WeaponsVault);
+}
+
+UpdateReserveAmmo(bool:teamDmEnabled)
+{
+    if (g_InfiniteAmmo)
+        set_pcvar_num(g_InfiniteAmmo, !g_ClassicMap || teamDmEnabled ? 2 : 0);
 }
 
 UpdateTeamDmRoundRules(bool:enabled)
@@ -431,10 +441,10 @@ public OnAgentChoose(playerId)
 
 public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 {
-	UpdateTeamDmRoundRules(str_to_num(new_value) != 0);
-
 	new oldVal = str_to_num(old_value);
 	new newVal = str_to_num(new_value);
+	UpdateTeamDmRoundRules(newVal != 0);
+	UpdateReserveAmmo(newVal != 0);
 
 	if (oldVal == 0 && newVal == 1)
 	{
