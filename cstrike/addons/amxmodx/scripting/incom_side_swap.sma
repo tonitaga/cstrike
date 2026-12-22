@@ -2,6 +2,7 @@
 #include <fakemeta>
 #include <reapi>
 #include <map_manager>
+#include <incom_retake>
 
 #define PLUGIN  "INCOM Automatic Side Swap"
 #define VERSION "2.0"
@@ -19,6 +20,23 @@ new g_Wins[3];
 new g_Kills[MAX_PLAYERS + 1], g_Plants[MAX_PLAYERS + 1], g_Defuses[MAX_PLAYERS + 1];
 new bool:g_RoundFinished, bool:g_MatchWon;
 new g_Motd[MOTD_MAX], g_NextMap[32];
+
+public plugin_natives()
+{
+    set_native_filter("NativeFilter");
+}
+
+public NativeFilter(const name[], index, trap)
+{
+    if (!trap && equal(name, "incom_retake_active"))
+        return PLUGIN_HANDLED;
+    return PLUGIN_CONTINUE;
+}
+
+bool:RetakeActive()
+{
+    return LibraryExists("incom_retake", LibType_Library) && incom_retake_active();
+}
 
 public plugin_init()
 {
@@ -52,6 +70,8 @@ public plugin_cfg()
 
 public OnRoundEnd(WinStatus:status, ScenarioEventEndRound:event, Float:delay)
 {
+    if (RetakeActive())
+        return;
     if (event > ROUND_NONE && event < ROUND_GAME_COMMENCE
         && get_member_game(m_bGameStarted) && GetHookChainReturn(ATYPE_BOOL))
     {
@@ -62,6 +82,15 @@ public OnRoundEnd(WinStatus:status, ScenarioEventEndRound:event, Float:delay)
 
 public OnRestartRound()
 {
+    if (RetakeActive())
+    {
+        remove_task(TASK_NEXT_MAP);
+        g_RoundFinished = false;
+        g_PendingWin = _:WINSTATUS_NONE;
+        ResetMatch();
+        return;
+    }
+
     new bool:roundFinished = g_RoundFinished;
     new WinStatus:winStatus = WinStatus:g_PendingWin;
     g_RoundFinished = false;
@@ -144,7 +173,7 @@ ResetMatch()
 
 public OnDeathMessage()
 {
-    if (g_MatchWon)
+    if (g_MatchWon || RetakeActive())
         return;
     new killer = read_data(1), victim = read_data(2);
     if (killer < 1 || killer > MaxClients || killer == victim || !is_user_connected(killer))
@@ -154,13 +183,13 @@ public OnDeathMessage()
 
 public OnBombPlanted(planter, Float:start[3], Float:velocity[3])
 {
-    if (!g_MatchWon && 1 <= planter <= MaxClients && is_user_connected(planter))
+    if (!g_MatchWon && !RetakeActive() && 1 <= planter <= MaxClients && is_user_connected(planter))
         g_Plants[planter]++;
 }
 
 public OnBombDefused(grenade, player, bool:defused)
 {
-    if (defused && !g_MatchWon && 1 <= player <= MaxClients && is_user_connected(player))
+    if (defused && !g_MatchWon && !RetakeActive() && 1 <= player <= MaxClients && is_user_connected(player))
         g_Defuses[player]++;
 }
 

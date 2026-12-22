@@ -413,6 +413,11 @@ public incom_teamdm_match_won()
     }
 }
 
+public incom_retake_match_won()
+{
+    incom_teamdm_match_won();
+}
+
 public delayed_change()
 {
     new nextmap[MAPNAME_LENGTH]; get_string(NEXTMAP, nextmap, charsmax(nextmap));

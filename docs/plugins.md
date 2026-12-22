@@ -88,6 +88,7 @@ BarTime как при разминировании; рядом в HUD вывод
 | `incom_flag.amxx` | Захват нейтрального флага в TeamDM | [plugin-incom_flag.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_flag.cfg) |
 | `incom_teamdm_points.amxx` | Захват трёх точек в TeamDM | [plugin-incom_teamdm_points.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_teamdm_points.cfg) |
 | `incom_spawn_points.amxx` | Точки спавна «Мясорубки»: `amx_spawn_add` / `amx_spawn_remove` | `configs/incom_spawn_points/<карта>.ini` |
+| `incom_retake.amxx` | Ретейк на `de_*` | [Конфиг](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_retake.cfg), `configs/incom_retake_spawns/<карта>.ini` |
 | `reapi_healthnade.amxx` + `healthnade_aes_layer.amxx` | «Хилка» + мост AES. При питье и броске действует максимум здоровья с бонусом AES за спавн | `HealthNade_NadeDrop 0` в [HealthNade.cfg](../cstrike/addons/amxmodx/configs/plugins/HealthNade.cfg) отключает выпадение после смерти |
 | `molotov_grenade.amxx` + `molotov_aes_layer.amxx` | «Молотов» + мост AES. После смерти игрока «Молотов» нельзя подобрать | `molotov_*` (цена `molotov_cost`, радиус и т.д.) |
 | `incom_grenade_change_models.amxx` | Новогодние модели гранат | `configs/incom_grenade_change_models.cfg` |
@@ -151,6 +152,39 @@ MapManager за следующую карту. Во время показа ит
 | `amx_incom_side_swap_start_money` | 0 (следует `mp_startmoney`) | Деньги, устанавливаемые всем игрокам при смене сторон. 0 — использовать `mp_startmoney` сервера |
 
 Настройки находятся в [plugin-incom_side_swap.cfg](../cstrike/addons/amxmodx/configs/plugins/plugin-incom_side_swap.cfg).
+
+### Ретейк
+
+На `de_*` ретейк предлагается рядом с обычной игрой, когда есть хотя бы один
+реальный игрок за каждую сторону и хотя бы один готовый плент. Для готовности
+требуется от трёх точек на каждую сторону и по одной свободной точке на каждого
+играющего. Плент выбирается заново перед каждым раундом. При равном счёте голосов
+за режим остаётся обычная игра, при равном счёте за цель выбирается меньшая.
+
+| Команда | Действие |
+|---|---|
+| `amx_retake_spawn_add A T` | Сохранить позицию и направление взгляда для T на пленте A |
+| `amx_retake_spawn_add B CT` | Сохранить точку подхода CT к пленту B |
+| `amx_retake_spawn_remove 12` | Удалить точку по её номеру в текущем списке |
+| `amx_retake_spawn_show` | Показать или скрыть метки с направлением. Номера, координаты и готовность плентов выводятся в консоли |
+
+Точки T ставятся рядом со штатной зоной установки C4. Точки CT ставятся на подходах
+к этой зоне. Команды доступны с флагом `ADMIN_CFG`. Настройки спаунов хранятся по
+картам и подхватываются сразу. На карте без настроенных точек голосования за
+ретейк не будет.
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `incom_retake_min_players` | `2` | Минимум реальных игроков в обеих командах суммарно |
+| `incom_retake_vote_delay` | `30` | Задержка до голосования после выполнения условий |
+| `incom_retake_vote_seconds` | `10` | Время на каждый этап голосования |
+| `incom_retake_plant_seconds` | `10` | Время с начала раунда на завершение установки C4 |
+| `incom_retake_c4_seconds` | `35` | Время от установки до взрыва |
+
+Ретейк управляет сменой сторон самостоятельно. Обычный таймер карты приостанавливается
+на время матча, чтобы можно было дойти до выбранной цели. По окончании матча
+запускается MapManager, а при продлении карты снова становится доступно
+голосование за режим.
 
 ### Выбор режима TeamDM
 
