@@ -331,7 +331,7 @@ AnnounceCaptures(const captured[3])
                 captured[2] ? "Спецназ захватил: " : "", labels[2]);
             // Director HUD stack: transient notice, keeps the regular HUD
             // channels for the permanent blocks.
-            set_dhudmessage(230, 220, 160, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.0);
+            set_dhudmessage(230, 220, 160, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.0, 0.0, 0.0);
         }
         else
         {
@@ -339,7 +339,7 @@ AnnounceCaptures(const captured[3])
                 captured[enemy] ? "Соперник захватил: " : "", labels[enemy],
                 captured[enemy] && captured[team] ? "^n" : "",
                 captured[team] ? "Ваша команда захватила: " : "", labels[team]);
-            set_dhudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.0);
+            set_dhudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.0, 0.0, 0.0);
             // The match announcer owns the airwaves: the jingle is skipped.
             if (!incom_announcer_busy())
                 client_cmd(id, "spk ^"%s^"", captured[enemy] ? LOST_SOUND : CAPTURE_SOUND);
@@ -502,10 +502,10 @@ ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime, bool:pau
             len += formatex(points[len], charsmax(points) - len, "  ");
     }
 
-    set_hudmessage(170, 220, 245, 0.03, 0.14, 0, 0.0, 0.85, 0.0, 0.0, -1);
+    set_hudmessage(170, 220, 245, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.85, 0.0, 0.0, -1);
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            ShowSyncHudMsg(id, g_Hud, "Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s%s",
+            ShowSyncHudMsg(id, g_Hud, "Захват точек  |  Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s%s",
                 g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points,
                 paused ? "^nОжидание соперников" : "");
 }

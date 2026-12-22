@@ -15,6 +15,12 @@ enum _:TeamDmMode
 
 native bool:incom_teamdm_shooting_vote_active();
 native incom_teamdm_match_mode();
+// The de_* ballot delegates the Meat setup and match to TeamDM.
+native bool:incom_teamdm_de_meat_available();
+native bool:incom_teamdm_de_meat_start_vote();
+native bool:incom_teamdm_de_meat_busy();
+const Float:INCOM_MODE_HUD_Y = 0.84;
+const Float:INCOM_MODE_HINT_Y = 0.75;
 // True while every player is a valid target: «Мясорубка» or an FFA arms race.
 native bool:incom_teamdm_ffa_mode();
 // True until the ammo vote picks «Обычные» on awp maps: AWP shots explode.

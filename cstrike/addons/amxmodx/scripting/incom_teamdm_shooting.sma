@@ -29,7 +29,6 @@ new const MODE_NAMES[][] = {"Командный бой", "Захват флаг�
 // Same team palette the capture zones and the flag use: gold neutral,
 // red Terrorists, blue Counter-Terrorists.
 new const TEAM_HUD_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
-new const DE_PLAIN_NAME[] = "Обычный режим";
 new const FLAG_GOALS[] = {10, 15, 20, 30};
 new const POINT_GOALS[] = {300, 400, 500};
 // Team match lasts until one team lands the voted number of kills.
@@ -99,6 +98,7 @@ new bool:g_AwpMap;
 new g_SpawnCount, g_FriendlyFire, g_PreviousFriendlyFire, g_FreeForAll, g_PreviousFreeForAll;
 new bool:g_FriendlyFireChanged, bool:g_FreeForAllChanged, bool:g_SemiclipOff, bool:g_ModeVoteDone;
 new bool:g_FfaEnabledRespawn, bool:g_RevotePending;
+new bool:g_DeMeatSetup;
 new g_SemiclipDefault;
 new bool:g_HeadsOnly, bool:g_PendingHeads, bool:g_ExplosiveAmmo = true, bool:g_PendingExplosive = true;
 new bool:g_AmmoMap, bool:g_AwaitingRestart, bool:g_MatchWon;
@@ -164,6 +164,9 @@ public plugin_natives()
     register_native("incom_teamdm_points_goal", "NativePointsGoal");
     register_native("incom_teamdm_points_win", "NativePointsWin");
     register_native("incom_teamdm_objective_score", "NativeObjectiveScore");
+    register_native("incom_teamdm_de_meat_available", "NativeDeMeatAvailable");
+    register_native("incom_teamdm_de_meat_start_vote", "NativeDeMeatStartVote");
+    register_native("incom_teamdm_de_meat_busy", "NativeDeMeatBusy");
 }
 
 public plugin_precache()
@@ -179,11 +182,9 @@ public plugin_precache()
     // Announcer recordings are optional: missing combinations are simply
     // skipped. The mp3 channel never collides with gameplay sounds, unlike
     // the engine sound channel that weapon fire kept cutting mid-sentence.
-    // cs_* maps never vote, so no announcer clips are precached there.
     if (!g_CsMap)
         PrecacheAnnouncerClips();
-    // Mode voting runs on TeamDM maps and, for the meat mode only, on de_* maps.
-    if (!g_CsMap)
+    if (!g_DeMap && !g_CsMap)
         for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
             precache_generic(COUNTDOWN_SOUNDS[i]);
 }
@@ -297,6 +298,34 @@ public NativeFfaMode()
     return FfaMode();
 }
 
+bool:DeMeatAvailable()
+{
+    return g_DeMap && !g_BlockedMap && !g_MapIntermission && g_MeatMinSpawns
+        && LibraryExists("incom_spawn_points", LibType_Library)
+        && incom_spawn_count() >= clamp(get_pcvar_num(g_MeatMinSpawns), 8, 64);
+}
+
+public NativeDeMeatAvailable()
+{
+    return DeMeatAvailable();
+}
+
+public NativeDeMeatStartVote()
+{
+    if (!DeMeatAvailable() || g_DeMeatSetup || g_AwaitingRestart || g_MatchWon
+        || g_Mode != TEAMDM_MODE_PENDING || is_vote_started() || is_vote_finished())
+        return false;
+    g_DeMeatSetup = true;
+    g_SelectedMode = TEAMDM_MODE_MEAT;
+    StartBallot(BALLOT_MEATGOAL);
+    return true;
+}
+
+public NativeDeMeatBusy()
+{
+    return g_DeMap && (g_DeMeatSetup || g_Mode == TEAMDM_MODE_MEAT);
+}
+
 // False once the ammo vote picks «Обычные» on awp maps: AWP shots stop exploding.
 public NativeExplosiveAmmo()
 {
@@ -385,13 +414,12 @@ bool:FfaMode()
     return g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa;
 }
 
-// Voting happens on TeamDM maps and on de_* maps with enough meat spawn points.
 bool:VoteAllowed()
 {
     if (g_BlockedMap || g_ModeVoteDone || g_CsMap)
         return false;
     if (g_DeMap)
-        return g_HasSpawns;
+        return g_DeMeatSetup && DeMeatAvailable();
     return TeamDmEnabled();
 }
 
@@ -415,10 +443,7 @@ bool:ArmsActive()
 
 GetModeName(mode, name[], length)
 {
-    if (g_DeMap && mode == TEAMDM_MODE_PLAIN)
-        copy(name, length, DE_PLAIN_NAME);
-    else
-        copy(name, length, MODE_NAMES[mode - TEAMDM_MODE_PLAIN]);
+    copy(name, length, MODE_NAMES[mode - TEAMDM_MODE_PLAIN]);
 }
 
 public UpdateMatch()
@@ -436,8 +461,8 @@ public UpdateMatch()
         // a channel here. Both lines are sent in the same frame and redrawn
         // faster than their holdtime: they appear at once, never flicker.
         new Float:lineY[2];
-        lineY[0] = 0.87;
-        lineY[1] = 0.90;
+        lineY[0] = INCOM_MODE_HUD_Y;
+        lineY[1] = INCOM_MODE_HUD_Y + 0.03;
 
         for (new id = 1; id <= MaxClients; id++)
         {
@@ -454,7 +479,7 @@ public UpdateMatch()
             if (plain)
             {
                 new lead = g_TeamKills[team] - g_TeamKills[enemy];
-                formatex(line1, charsmax(line1), "Ваша команда %d/%d", g_TeamKills[team], g_TeamGoal);
+                formatex(line1, charsmax(line1), "Командный бой: ваша команда %d/%d", g_TeamKills[team], g_TeamGoal);
                 if (lead > 0)
                     format(line1, charsmax(line1), "%s (+%d)", line1, lead);
                 else if (lead < 0)
@@ -526,9 +551,9 @@ public UpdateMatch()
                     if (IsVoter(i) && g_Stages[i] > leaderStage)
                         leaderStage = g_Stages[i];
                 if (stage == KNIFE_STAGE)
-                    formatex(line1, charsmax(line1), "Финал — нож");
+                    formatex(line1, charsmax(line1), "Гонка вооружений: финал — нож");
                 else
-                    formatex(line1, charsmax(line1), "Этап %d/%d • %s",
+                    formatex(line1, charsmax(line1), "Гонка вооружений: этап %d/%d • %s",
                         stage + 1, sizeof ARMS_WEAPONS, ARMS_LABELS[stage]);
                 if (stage == KNIFE_STAGE)
                     formatex(line2, charsmax(line2), "Финал: убийство ножом • Лидер: этап %d", leaderStage + 1);
@@ -670,27 +695,17 @@ StartBallot(ballot)
         case BALLOT_MODE:
         {
             g_ModeChoiceCount = 0;
-            if (g_DeMap)
-            {
-                // de_* maps only choose between their normal rules and the meat mode.
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
-                if (g_HasSpawns)
-                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
-            }
-            else
-            {
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
-                // AWP hitboxes mean nothing on awp/35hp maps: every AWP shot is
-                // explosive and 35hp rounds are knife fights, so no arms race.
-                if (!g_AmmoMap)
-                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
-                if (g_HasLayout)
-                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
-                if (g_HasSpawns)
-                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
-            }
-            g_Menu = menu_create(g_DeMap ? "Выберите режим карты" : "TeamDM: выберите режим", "SubmitVote");
+            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
+            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
+            // AWP hitboxes mean nothing on awp/35hp maps: every AWP shot is
+            // explosive and 35hp rounds are knife fights, so no arms race.
+            if (!g_AmmoMap)
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
+            if (g_HasLayout)
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
+            if (g_HasSpawns)
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
+            g_Menu = menu_create("TeamDM: выберите режим", "SubmitVote");
         }
         case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
         case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
@@ -815,7 +830,7 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
         case BALLOT_MODE:
         {
             g_SelectedMode = g_ModeChoices[winner];
-            if (!total || (g_DeMap && g_SelectedMode == TEAMDM_MODE_PLAIN))
+            if (!total)
             {
                 // The map keeps its usual rules: no restart, no further ballots.
                 ClearVoteScreens();
@@ -1030,6 +1045,7 @@ CloseBallot()
 AbortBallot()
 {
     CloseBallot();
+    g_DeMeatSetup = false;
     g_PrepareUntil = 0.0;
     ClearVoteScreens();
     g_ReadyAt = 0.0;
@@ -1084,8 +1100,11 @@ public OnRoundRestart()
     if (!g_AwaitingRestart)
         return;
     g_AwaitingRestart = false;
-    if (!g_TeamDm || (!TeamDmEnabled() && !(g_DeMap && g_SelectedMode == TEAMDM_MODE_MEAT))
-        || is_vote_started() || is_vote_finished())
+    new bool:canStart = g_DeMap
+        ? (g_DeMeatSetup && g_SelectedMode == TEAMDM_MODE_MEAT && DeMeatAvailable() && g_TeamDm != 0)
+        : TeamDmEnabled();
+    g_DeMeatSetup = false;
+    if (!canStart || is_vote_started() || is_vote_finished())
     {
         g_ReadyAt = 0.0;
         return;

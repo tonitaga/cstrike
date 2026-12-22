@@ -285,10 +285,10 @@ public incom_teamdm_match_reset()
 
 ShowFlagScore(goal, bool:paused)
 {
-    set_hudmessage(247, 215, 150, -1.0, 0.87, 0, 0.0, 0.6, 0.0, 0.0, -1);
+    set_hudmessage(247, 215, 150, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.6, 0.0, 0.0, -1);
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
-            ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d%s",
+            ShowSyncHudMsg(id, g_ScoreHud, "Захват флага  |  Т %d : %d КТ  |  Цель %d%s",
                 g_Score[1], g_Score[2], goal, paused ? "^nОжидание соперников" : "");
 }
 
@@ -324,7 +324,7 @@ FindCarrier(Float:now, bool:refresh)
         }
         if (refresh && !g_PickupStarted[id])
         {
-            set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
+            set_hudmessage(255, 222, 150, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 0.6, 0.0, 0.0, -1);
             if (g_ReturnAt > 0.0)
                 ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы перехватить флаг (%.1f с)", g_ReturnAt - now);
             else
@@ -522,7 +522,7 @@ UpdateCarrier(Float:now, bool:refresh)
     }
     if (!refresh || g_HoldStarted)
         return;
-    set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
+    set_hudmessage(255, 222, 150, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
         ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в зону на своём спавне");
     else
@@ -651,7 +651,7 @@ AnnounceFlagSpawn()
 {
     // Director HUD stack: transient notice, must not steal a regular HUD
     // channel from the permanent blocks (score HUD, gift HUD, AES informer).
-    set_dhudmessage(255, 222, 150, -1.0, 0.45, 0, 0.0, 2.5, 0.0, 0.0);
+    set_dhudmessage(255, 222, 150, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.5, 0.0, 0.0);
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
         {

@@ -3,6 +3,7 @@
 #include <fakemeta>
 #include <reapi>
 #include <map_manager>
+#include <incom_teamdm_shooting>
 
 #define VOTE_MENU "INCOM Retake Vote"
 #define PREFIX "^4[Ретейк]^1"
@@ -18,11 +19,19 @@ enum _:RetakeState
     RETAKE_VOTE_MODE,
     RETAKE_VOTE_GOAL,
     RETAKE_CLASSIC,
+    RETAKE_MEAT,
     RETAKE_STARTING,
     RETAKE_PLANT,
     RETAKE_LIVE,
     RETAKE_BETWEEN,
     RETAKE_RESULT
+};
+
+enum _:DeMode
+{
+    DE_MODE_CLASSIC,
+    DE_MODE_RETAKE,
+    DE_MODE_MEAT
 };
 
 enum _:SpawnPoint
@@ -34,6 +43,7 @@ enum _:SpawnPoint
 };
 
 new const GOALS[] = {10, 15, 20};
+new const DE_MODE_NAMES[][] = {"Обычная игра", "Ретейк", "Мясорубка"};
 new const ROUND_CVARS[][] =
 {
     "mp_freezetime", "mp_buytime", "mp_autoteambalance", "mp_limitteams",
@@ -49,6 +59,7 @@ new const CT_PRIMARY[][] = {"weapon_m4a1", "", "weapon_awp"};
 new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_Hud, g_ResultForward;
 new g_PlantSeconds, g_VoteSeconds, g_VoteDelay, g_MinPlayers, g_C4Seconds, g_TeamDM;
 new g_VoteMenu, g_Ballots[MAX_PLAYERS + 1], g_LastVoteSecond, Float:g_VoteReadyAt, Float:g_VoteUntil;
+new g_ModeMask, g_ModeChoices[sizeof DE_MODE_NAMES], g_ModeChoiceCount;
 new Float:g_PlantUntil, Float:g_BombUntil, Float:g_ResultUntil, Float:g_NextMapCheck;
 new bool:g_MapEligible, bool:g_Intermission, bool:g_SwapPending, bool:g_SettingsSaved;
 new bool:g_Show[MAX_PLAYERS + 1], bool:g_HEQueued[MAX_PLAYERS + 1];
@@ -66,6 +77,15 @@ public plugin_natives()
 {
     register_library("incom_retake");
     register_native("incom_retake_active", "NativeRetakeActive");
+    set_native_filter("NativeFilter");
+}
+
+public NativeFilter(const name[], index, trap)
+{
+    if (!trap && (equal(name, "incom_teamdm_de_meat_available") || equal(name, "incom_teamdm_de_meat_start_vote")
+        || equal(name, "incom_teamdm_de_meat_busy")))
+        return PLUGIN_HANDLED;
+    return PLUGIN_CONTINUE;
 }
 
 public NativeRetakeActive()
@@ -257,20 +277,36 @@ ClosestBombTarget(const Float:origin[3])
     return target;
 }
 
-bool:VoteAvailable()
+AvailableModes()
 {
-    if (TeamDMEnabled() || (!get_member_game(m_bMapHasBombTarget) && !get_member_game(m_bMapHasBombZone)))
-        return false;
+    if (TeamDMEnabled())
+        return 0;
 
     new counts[3];
     CountSides(counts, true);
-    if (!counts[_:TEAM_TERRORIST] || !counts[_:TEAM_CT]
-        || counts[_:TEAM_TERRORIST] + counts[_:TEAM_CT] < clamp(get_pcvar_num(g_MinPlayers), 2, MaxClients))
-        return false;
+    if (counts[_:TEAM_TERRORIST] + counts[_:TEAM_CT] < clamp(get_pcvar_num(g_MinPlayers), 2, MaxClients))
+        return 0;
 
-    CountSides(counts);
-    new required = max(MIN_POINTS, max(counts[_:TEAM_TERRORIST], counts[_:TEAM_CT]));
-    return SiteReady(0, required) || SiteReady(1, required);
+    new modes;
+    if (counts[_:TEAM_TERRORIST] && counts[_:TEAM_CT]
+        && (get_member_game(m_bMapHasBombTarget) || get_member_game(m_bMapHasBombZone)))
+    {
+        CountSides(counts);
+        new required = max(MIN_POINTS, max(counts[_:TEAM_TERRORIST], counts[_:TEAM_CT]));
+        if (SiteReady(0, required) || SiteReady(1, required))
+            modes |= 1 << DE_MODE_RETAKE;
+    }
+    if (LibraryExists("incom_teamdm_shooting", LibType_Library) && incom_teamdm_de_meat_available())
+        modes |= 1 << DE_MODE_MEAT;
+    return modes ? modes | (1 << DE_MODE_CLASSIC) : 0;
+}
+
+bool:VoteStillAvailable()
+{
+    if (is_vote_started() || is_vote_finished())
+        return false;
+    new modes = AvailableModes();
+    return g_State == RETAKE_VOTE_GOAL ? (modes & (1 << DE_MODE_RETAKE)) != 0 : modes == g_ModeMask;
 }
 
 public UpdateRetake()
@@ -281,21 +317,27 @@ public UpdateRetake()
     new Float:now = get_gametime();
     if (g_State == RETAKE_WAITING)
     {
-        if (!VoteAvailable() || is_vote_started() || is_vote_finished())
+        new modes = AvailableModes();
+        if (!modes || is_vote_started() || is_vote_finished())
             g_VoteReadyAt = 0.0;
         else if (g_VoteReadyAt == 0.0)
             g_VoteReadyAt = now + float(max(1, get_pcvar_num(g_VoteDelay)));
         else if (now >= g_VoteReadyAt)
-            OpenVote(RETAKE_VOTE_MODE);
+            OpenVote(RETAKE_VOTE_MODE, modes);
     }
     else if (Voting())
     {
-        if (!VoteAvailable() || is_vote_started() || is_vote_finished())
+        if (!VoteStillAvailable())
             CancelVote();
         else if (now >= g_VoteUntil || AllVoted())
             FinishVote();
         else if (floatround(g_VoteUntil - now, floatround_ceil) != g_LastVoteSecond)
             DrawVote();
+    }
+    else if (g_State == RETAKE_MEAT && !incom_teamdm_de_meat_busy())
+    {
+        g_State = RETAKE_WAITING;
+        g_VoteReadyAt = 0.0;
     }
     else if (g_State == RETAKE_RESULT)
         AdvanceAfterResult(now);
@@ -309,9 +351,17 @@ public UpdateRetake()
     }
 }
 
-OpenVote(nextStage)
+OpenVote(nextStage, modes = 0)
 {
     g_State = nextStage;
+    if (nextStage == RETAKE_VOTE_MODE)
+    {
+        g_ModeMask = modes;
+        g_ModeChoiceCount = 0;
+        for (new mode; mode < sizeof DE_MODE_NAMES; mode++)
+            if (modes & (1 << mode))
+                g_ModeChoices[g_ModeChoiceCount++] = mode;
+    }
     arrayset(g_Ballots, 0, sizeof g_Ballots);
     g_VoteUntil = get_gametime() + float(clamp(get_pcvar_num(g_VoteSeconds), 3, 60));
     DrawVote();
@@ -353,9 +403,11 @@ DrawVote()
     new body[320], len, slots;
     if (g_State == RETAKE_VOTE_MODE)
     {
-        slots = (1 << 0) | (1 << 1);
-        len = formatex(body, charsmax(body), "\yВыбор режима \r[%d с]^n^n\w1. Обычная игра \y%d%%^n\w2. Ретейк \y%d%%",
-            left, votes[1] * 100 / total, votes[2] * 100 / total);
+        slots = (1 << g_ModeChoiceCount) - 1;
+        len = formatex(body, charsmax(body), "\yВыбор режима \r[%d с]^n", left);
+        for (new i; i < g_ModeChoiceCount; i++)
+            len += formatex(body[len], charsmax(body) - len, "^n\w%d. %s \y%d%%",
+                i + 1, DE_MODE_NAMES[g_ModeChoices[i]], votes[i + 1] * 100 / total);
     }
     else
     {
@@ -388,7 +440,7 @@ public VoteHandler(id, key)
         DrawVote();
         return PLUGIN_HANDLED;
     }
-    if (key >= 0 && key < (g_State == RETAKE_VOTE_MODE ? 2 : sizeof GOALS))
+    if (key >= 0 && key < (g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof GOALS))
     {
         g_Ballots[id] = key + 1;
         if (AllVoted())
@@ -417,7 +469,7 @@ CloseVote()
 
 FinishVote()
 {
-    if (!VoteAvailable() || is_vote_started() || is_vote_finished())
+    if (!VoteStillAvailable())
     {
         CancelVote();
         return;
@@ -425,19 +477,27 @@ FinishVote()
     new votes[4];
     GetVotes(votes);
     CloseVote();
+    new winner, count = g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof GOALS;
+    for (new i = 1; i < count; i++)
+        if (votes[i + 1] > votes[winner + 1])
+            winner = i;
     if (g_State == RETAKE_VOTE_MODE)
     {
-        if (votes[2] > votes[1])
-            OpenVote(RETAKE_VOTE_GOAL);
-        else
-            g_State = RETAKE_CLASSIC;
+        switch (g_ModeChoices[winner])
+        {
+            case DE_MODE_CLASSIC: g_State = RETAKE_CLASSIC;
+            case DE_MODE_RETAKE: OpenVote(RETAKE_VOTE_GOAL);
+            case DE_MODE_MEAT:
+            {
+                if (incom_teamdm_de_meat_start_vote())
+                    g_State = RETAKE_MEAT;
+                else
+                    CancelVote();
+            }
+        }
         return;
     }
 
-    new winner;
-    for (new i = 1; i < sizeof GOALS; i++)
-        if (votes[i + 1] > votes[winner + 1])
-            winner = i;
     g_Goal = GOALS[winner];
     g_Wins[0] = g_Wins[1] = g_TSquad = g_RoundNumber = 0;
     arrayset(g_PlayerSquad, 0, sizeof g_PlayerSquad);
@@ -591,7 +651,8 @@ public AfterRestart()
     g_State = RETAKE_STARTING;
     g_RoundNumber++;
     UpdateScoreboard();
-    client_print(bomber, print_center, "Установите C4 на пленте %c", 'A' + g_Site);
+    set_dhudmessage(235, 231, 210, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.5, 0.0, 0.0);
+    show_dhudmessage(bomber, "Установите C4 на пленте %c", 'A' + g_Site);
 }
 
 public BeginPlantWindow()
@@ -826,7 +887,7 @@ ShowMatchHud()
     else
         copy(status, charsmax(status), "Раунд завершён");
 
-    set_hudmessage(235, 231, 210, -1.0, 0.80, 0, 0.0, 0.3, 0.0, 0.0);
+    set_hudmessage(235, 231, 210, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.3, 0.0, 0.0);
     ShowSyncHudMsg(0, g_Hud, "Ретейк | Плент %c | %s^nСостав 1 (%s)  %d:%d  Состав 2 (%s) | До %d",
         'A' + g_Site, status, g_TSquad == 0 ? "T" : "CT", g_Wins[0], g_Wins[1],
         g_TSquad == 0 ? "CT" : "T", g_Goal);
