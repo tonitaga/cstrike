@@ -1017,11 +1017,12 @@ public ShowPoints()
 RenderPoint(id, index)
 {
     new Float:bottom[3], Float:top[3], Float:direction[3];
-    bottom = g_Points[index][POINT_ORIGIN];
-    top = bottom;
+    // The Windows AMXX JIT can misread an enum subarray in a whole-array assignment.
+    for (new axis; axis < 3; axis++)
+        bottom[axis] = top[axis] = direction[axis] = g_Points[index][POINT_ORIGIN][axis];
     bottom[2] -= 32.0;
     top[2] += 18.0;
-    direction = top;
+    direction[2] = top[2];
     direction[0] += 40.0 * floatcos(g_Points[index][POINT_ANGLES][1], degrees);
     direction[1] += 40.0 * floatsin(g_Points[index][POINT_ANGLES][1], degrees);
     new bool:isCT = g_Points[index][POINT_TEAM] == _:TEAM_CT;
