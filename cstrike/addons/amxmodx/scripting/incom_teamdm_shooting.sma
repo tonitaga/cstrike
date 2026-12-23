@@ -629,7 +629,8 @@ public UpdateMatch()
         return;
     }
 
-    if (!players || (g_DeMap && players < minimum))
+    new bool:choosingMode = g_Ballot == BALLOT_MODE || g_Ballot == BALLOT_MODE_RUNOFF;
+    if (!players || ((g_DeMap || choosingMode) && players < minimum))
     {
         AbortBallot();
         return;
@@ -688,6 +689,7 @@ StartBallot(ballot)
     {
         case BALLOT_MODE:
         {
+            g_ArmsFfa = false;
             g_ModeChoiceCount = 0;
             g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
             g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
@@ -791,6 +793,11 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
 {
     new leaders[MAX_BALLOT_CHOICES], count = GetModeVoteLeaders(votes, ChoiceCount(), leaders);
     new ballot = g_Ballot;
+    if ((count || ballot != BALLOT_MODE) && !BallotModesAvailable())
+    {
+        AbortUnavailableModeVote();
+        return;
+    }
     CloseBallot();
 
     if (ballot == BALLOT_MODE && count > 1)
@@ -866,6 +873,36 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
         }
         case BALLOT_SHOOTING: ApplyVoteResult(winner);
     }
+}
+
+bool:BallotModesAvailable()
+{
+    RefreshAvailability();
+    if (g_Ballot == BALLOT_MODE || g_Ballot == BALLOT_MODE_RUNOFF)
+    {
+        for (new i; i < g_ModeChoiceCount; i++)
+            if (!SelectedModeAvailable(g_ModeChoices[i]))
+                return false;
+        return true;
+    }
+    return SelectedModeAvailable(g_SelectedMode) && (g_Ballot != BALLOT_ARMS || g_HasSpawns);
+}
+
+bool:SelectedModeAvailable(mode)
+{
+    switch (mode)
+    {
+        case TEAMDM_MODE_POINTS: return g_HasLayout;
+        case TEAMDM_MODE_MEAT: return g_DmMap || g_HasSpawns;
+        case TEAMDM_MODE_ARMS: return !g_ArmsFfa || g_HasSpawns;
+    }
+    return true;
+}
+
+AbortUnavailableModeVote()
+{
+    AbortBallot();
+    client_print_color(0, print_team_default, "^4[Режим]^1 Точки на карте изменились. Выбор режима начнётся заново.");
 }
 
 StartShootingOrApply()
@@ -1075,6 +1112,12 @@ public OnRoundRestart()
     if (!canStart || is_vote_started() || is_vote_finished())
     {
         g_ReadyAt = 0.0;
+        return;
+    }
+    RefreshAvailability();
+    if (!SelectedModeAvailable(g_SelectedMode))
+    {
+        AbortUnavailableModeVote();
         return;
     }
     g_Mode = g_SelectedMode;
