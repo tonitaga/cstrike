@@ -5,8 +5,8 @@
 #include <map_manager>
 #include <incom_teamdm_shooting>
 #include <incom_retake>
+#include <incom_mode_vote_ui>
 
-#define VOTE_MENU "INCOM Retake Vote"
 #define LOADOUT_MENU "INCOM Retake Loadout"
 #define PREFIX "^4[Перехват]^1"
 
@@ -74,7 +74,10 @@ new const LOADOUT_LABELS[][] = {"M4A1", "AK-47", "AWP", "Scout", "Galil", "FAMAS
 
 new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_Hud, g_ResultForward, g_StartedForward;
 new g_VoteSeconds, g_VoteDelay, g_MinPlayers, g_C4Seconds, g_TeamDM, g_PistolInterval, g_BombDropMsg;
-new g_VoteMenu, g_Ballots[MAX_PLAYERS + 1], g_LastVoteSecond, Float:g_VoteReadyAt, Float:g_VoteUntil;
+new g_VoteMenu = -1, g_VoteCallback, g_Ballots[MAX_PLAYERS + 1], g_LastVoteSecond, g_LastCountdown;
+new Float:g_VoteReadyAt, Float:g_VotePrepareUntil, Float:g_VoteUntil;
+new g_VoteHud, g_ScreenFade;
+new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_LoadoutMenu, g_LoadoutOffers[MAX_PLAYERS + 1][LOADOUT_CHOICES];
 new bool:g_LoadoutPending[MAX_PLAYERS + 1], bool:g_PistolRound;
 new Float:g_LoadoutUntil;
@@ -124,6 +127,7 @@ public plugin_precache()
     {
         g_SpawnBeam = precache_model("sprites/laserbeam.spr");
         precache_sound(PLANT_SOUND);
+        PrecacheModeVoteUi();
     }
 }
 
@@ -139,6 +143,9 @@ public plugin_init()
     g_VoteDelay = register_cvar("incom_retake_vote_delay", "30");
     g_VoteSeconds = register_cvar("incom_retake_vote_seconds", "10");
     g_Hud = CreateHudSyncObj();
+    g_VoteHud = CreateHudSyncObj();
+    g_ScreenFade = get_user_msgid("ScreenFade");
+    register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_BombDropMsg = get_user_msgid("BombDrop");
     g_ResultForward = CreateMultiForward("incom_retake_match_won", ET_IGNORE);
     g_StartedForward = CreateMultiForward("incom_retake_match_started", ET_IGNORE, FP_CELL);
@@ -146,8 +153,7 @@ public plugin_init()
     g_StatsIndex = TrieCreate();
     g_StatsRows = ArrayCreate(RetakePlayerStats);
 
-    g_VoteMenu = register_menuid(VOTE_MENU);
-    register_menucmd(g_VoteMenu, (1 << 0) | (1 << 1) | (1 << 2), "VoteHandler");
+    g_VoteCallback = menu_makecallback("AllowVoteItem");
     g_LoadoutMenu = register_menuid(LOADOUT_MENU);
     register_menucmd(g_LoadoutMenu, (1 << LOADOUT_CHOICES) - 1, "ChooseLoadout");
     register_concmd("amx_retake_spawn_add", "AddPoint", ADMIN_CFG, "<A|B> <T|CT>");
@@ -158,6 +164,7 @@ public plugin_init()
     RegisterHookChain(RG_CSGameRules_RestartRound, "AfterRestart", true);
     RegisterHookChain(RG_CSGameRules_OnRoundFreezeEnd, "BeginRoundPreparation", true);
     RegisterHookChain(RG_CBasePlayer_RoundRespawn, "BeforeRespawn");
+    RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_HandleMenu_ChooseTeam, "BeforeChooseTeam");
     RegisterHookChain(RG_RoundEnd, "AfterRoundEnd", true);
     RegisterHookChain(RG_CSGameRules_PlayerKilled, "OnKill");
@@ -207,6 +214,7 @@ public plugin_end()
 public client_disconnected(id)
 {
     g_Ballots[id] = 0;
+    g_VoteDarkened[id] = false;
     g_PlayerSquad[id] = 0;
     g_StatsPlayer[id] = 0;
     g_LoadoutPending[id] = false;
@@ -317,6 +325,16 @@ bool:MatchActive()
 bool:Voting()
 {
     return g_State == RETAKE_VOTE_MODE || g_State == RETAKE_VOTE_GOAL;
+}
+
+bool:VotePresentationActive()
+{
+    return g_VotePrepareUntil > 0.0 || Voting();
+}
+
+bool:IsHuman(id)
+{
+    return is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id);
 }
 
 bool:TeamDMEnabled()
@@ -514,11 +532,16 @@ public UpdateRetake()
     {
         new modes = AvailableModes();
         if (!modes || is_vote_started() || is_vote_finished())
-            g_VoteReadyAt = 0.0;
+        {
+            if (g_VotePrepareUntil > 0.0)
+                CancelVote();
+            else
+                g_VoteReadyAt = 0.0;
+        }
         else if (g_VoteReadyAt == 0.0)
             g_VoteReadyAt = now + float(max(1, get_pcvar_num(g_VoteDelay)));
         else if (now >= g_VoteReadyAt)
-            OpenVote(RETAKE_VOTE_MODE, modes);
+            PrepareVote(now, modes);
     }
     else if (Voting())
     {
@@ -548,6 +571,36 @@ public UpdateRetake()
         ShowMatchHud();
 }
 
+PrepareVote(Float:now, modes)
+{
+    if (g_VotePrepareUntil == 0.0)
+    {
+        g_VotePrepareUntil = now + float(sizeof MODE_VOTE_COUNTDOWN);
+        g_LastCountdown = 0;
+    }
+
+    if (now >= g_VotePrepareUntil)
+    {
+        g_VotePrepareUntil = 0.0;
+        OpenVote(RETAKE_VOTE_MODE, modes);
+        return;
+    }
+
+    new remaining = clamp(floatround(g_VotePrepareUntil - now, floatround_ceil), 1, sizeof MODE_VOTE_COUNTDOWN);
+    new bool:announce = remaining != g_LastCountdown;
+    g_LastCountdown = remaining;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (!IsHuman(id))
+            continue;
+        new bool:justJoined = !g_VoteDarkened[id];
+        if (justJoined)
+            SetVoteScreen(id, true);
+        if (announce || justJoined)
+            ShowModeVoteClock(id, g_VoteHud, remaining, true);
+    }
+}
+
 OpenVote(nextStage, modes = 0)
 {
     g_State = nextStage;
@@ -561,14 +614,23 @@ OpenVote(nextStage, modes = 0)
     }
     arrayset(g_Ballots, 0, sizeof g_Ballots);
     g_VoteUntil = get_gametime() + float(clamp(get_pcvar_num(g_VoteSeconds), 3, 60));
+    g_VoteMenu = CreateModeVoteMenu(nextStage == RETAKE_VOTE_MODE ? MODE_VOTE_TITLE : "Перехват: сколько раундов до победы?",
+        "VoteHandler", g_VoteCallback, VoteChoiceCount());
     DrawVote();
 }
 
 CancelVote()
 {
     CloseVote();
+    ClearVoteScreens();
     g_State = RETAKE_WAITING;
+    g_VotePrepareUntil = 0.0;
     g_VoteReadyAt = 0.0;
+}
+
+VoteChoiceCount()
+{
+    return g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof RETAKE_ROUND_GOALS;
 }
 
 GetVotes(votes[4])
@@ -594,75 +656,91 @@ bool:AllVoted()
 
 DrawVote()
 {
-    new votes[4], total = max(1, GetVotes(votes));
+    new votes[4], total = GetVotes(votes);
     new left = max(1, floatround(g_VoteUntil - get_gametime(), floatround_ceil));
     g_LastVoteSecond = left;
-    new body[320], len, slots;
-    if (g_State == RETAKE_VOTE_MODE)
+    new choice[80];
+    for (new i; i < VoteChoiceCount(); i++)
     {
-        slots = (1 << g_ModeChoiceCount) - 1;
-        len = formatex(body, charsmax(body), "\yВыбор режима \r[%d с]^n", left);
-        for (new i; i < g_ModeChoiceCount; i++)
-            len += formatex(body[len], charsmax(body) - len, "^n\w%d. %s \y%d%%",
-                i + 1, DE_MODE_NAMES[g_ModeChoices[i]], votes[i + 1] * 100 / total);
-    }
-    else
-    {
-        slots = (1 << 0) | (1 << 1) | (1 << 2);
-        len = formatex(body, charsmax(body), "\yПерехват \w| Победных раундов \r[%d с]^n", left);
-        for (new i; i < sizeof RETAKE_ROUND_GOALS; i++)
-            len += formatex(body[len], charsmax(body) - len, "^n\w%d. %d \y%d%%",
-                i + 1, RETAKE_ROUND_GOALS[i], votes[i + 1] * 100 / total);
+        if (g_State == RETAKE_VOTE_MODE)
+            copy(choice, charsmax(choice), DE_MODE_NAMES[g_ModeChoices[i]]);
+        else
+            num_to_str(RETAKE_ROUND_GOALS[i], choice, charsmax(choice));
+        SetModeVoteChoice(g_VoteMenu, i, choice, votes[i + 1], total);
     }
     for (new id = 1; id <= MaxClients; id++)
     {
+        if (!IsHuman(id))
+            continue;
+        if (!g_VoteDarkened[id])
+            SetVoteScreen(id, true);
         if (!IsPlaying(id, true))
         {
-            ClosePlayerVote(id);
+            CloseModeVoteForPlayer(id, g_VoteMenu);
+            g_Ballots[id] = 0;
+            ClearSyncHud(id, g_VoteHud);
             continue;
         }
-        // A zero key mask hides GoldSrc's menu. Keep the keys visible and ignore repeat votes.
-        if (g_Ballots[id])
-            show_menu(id, slots, fmt("%s^n^n\dГолос принят", body), left + 1, VOTE_MENU);
-        else
-            show_menu(id, slots, body, left + 1, VOTE_MENU);
+        menu_display(id, g_VoteMenu);
+        ShowModeVoteClock(id, g_VoteHud, left);
     }
 }
 
-public VoteHandler(id, key)
+public AllowVoteItem(id, menu, item)
 {
-    if (!Voting() || !IsPlaying(id, true) || get_gametime() >= g_VoteUntil)
-        return PLUGIN_HANDLED;
-    if (g_Ballots[id])
+    return menu == g_VoteMenu && !g_Ballots[id] ? ITEM_ENABLED : ITEM_DISABLED;
+}
+
+public VoteHandler(id, menu, item)
+{
+    if (menu == g_VoteMenu && Voting() && 0 <= item < VoteChoiceCount() && IsPlaying(id, true)
+        && !g_Ballots[id] && get_gametime() < g_VoteUntil)
     {
-        DrawVote();
-        return PLUGIN_HANDLED;
-    }
-    if (key >= 0 && key < (g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof RETAKE_ROUND_GOALS))
-    {
-        g_Ballots[id] = key + 1;
-        if (AllVoted())
-            FinishVote();
-        else
-            DrawVote();
+        g_Ballots[id] = item + 1;
+        // Wait for the client to close the selected menu before refreshing it.
+        g_LastVoteSecond = 0;
     }
     return PLUGIN_HANDLED;
 }
 
-ClosePlayerVote(id)
-{
-    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
-        return;
-    new menu, keys;
-    get_user_menu(id, menu, keys);
-    if (menu == g_VoteMenu)
-        show_menu(id, 0, "^n", 1);
-}
-
 CloseVote()
 {
+    if (g_VoteMenu == -1)
+        return;
+    new menu = g_VoteMenu;
+    g_VoteMenu = -1;
+    CloseModeVoteMenu(menu);
+}
+
+SetVoteScreen(id, bool:dark)
+{
+    g_VoteDarkened[id] = dark;
+    g_SendingVoteFade = true;
+    SendModeVoteFade(id, g_ScreenFade, dark);
+    g_SendingVoteFade = false;
+}
+
+ClearVoteScreens()
+{
     for (new id = 1; id <= MaxClients; id++)
-        ClosePlayerVote(id);
+        if (g_VoteDarkened[id] && is_user_connected(id))
+        {
+            ClearSyncHud(id, g_VoteHud);
+            SetVoteScreen(id, false);
+        }
+}
+
+public KeepVoteScreenDark(message, destination, id)
+{
+    if (VotePresentationActive() && !g_SendingVoteFade && (!id || g_VoteDarkened[id]))
+        return PLUGIN_HANDLED;
+    return PLUGIN_CONTINUE;
+}
+
+public OnPlayerSpawn(id)
+{
+    if (VotePresentationActive() && IsHuman(id))
+        SetVoteScreen(id, true);
 }
 
 FinishVote()
@@ -675,7 +753,7 @@ FinishVote()
     new votes[4];
     GetVotes(votes);
     CloseVote();
-    new winner, count = g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof RETAKE_ROUND_GOALS;
+    new winner, count = VoteChoiceCount();
     for (new i = 1; i < count; i++)
         if (votes[i + 1] > votes[winner + 1])
             winner = i;
@@ -683,19 +761,25 @@ FinishVote()
     {
         switch (g_ModeChoices[winner])
         {
-            case DE_MODE_CLASSIC: g_State = RETAKE_CLASSIC;
+            case DE_MODE_CLASSIC:
+            {
+                ClearVoteScreens();
+                g_State = RETAKE_CLASSIC;
+            }
             case DE_MODE_RETAKE: OpenVote(RETAKE_VOTE_GOAL);
             case DE_MODE_MEAT:
             {
-                if (incom_teamdm_de_meat_start_vote())
-                    g_State = RETAKE_MEAT;
-                else
+                ClearVoteScreens();
+                // Release ScreenFade before TeamDM takes ownership of the next ballot.
+                g_State = RETAKE_MEAT;
+                if (!incom_teamdm_de_meat_start_vote())
                     CancelVote();
             }
         }
         return;
     }
 
+    ClearVoteScreens();
     g_Goal = RETAKE_ROUND_GOALS[winner];
     g_Wins[0] = g_Wins[1] = g_TSquad = g_RoundNumber = 0;
     arrayset(g_PlayerSquad, 0, sizeof g_PlayerSquad);
@@ -1147,7 +1231,7 @@ public PlayerCommand(id, command, seed)
     if (!is_user_alive(id))
         return FMRES_IGNORED;
 
-    if (g_State == RETAKE_RESULT || g_State == RETAKE_STARTING || g_State == RETAKE_LOADOUT)
+    if (VotePresentationActive() || g_State == RETAKE_RESULT || g_State == RETAKE_STARTING || g_State == RETAKE_LOADOUT)
     {
         set_uc(command, UC_ForwardMove, 0.0);
         set_uc(command, UC_SideMove, 0.0);
@@ -1164,7 +1248,7 @@ public PlayerCommand(id, command, seed)
 
 public BeforeDamage()
 {
-    if (g_State != RETAKE_RESULT && g_State != RETAKE_STARTING && g_State != RETAKE_LOADOUT)
+    if (!VotePresentationActive() && g_State != RETAKE_RESULT && g_State != RETAKE_STARTING && g_State != RETAKE_LOADOUT)
         return HC_CONTINUE;
     SetHookChainReturn(ATYPE_INTEGER, 0);
     return HC_SUPERCEDE;
@@ -1254,6 +1338,12 @@ public mapm_vote_finished(const map[], type, totalVotes)
         copy(g_NextMap, charsmax(g_NextMap), map);
 }
 
+public mapm_prepare_votelist(type)
+{
+    if (VotePresentationActive())
+        CancelVote();
+}
+
 public mapm_map_extended()
 {
     if (g_State == RETAKE_RESULT)
@@ -1281,8 +1371,8 @@ public MapIntermission()
     SaveRetakeStats();
     g_Intermission = true;
     ClearLoadouts();
-    if (Voting())
-        CloseVote();
+    if (VotePresentationActive())
+        CancelVote();
 }
 
 public server_changelevel(map[])

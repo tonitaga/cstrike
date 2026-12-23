@@ -7,6 +7,7 @@
 #include <incom_teamdm_layout>
 #include <incom_spawn_points>
 #include <incom_retake>
+#include <incom_mode_vote_ui>
 
 enum _:Ballot
 {
@@ -18,12 +19,6 @@ enum _:Ballot
     BALLOT_TEAMGOAL,
     BALLOT_MEATGOAL,
     BALLOT_SHOOTING
-};
-
-new const COUNTDOWN_SOUNDS[][] =
-{
-    "sound/fvox/one.wav", "sound/fvox/two.wav", "sound/fvox/three.wav",
-    "sound/fvox/four.wav", "sound/fvox/five.wav"
 };
 
 new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка", "Перехват"};
@@ -70,7 +65,6 @@ const RESULT_SECONDS = 7;
 const TASK_NEXT_MAP = 28160;
 const TASK_EXTENSION_RESET = 28161;
 const TASK_EXTENDED_MODE_RESTART = 28162;
-const FADE_STAY_OUT = 4;
 // One vote slot per possible menu choice across all ballots.
 const MAX_BALLOT_CHOICES = 5;
 // Winner MOTD row caps: the team table lists every winner, meat keeps a top ten.
@@ -187,8 +181,7 @@ public plugin_precache()
     if (!g_CsMap)
         PrecacheAnnouncerClips();
     if (!g_DeMap && !g_CsMap)
-        for (new i; i < sizeof COUNTDOWN_SOUNDS; i++)
-            precache_generic(COUNTDOWN_SOUNDS[i]);
+        PrecacheModeVoteUi();
 }
 
 public plugin_init()
@@ -651,7 +644,7 @@ UpdateVotePreparation(Float:now)
 {
     if (g_PrepareUntil == 0.0)
     {
-        g_PrepareUntil = now + float(sizeof COUNTDOWN_SOUNDS);
+        g_PrepareUntil = now + float(sizeof MODE_VOTE_COUNTDOWN);
         g_LastCountdown = 0;
     }
     if (now >= g_PrepareUntil)
@@ -667,10 +660,9 @@ UpdateVotePreparation(Float:now)
         return;
     }
 
-    new remaining = clamp(floatround(g_PrepareUntil - now, floatround_ceil), 1, sizeof COUNTDOWN_SOUNDS);
+    new remaining = clamp(floatround(g_PrepareUntil - now, floatround_ceil), 1, sizeof MODE_VOTE_COUNTDOWN);
     new bool:announce = remaining != g_LastCountdown;
     g_LastCountdown = remaining;
-    set_hudmessage(90, 245, 100, -1.0, 0.30, 0, 0.0, 1.05, 0.0, 0.0, -1);
     for (new id = 1; id <= MaxClients; id++)
     {
         if (!IsHuman(id))
@@ -680,10 +672,7 @@ UpdateVotePreparation(Float:now)
         if (justJoined)
             SetVoteScreen(id, true);
         if (announce || justJoined)
-        {
-            ShowSyncHudMsg(id, g_Hud, "Голосование за режим через %d", remaining);
-            rg_send_audio(id, COUNTDOWN_SOUNDS[remaining - 1]);
-        }
+            ShowModeVoteClock(id, g_Hud, remaining, true);
     }
 }
 
@@ -693,6 +682,7 @@ StartBallot(ballot)
     g_Deadline = get_gametime() + float(clamp(get_pcvar_num(g_VoteTime), 1, 60));
     arrayset(g_Votes, -1, sizeof g_Votes);
 
+    new title[96];
     switch (ballot)
     {
         case BALLOT_MODE:
@@ -707,26 +697,16 @@ StartBallot(ballot)
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
             if (g_HasSpawns)
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
-            g_Menu = menu_create("TeamDM: выберите режим", "SubmitVote");
+            copy(title, charsmax(title), MODE_VOTE_TITLE);
         }
-        case BALLOT_FLAGS: g_Menu = menu_create("Сколько флагов нужно для победы?", "SubmitVote");
-        case BALLOT_POINTS: g_Menu = menu_create("Сколько очков нужно для победы?", "SubmitVote");
-        case BALLOT_ARMS: g_Menu = menu_create("Гонка вооружений: как играем?", "SubmitVote");
-        case BALLOT_TEAMGOAL:
-        {
-            g_Menu = menu_create("Командный бой: сколько убийств до победы?", "SubmitVote");
-        }
-        case BALLOT_MEATGOAL:
-        {
-            g_Menu = menu_create("Мясорубка: сколько убийств сделаем?", "SubmitVote");
-        }
-        case BALLOT_SHOOTING: g_Menu = menu_create(g_AwpMap ? "Вид патронов" : "Как стреляем?", "SubmitVote");
+        case BALLOT_FLAGS: copy(title, charsmax(title), "Сколько флагов нужно для победы?");
+        case BALLOT_POINTS: copy(title, charsmax(title), "Сколько очков нужно для победы?");
+        case BALLOT_ARMS: copy(title, charsmax(title), "Гонка вооружений: как играем?");
+        case BALLOT_TEAMGOAL: copy(title, charsmax(title), "Командный бой: сколько убийств до победы?");
+        case BALLOT_MEATGOAL: copy(title, charsmax(title), "Мясорубка: сколько убийств до победы?");
+        case BALLOT_SHOOTING: copy(title, charsmax(title), g_AwpMap ? "Вид патронов" : "Как стреляем?");
     }
-    // A nonzero key mask keeps the menu visible after all vote choices are disabled.
-    menu_setprop(g_Menu, MPROP_EXIT, MEXIT_FORCE);
-    menu_setprop(g_Menu, MPROP_EXITNAME, "Закрыть");
-    for (new i; i < ChoiceCount(); i++)
-        menu_additem(g_Menu, "-", "", 0, g_MenuCallback);
+    g_Menu = CreateModeVoteMenu(title, "SubmitVote", g_MenuCallback, ChoiceCount());
 
     new votes[MAX_BALLOT_CHOICES];
     RefreshBallot(votes, 0);
@@ -751,7 +731,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
     new Float:now = get_gametime();
     new remaining = max(1, floatround(g_Deadline - now, floatround_ceil));
     g_NextMenu = g_Deadline - float(remaining - 1);
-    new choice[80], label[104];
+    new choice[80];
     for (new i; i < ChoiceCount(); i++)
     {
         switch (g_Ballot)
@@ -770,8 +750,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
                     copy(choice, charsmax(choice), SHOOTING_NAMES[i]);
             }
         }
-        formatex(label, charsmax(label), "%s (%d%%)", choice, total ? (votes[i] * 100 + total / 2) / total : 0);
-        menu_item_setname(g_Menu, i, label);
+        SetModeVoteChoice(g_Menu, i, choice, votes[i], total);
     }
 
     for (new id = 1; id <= MaxClients; id++)
@@ -784,8 +763,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
         if (IsVoter(id))
         {
             menu_display(id, g_Menu);
-            set_hudmessage(90, 245, 100, -1.0, 0.30, 0, 0.0, 1.25, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_Hud, "До конца голосования: %d с", remaining);
+            ShowModeVoteClock(id, g_Hud, remaining);
         }
     }
 }
@@ -1032,16 +1010,10 @@ CloseBallot()
     if (g_Menu == -1)
         return;
 
-    new menu = g_Menu, oldMenu, currentMenu;
+    new menu = g_Menu;
     g_Menu = -1;
     g_Ballot = BALLOT_NONE;
-    for (new id = 1; id <= MaxClients; id++)
-        if (is_user_connected(id) && player_menu_info(id, oldMenu, currentMenu) && currentMenu == menu)
-        {
-            menu_cancel(id);
-            show_menu(id, 0, "^n", 1);
-        }
-    menu_destroy(menu);
+    CloseModeVoteMenu(menu);
 }
 
 AbortBallot()
@@ -1057,15 +1029,7 @@ SetVoteScreen(id, bool:dark)
 {
     g_VoteDarkened[id] = dark;
     g_SendingVoteFade = true;
-    message_begin(MSG_ONE, g_ScreenFade, .player = id);
-    write_short(1);
-    write_short(1);
-    write_short(dark ? FADE_STAY_OUT : 0);
-    write_byte(0);
-    write_byte(0);
-    write_byte(0);
-    write_byte(dark ? 255 : 0);
-    message_end();
+    SendModeVoteFade(id, g_ScreenFade, dark);
     g_SendingVoteFade = false;
 }
 
