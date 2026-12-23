@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Карты
 
+- Добавлена `de_nuke_winter` в пул MapManager. Для `aim_deagle` и `aim_usp` добавлены точки спауна «Мясорубки».
 - Добавлены `aim_deagle` и `aim_usp` в пул MapManager.
 - Добавлена `cs_mansion_snow` в пул MapManager.
 - Добавлена `dm_wintercore` в пул MapManager. Для карты настроены точки спавна «Мясорубки» и точки появления подарков.
