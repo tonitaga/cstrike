@@ -43,7 +43,8 @@ new const GIFT_POST_COLOR[] = {255, 240, 160};
 new g_GiftShowAdmin, g_GiftShowBeam, g_GiftShowCount, g_GiftShowCursor;
 new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define MINE_OFFER_SECONDS 8.0
-#define MINE_SITE_RADIUS 40.0
+#define MINE_SITE_RADIUS 56.0
+#define MINE_SITE_STEP_HEIGHT 24.0
 #define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
@@ -1359,7 +1360,7 @@ OfferGiftMine(id, const key[], const Float:origin[3], point, kind)
     CopyPoint(g_MineOrigin[id], origin);
     g_MineOfferExpires[id] = get_gametime() + MINE_OFFER_SECONDS;
     set_dhudmessage(144, 235, 180, -1.0, 0.47, 0, 0.0, 2.5, 0.05, 0.0);
-    show_dhudmessage(id, "Можно заминировать подарок^nУдерживай [E] на месте подбора");
+    show_dhudmessage(id, "Можно заминировать подарок^nУдерживай [E] рядом с местом подбора");
     set_task(0.1, "TaskGiftMinePlant", TASK_GIFT_MINE + id, "", 0, "b");
 }
 
@@ -1375,6 +1376,23 @@ MineCooldownRemaining(const key[])
     return clamp(remaining, 0, cooldown);
 }
 
+bool:IsAtMineSite(id)
+{
+    if (!(pev(id, pev_flags) & FL_ONGROUND))
+        return false;
+
+    new Float:origin[3], Float:mins[3];
+    pev(id, pev_origin, origin);
+    pev(id, pev_mins, mins);
+
+    // Gifts sit on the floor, so compare against the player's feet.
+    new Float:height = origin[2] + mins[2] - g_MineOrigin[id][2];
+    new Float:x = origin[0] - g_MineOrigin[id][0];
+    new Float:y = origin[1] - g_MineOrigin[id][1];
+    return floatabs(height) <= MINE_SITE_STEP_HEIGHT
+        && x * x + y * y <= MINE_SITE_RADIUS * MINE_SITE_RADIUS;
+}
+
 public TaskGiftMinePlant(taskid)
 {
     new id = taskid - TASK_GIFT_MINE;
@@ -1386,26 +1404,19 @@ public TaskGiftMinePlant(taskid)
         return;
     }
 
-    new buttons = pev(id, pev_button);
+    new bool:holdingUse = (pev(id, pev_button) & IN_USE) != 0;
+    new Float:now = get_gametime();
     if (g_MineState[id] == MINE_PLANT_OFFER)
     {
-        if (get_gametime() >= g_MineOfferExpires[id])
+        if (now >= g_MineOfferExpires[id])
         {
             CancelMinePlant(id);
             return;
         }
-        if (!(buttons & IN_USE))
+        if (!holdingUse || !IsAtMineSite(id))
             return;
-
-        new Float:origin[3];
-        pev(id, pev_origin, origin);
-        if (!(pev(id, pev_flags) & FL_ONGROUND) || get_distance_f(origin, g_MineOrigin[id]) > MINE_SITE_RADIUS)
-        {
-            CancelMinePlant(id);
-            return;
-        }
         g_MineState[id] = MINE_PLANTING;
-        g_MinePlantStart[id] = get_gametime();
+        g_MinePlantStart[id] = now;
         g_MineStartHealth[id] = get_user_health(id);
         g_MineStartArmor[id] = cs_get_user_armor(id);
         g_MineStartTeam[id] = _:cs_get_user_team(id);
@@ -1413,11 +1424,7 @@ public TaskGiftMinePlant(taskid)
         return;
     }
 
-    new Float:playerOrigin[3];
-    pev(id, pev_origin, playerOrigin);
-    if (!(buttons & IN_USE) || !(pev(id, pev_flags) & FL_ONGROUND)
-        || get_distance_f(playerOrigin, g_MineOrigin[id]) > MINE_SITE_RADIUS
-        || get_user_health(id) < g_MineStartHealth[id]
+    if (get_user_health(id) < g_MineStartHealth[id]
         || cs_get_user_armor(id) < g_MineStartArmor[id]
         || _:cs_get_user_team(id) != g_MineStartTeam[id])
     {
@@ -1425,8 +1432,20 @@ public TaskGiftMinePlant(taskid)
         return;
     }
 
+    if (!holdingUse || !IsAtMineSite(id))
+    {
+        if (now >= g_MineOfferExpires[id])
+            CancelMinePlant(id);
+        else
+        {
+            g_MineState[id] = MINE_PLANT_OFFER;
+            rg_send_bartime(id, 0, true);
+        }
+        return;
+    }
+
     new duration = clamp(get_pcvar_num(g_MinePlantTime), 1, 10);
-    if (get_gametime() - g_MinePlantStart[id] < float(duration))
+    if (now - g_MinePlantStart[id] < float(duration))
         return;
 
     new key[40];
