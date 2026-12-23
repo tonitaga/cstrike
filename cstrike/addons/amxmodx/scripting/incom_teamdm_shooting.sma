@@ -13,6 +13,7 @@ enum _:Ballot
 {
     BALLOT_NONE,
     BALLOT_MODE,
+    BALLOT_MODE_RUNOFF,
     BALLOT_FLAGS,
     BALLOT_POINTS,
     BALLOT_ARMS,
@@ -635,7 +636,7 @@ public UpdateMatch()
     }
 
     if (now >= g_Deadline || total == players)
-        FinishBallot(votes, total);
+        FinishBallot(votes);
     else if (now >= g_NextMenu)
         RefreshBallot(votes, total);
 }
@@ -699,6 +700,7 @@ StartBallot(ballot)
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
             copy(title, charsmax(title), MODE_VOTE_TITLE);
         }
+        case BALLOT_MODE_RUNOFF: copy(title, charsmax(title), MODE_VOTE_RUNOFF_TITLE);
         case BALLOT_FLAGS: copy(title, charsmax(title), "Сколько флагов нужно для победы?");
         case BALLOT_POINTS: copy(title, charsmax(title), "Сколько очков нужно для победы?");
         case BALLOT_ARMS: copy(title, charsmax(title), "Гонка вооружений: как играем?");
@@ -716,7 +718,7 @@ ChoiceCount()
 {
     switch (g_Ballot)
     {
-        case BALLOT_MODE: return g_ModeChoiceCount;
+        case BALLOT_MODE, BALLOT_MODE_RUNOFF: return g_ModeChoiceCount;
         case BALLOT_FLAGS: return sizeof FLAG_GOALS;
         case BALLOT_POINTS: return sizeof POINT_GOALS;
         case BALLOT_ARMS: return sizeof ARMS_MODE_NAMES;
@@ -736,7 +738,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
     {
         switch (g_Ballot)
         {
-            case BALLOT_MODE: GetModeName(g_ModeChoices[i], choice, charsmax(choice));
+            case BALLOT_MODE, BALLOT_MODE_RUNOFF: GetModeName(g_ModeChoices[i], choice, charsmax(choice));
             case BALLOT_FLAGS: formatex(choice, charsmax(choice), "%d флагов", FLAG_GOALS[i]);
             case BALLOT_POINTS: formatex(choice, charsmax(choice), "%d очков", POINT_GOALS[i]);
             case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
@@ -785,32 +787,32 @@ public SubmitVote(id, menu, item)
     return PLUGIN_HANDLED;
 }
 
-FinishBallot(const votes[MAX_BALLOT_CHOICES], total)
+FinishBallot(const votes[MAX_BALLOT_CHOICES])
 {
-    new winner, highest, tied;
-    if (total)
-    {
-        for (new i; i < ChoiceCount(); i++)
-        {
-            if (votes[i] > highest)
-            {
-                highest = votes[i];
-                winner = i;
-                tied = 1;
-            }
-            else if (votes[i] == highest && highest && random_num(1, ++tied) == 1)
-                winner = i;
-        }
-    }
-
+    new leaders[MAX_BALLOT_CHOICES], count = GetModeVoteLeaders(votes, ChoiceCount(), leaders);
     new ballot = g_Ballot;
     CloseBallot();
+
+    if (ballot == BALLOT_MODE && count > 1)
+    {
+        for (new i; i < count; i++)
+            g_ModeChoices[i] = g_ModeChoices[leaders[i]];
+        g_ModeChoiceCount = count;
+        StartBallot(BALLOT_MODE_RUNOFF);
+        return;
+    }
+
+    new winner;
+    if (count)
+        winner = leaders[random_num(0, count - 1)];
+    else if (ballot == BALLOT_MODE_RUNOFF)
+        winner = random_num(0, g_ModeChoiceCount - 1);
     switch (ballot)
     {
-        case BALLOT_MODE:
+        case BALLOT_MODE, BALLOT_MODE_RUNOFF:
         {
             g_SelectedMode = g_ModeChoices[winner];
-            if (!total)
+            if (ballot == BALLOT_MODE && !count)
             {
                 // The map keeps its usual rules: no restart, no further ballots.
                 ClearVoteScreens();

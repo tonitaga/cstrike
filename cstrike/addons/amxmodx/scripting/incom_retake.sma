@@ -24,6 +24,7 @@ enum _:RetakeState
 {
     RETAKE_WAITING,
     RETAKE_VOTE_MODE,
+    RETAKE_VOTE_RUNOFF,
     RETAKE_VOTE_GOAL,
     RETAKE_CLASSIC,
     RETAKE_MEAT,
@@ -87,6 +88,7 @@ new bool:g_MapEligible, bool:g_Intermission, bool:g_SwapPending, bool:g_Settings
 new bool:g_Show[MAX_PLAYERS + 1], bool:g_HEQueued[MAX_PLAYERS + 1];
 new bool:g_Attached[MAX_PLAYERS + 1], bool:g_Restarting, g_SpawnBeam;
 new g_PlayerSquad[MAX_PLAYERS + 1], g_PreviousMaxRounds, g_PreviousWinLimit;
+new bool:g_RequestedTransfer[MAX_PLAYERS + 1], g_SwapPartner[MAX_PLAYERS + 1];
 new g_MapTimeLimit, Float:g_PreviousMapLimit, Float:g_MapLimitHeldAt;
 new bool:g_MapLimitHeld;
 new g_ChangedCvars[sizeof ROUND_CVARS], g_PreviousValues[sizeof ROUND_CVARS][24];
@@ -159,6 +161,7 @@ public plugin_init()
     register_concmd("amx_retake_spawn_add", "AddPoint", ADMIN_CFG, "<A|B> <T|CT>");
     register_concmd("amx_retake_spawn_remove", "RemovePoint", ADMIN_CFG, "<номер>");
     register_concmd("amx_retake_spawn_show", "TogglePoints", ADMIN_CFG, "- показать или скрыть точки");
+    register_concmd("amx_retake_swap", "QueueAdminSwap", ADMIN_CFG, "<игрок|#userid> <игрок|#userid>");
 
     RegisterHookChain(RG_CSGameRules_RestartRound, "BeforeRestart");
     RegisterHookChain(RG_CSGameRules_RestartRound, "AfterRestart", true);
@@ -216,6 +219,14 @@ public client_disconnected(id)
     g_Ballots[id] = 0;
     g_VoteDarkened[id] = false;
     g_PlayerSquad[id] = 0;
+    g_RequestedTransfer[id] = false;
+    new partner = g_SwapPartner[id];
+    if (partner)
+    {
+        g_SwapPartner[id] = g_SwapPartner[partner] = 0;
+        if (is_user_connected(partner))
+            client_print_color(partner, print_team_default, "%s Обмен отменён: второй игрок вышел.", PREFIX);
+    }
     g_StatsPlayer[id] = 0;
     g_LoadoutPending[id] = false;
     g_Show[id] = g_HEQueued[id] = g_Attached[id] = false;
@@ -258,6 +269,22 @@ RestoreRetakeSquad(id)
     {
         ArrayGetArray(g_StatsRows, index, row);
         g_PlayerSquad[id] = row[RETAKE_STATS_SQUAD];
+    }
+}
+
+UpdateRetakeSquad(id, squad)
+{
+    g_PlayerSquad[id] = squad;
+    new auth[35], row[RetakePlayerStats];
+    get_user_authid(id, auth, charsmax(auth));
+    TrackRetakePlayer(id, auth);
+
+    new index = g_StatsPlayer[id] - 1;
+    if (index >= 0)
+    {
+        ArrayGetArray(g_StatsRows, index, row);
+        row[RETAKE_STATS_SQUAD] = squad;
+        ArraySetArray(g_StatsRows, index, row);
     }
 }
 
@@ -324,7 +351,7 @@ bool:MatchActive()
 
 bool:Voting()
 {
-    return g_State == RETAKE_VOTE_MODE || g_State == RETAKE_VOTE_GOAL;
+    return RETAKE_VOTE_MODE <= g_State <= RETAKE_VOTE_GOAL;
 }
 
 bool:VotePresentationActive()
@@ -519,7 +546,11 @@ bool:VoteStillAvailable()
     if (is_vote_started() || is_vote_finished())
         return false;
     new modes = AvailableModes();
-    return g_State == RETAKE_VOTE_GOAL ? (modes & (1 << DE_MODE_RETAKE)) != 0 : modes == g_ModeMask;
+    if (g_State == RETAKE_VOTE_GOAL)
+        return (modes & (1 << DE_MODE_RETAKE)) != 0;
+    if (g_State == RETAKE_VOTE_RUNOFF)
+        return (modes & g_ModeMask) == g_ModeMask;
+    return modes == g_ModeMask;
 }
 
 public UpdateRetake()
@@ -604,7 +635,7 @@ PrepareVote(Float:now, modes)
 OpenVote(nextStage, modes = 0)
 {
     g_State = nextStage;
-    if (nextStage == RETAKE_VOTE_MODE)
+    if (nextStage != RETAKE_VOTE_GOAL)
     {
         g_ModeMask = modes;
         g_ModeChoiceCount = 0;
@@ -614,8 +645,14 @@ OpenVote(nextStage, modes = 0)
     }
     arrayset(g_Ballots, 0, sizeof g_Ballots);
     g_VoteUntil = get_gametime() + float(clamp(get_pcvar_num(g_VoteSeconds), 3, 60));
-    g_VoteMenu = CreateModeVoteMenu(nextStage == RETAKE_VOTE_MODE ? MODE_VOTE_TITLE : "Перехват: сколько раундов до победы?",
-        "VoteHandler", g_VoteCallback, VoteChoiceCount());
+    new title[96];
+    switch (nextStage)
+    {
+        case RETAKE_VOTE_MODE: copy(title, charsmax(title), MODE_VOTE_TITLE);
+        case RETAKE_VOTE_RUNOFF: copy(title, charsmax(title), MODE_VOTE_RUNOFF_TITLE);
+        case RETAKE_VOTE_GOAL: copy(title, charsmax(title), "Перехват: сколько раундов до победы?");
+    }
+    g_VoteMenu = CreateModeVoteMenu(title, "VoteHandler", g_VoteCallback, VoteChoiceCount());
     DrawVote();
 }
 
@@ -630,17 +667,17 @@ CancelVote()
 
 VoteChoiceCount()
 {
-    return g_State == RETAKE_VOTE_MODE ? g_ModeChoiceCount : sizeof RETAKE_ROUND_GOALS;
+    return g_State == RETAKE_VOTE_GOAL ? sizeof RETAKE_ROUND_GOALS : g_ModeChoiceCount;
 }
 
-GetVotes(votes[4])
+GetVotes(votes[3])
 {
     new total;
-    arrayset(votes, 0, 4);
+    arrayset(votes, 0, 3);
     for (new id = 1; id <= MaxClients; id++)
         if (IsPlaying(id, true) && g_Ballots[id])
         {
-            votes[g_Ballots[id]]++;
+            votes[g_Ballots[id] - 1]++;
             total++;
         }
     return total;
@@ -656,17 +693,17 @@ bool:AllVoted()
 
 DrawVote()
 {
-    new votes[4], total = GetVotes(votes);
+    new votes[3], total = GetVotes(votes);
     new left = max(1, floatround(g_VoteUntil - get_gametime(), floatround_ceil));
     g_LastVoteSecond = left;
     new choice[80];
     for (new i; i < VoteChoiceCount(); i++)
     {
-        if (g_State == RETAKE_VOTE_MODE)
+        if (g_State != RETAKE_VOTE_GOAL)
             copy(choice, charsmax(choice), DE_MODE_NAMES[g_ModeChoices[i]]);
         else
             num_to_str(RETAKE_ROUND_GOALS[i], choice, charsmax(choice));
-        SetModeVoteChoice(g_VoteMenu, i, choice, votes[i + 1], total);
+        SetModeVoteChoice(g_VoteMenu, i, choice, votes[i], total);
     }
     for (new id = 1; id <= MaxClients; id++)
     {
@@ -750,14 +787,24 @@ FinishVote()
         CancelVote();
         return;
     }
-    new votes[4];
+    new votes[3], leaders[3];
     GetVotes(votes);
+    new count = GetModeVoteLeaders(votes, VoteChoiceCount(), leaders);
     CloseVote();
-    new winner, count = VoteChoiceCount();
-    for (new i = 1; i < count; i++)
-        if (votes[i + 1] > votes[winner + 1])
-            winner = i;
-    if (g_State == RETAKE_VOTE_MODE)
+
+    if (g_State == RETAKE_VOTE_MODE && count > 1)
+    {
+        new finalists;
+        for (new i; i < count; i++)
+            finalists |= 1 << g_ModeChoices[leaders[i]];
+        OpenVote(RETAKE_VOTE_RUNOFF, finalists);
+        return;
+    }
+
+    new winner = count ? leaders[0] : 0;
+    if (g_State == RETAKE_VOTE_RUNOFF)
+        winner = count ? leaders[random_num(0, count - 1)] : random_num(0, g_ModeChoiceCount - 1);
+    if (g_State != RETAKE_VOTE_GOAL)
     {
         switch (g_ModeChoices[winner])
         {
@@ -782,6 +829,7 @@ FinishVote()
     ClearVoteScreens();
     g_Goal = RETAKE_ROUND_GOALS[winner];
     g_Wins[0] = g_Wins[1] = g_TSquad = g_RoundNumber = 0;
+    ClearRetakeTransfers();
     arrayset(g_PlayerSquad, 0, sizeof g_PlayerSquad);
     arrayset(g_StatsPlayer, 0, sizeof g_StatsPlayer);
     TrieClear(g_StatsIndex);
@@ -848,6 +896,7 @@ ReleaseMapTimeLimit()
 StopMatch()
 {
     SaveRetakeStats();
+    ClearRetakeTransfers();
     ClearLoadouts();
     g_MatchBomb = 0;
     RestoreSettings();
@@ -869,8 +918,10 @@ public BeforeRestart()
 
     ClearLoadouts();
     new counts[3], humans[3], available[2], sites;
+    new TeamName:transfers[MAX_PLAYERS + 1];
     CountSides(counts);
     CountSides(humans, true);
+    PlanRetakeTransfers(counts, humans, transfers);
     new required = max(MIN_POINTS, max(counts[_:TEAM_TERRORIST], counts[_:TEAM_CT]));
     for (new site; site < 2; site++)
         if (SiteReady(site, required))
@@ -886,6 +937,7 @@ public BeforeRestart()
         return HC_CONTINUE;
     }
 
+    ApplyRetakeTransfers(transfers);
     if (g_SwapPending)
     {
         rg_swap_all_players();
@@ -902,6 +954,138 @@ public BeforeRestart()
             set_member(id, m_bNotKilled, false);
     }
     return HC_CONTINUE;
+}
+
+bool:CanRequestRetakeTransfer()
+{
+    return RETAKE_LOADOUT <= g_State <= RETAKE_BETWEEN;
+}
+
+TeamName:OtherRetakeSide(TeamName:team)
+{
+    return team == TEAM_TERRORIST ? TEAM_CT : TEAM_TERRORIST;
+}
+
+bool:CanBalanceRetake(const counts[3], const humans[3], TeamName:from, TeamName:to)
+{
+    return counts[_:from] > counts[_:to] && humans[_:from] > 1;
+}
+
+RequestRetakeTransfer(id)
+{
+    if (!CanRequestRetakeTransfer() || !IsPlaying(id, true))
+        return;
+    if (g_SwapPartner[id])
+    {
+        client_print_color(id, print_team_default, "%s Администратор уже запланировал ваш обмен.", PREFIX);
+        return;
+    }
+    if (g_RequestedTransfer[id])
+    {
+        client_print_color(id, print_team_default, "%s Ваш переход уже запланирован на следующий раунд.", PREFIX);
+        return;
+    }
+
+    new counts[3], humans[3];
+    CountSides(counts);
+    CountSides(humans, true);
+    new TeamName:from = get_member(id, m_iTeam);
+    if (!CanBalanceRetake(counts, humans, from, OtherRetakeSide(from)))
+    {
+        client_print_color(id, print_team_default, "%s Переход доступен из большего состава, если в нём остаётся реальный игрок.", PREFIX);
+        return;
+    }
+    g_RequestedTransfer[id] = true;
+    client_print_color(id, print_team_default, "%s Переход в другой состав запланирован на следующий раунд.", PREFIX);
+}
+
+public QueueAdminSwap(id, flags, command)
+{
+    if (!cmd_access(id, flags, command, 3))
+        return PLUGIN_HANDLED;
+    if (!CanRequestRetakeTransfer())
+    {
+        console_print(id, "[Перехват] Обмен доступен во время матча.");
+        return PLUGIN_HANDLED;
+    }
+
+    new firstArg[MAX_NAME_LENGTH], secondArg[MAX_NAME_LENGTH];
+    read_argv(1, firstArg, charsmax(firstArg));
+    read_argv(2, secondArg, charsmax(secondArg));
+    new targetFlags = CMDTARGET_OBEY_IMMUNITY | CMDTARGET_ALLOW_SELF | CMDTARGET_NO_BOTS;
+    new first = cmd_target(id, firstArg, targetFlags);
+    new second = cmd_target(id, secondArg, targetFlags);
+    if (!first || !second)
+        return PLUGIN_HANDLED;
+    if (!IsPlaying(first, true) || !IsPlaying(second, true)
+        || get_member(first, m_iTeam) == get_member(second, m_iTeam))
+    {
+        console_print(id, "[Перехват] Выберите двух игроков из разных составов.");
+        return PLUGIN_HANDLED;
+    }
+    if (g_SwapPartner[first] || g_SwapPartner[second])
+    {
+        console_print(id, "[Перехват] Для одного из игроков уже запланирован обмен.");
+        return PLUGIN_HANDLED;
+    }
+
+    g_RequestedTransfer[first] = g_RequestedTransfer[second] = false;
+    g_SwapPartner[first] = second;
+    g_SwapPartner[second] = first;
+    console_print(id, "[Перехват] Обмен запланирован на следующий раунд.");
+    client_print_color(first, print_team_default, "%s Администратор запланировал ваш обмен на следующий раунд.", PREFIX);
+    client_print_color(second, print_team_default, "%s Администратор запланировал ваш обмен на следующий раунд.", PREFIX);
+    return PLUGIN_HANDLED;
+}
+
+PlanRetakeTransfers(counts[3], humans[3], TeamName:transfers[MAX_PLAYERS + 1])
+{
+    // A transfer can reverse a one-player difference. Do not bounce players back in the same round.
+    new TeamName:larger = counts[_:TEAM_TERRORIST] > counts[_:TEAM_CT] ? TEAM_TERRORIST : TEAM_CT;
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        new partner = g_SwapPartner[id];
+        if ((!g_RequestedTransfer[id] && !partner) || !IsPlaying(id, true))
+            continue;
+        new TeamName:from = get_member(id, m_iTeam);
+        new TeamName:to = OtherRetakeSide(from);
+        if (partner)
+        {
+            if (IsPlaying(partner, true) && get_member(partner, m_iTeam) == to)
+                transfers[id] = to;
+        }
+        else if (g_RequestedTransfer[id] && from == larger && CanBalanceRetake(counts, humans, from, to))
+        {
+            transfers[id] = to;
+            counts[_:from]--;
+            counts[_:to]++;
+            humans[_:from]--;
+            humans[_:to]++;
+        }
+    }
+}
+
+ApplyRetakeTransfers(const TeamName:transfers[MAX_PLAYERS + 1])
+{
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        new TeamName:team = transfers[id];
+        if (team != TEAM_UNASSIGNED)
+        {
+            rg_set_user_team(id, team, .check_win_conditions = false);
+            UpdateRetakeSquad(id, 1 + (team == TEAM_TERRORIST ? g_TSquad : 1 - g_TSquad));
+            client_print_color(id, print_team_default, "%s Вы перешли в другой состав.", PREFIX);
+        }
+        else if ((g_RequestedTransfer[id] || g_SwapPartner[id]) && is_user_connected(id))
+            client_print_color(id, print_team_default, "%s Переход отменён: составы изменились.", PREFIX);
+    }
+    ClearRetakeTransfers();
+}
+
+ClearRetakeTransfers()
+{
+    arrayset(g_RequestedTransfer, false, sizeof g_RequestedTransfer);
+    arrayset(g_SwapPartner, 0, sizeof g_SwapPartner);
 }
 
 bool:ChooseRoundBombSpot(const sites[], count)
@@ -1111,20 +1295,24 @@ public BeforeChooseTeam(id, MenuChooseTeam:slot)
     if (!MatchActive() || slot == MenuChoose_Spec || is_user_bot(id))
         return HC_CONTINUE;
 
+    if (IsPlaying(id))
+    {
+        new MenuChooseTeam:current = get_member(id, m_iTeam) == TEAM_TERRORIST ? MenuChoose_T : MenuChoose_CT;
+        if (slot == current)
+            return HC_CONTINUE;
+        if (slot == MenuChoose_T || slot == MenuChoose_CT)
+            RequestRetakeTransfer(id);
+        else
+            client_print_color(id, print_team_default, "%s Выберите сторону другого состава, чтобы запросить переход.", PREFIX);
+        SetHookChainReturn(ATYPE_INTEGER, 0);
+        return HC_SUPERCEDE;
+    }
+
     if (!g_PlayerSquad[id])
         RestoreRetakeSquad(id);
     new MenuChooseTeam:assigned;
     if (g_PlayerSquad[id])
         assigned = g_PlayerSquad[id] - 1 == g_TSquad ? MenuChoose_T : MenuChoose_CT;
-    if (IsPlaying(id))
-    {
-        if (!assigned || slot == assigned)
-            return HC_CONTINUE;
-        client_print_color(id, print_team_default, "%s Стороны меняются автоматически после раунда.", PREFIX);
-        SetHookChainReturn(ATYPE_INTEGER, 0);
-        return HC_SUPERCEDE;
-    }
-
     new counts[3], capacity = max(SiteCapacity(0), SiteCapacity(1));
     CountSides(counts);
     if (!assigned)
@@ -1297,6 +1485,7 @@ ShowMatchHud()
 FinishMatch(winner)
 {
     SaveRetakeStats(winner);
+    ClearRetakeTransfers();
     g_State = RETAKE_RESULT;
     g_ResultUntil = get_gametime() + 6.0;
     g_NextMapCheck = g_ResultUntil;

@@ -9,6 +9,23 @@ new const MODE_VOTE_COUNTDOWN[][] =
     "sound/fvox/four.wav", "sound/fvox/five.wav"
 };
 new const MODE_VOTE_TITLE[] = "Выберите режим";
+new const MODE_VOTE_RUNOFF_TITLE[] = "Второй тур — выберите режим";
+
+stock GetModeVoteLeaders(const votes[], choices, leaders[])
+{
+    new highest, count;
+    for (new i; i < choices; i++)
+    {
+        if (votes[i] > highest)
+        {
+            highest = votes[i];
+            count = 0;
+        }
+        if (highest && votes[i] == highest)
+            leaders[count++] = i;
+    }
+    return count;
+}
 
 stock PrecacheModeVoteUi()
 {
