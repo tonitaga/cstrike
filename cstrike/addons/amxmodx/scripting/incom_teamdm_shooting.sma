@@ -1302,6 +1302,12 @@ bool:BuildAnnouncerFile(out[], len)
             AnnouncerFileName(out, len, "bombardment", goal, "");
             return true;
         }
+        case TEAMDM_MODE_LAST_BULLET:
+        {
+            num_to_str(g_MeatGoal, goal, charsmax(goal));
+            AnnouncerFileName(out, len, "last_bullet", goal, "");
+            return true;
+        }
         case TEAMDM_MODE_FLAG:
         {
             copy(kind, charsmax(kind), "flag");
@@ -1353,11 +1359,12 @@ PrecacheAnnouncerClips()
     static const GOALS_FLAG[4][4] = { "10", "15", "20", "30" };
     static const GOALS_POINTS[3][4] = { "300", "400", "500" };
     static const ARMS_FORMATS[2][6] = { "team", "ffa" };
-    new bombardmentGoal[12];
+    new soloGoal[12];
     for (new i; i < sizeof SPECIAL_SOLO_GOALS; i++)
     {
-        num_to_str(SPECIAL_SOLO_GOALS[i], bombardmentGoal, charsmax(bombardmentGoal));
-        PrecacheAnnouncerClip("bombardment", bombardmentGoal, "");
+        num_to_str(SPECIAL_SOLO_GOALS[i], soloGoal, charsmax(soloGoal));
+        PrecacheAnnouncerClip("bombardment", soloGoal, "");
+        PrecacheAnnouncerClip("last_bullet", soloGoal, "");
     }
 
     if (g_DeMap)

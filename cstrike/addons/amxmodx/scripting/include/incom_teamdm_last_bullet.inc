@@ -35,8 +35,8 @@ GrantLastBullet(id)
         return;
 
     item = rg_find_weapon_bpack_by_name(id, "weapon_deagle");
-    if (item > 0 && !get_member(item, m_Weapon_iClip) && !rg_get_user_bpammo(id, WEAPON_DEAGLE))
-        SetLastBulletReserve(id, 1);
+    if (item > 0)
+        SetLastBulletReserve(id, rg_get_user_bpammo(id, WEAPON_DEAGLE) + 1);
 }
 
 SetLastBulletReserve(id, amount)
