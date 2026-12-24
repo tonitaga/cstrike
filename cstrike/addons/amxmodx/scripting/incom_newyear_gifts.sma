@@ -508,13 +508,13 @@ public plugin_init()
     g_LegendaryMultiplier = register_cvar("incom_newyear_gifts_legendary_multiplier", "10.0");
     g_KillReward = register_cvar("incom_newyear_gifts_kill_reward", "2");
     g_KillCooldown = register_cvar("incom_newyear_gifts_kill_cooldown", "20");
-    g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "10.0");
+    g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "0.20");
     g_DuplicateMultiplierLegendary = register_cvar("incom_case_duplicate_multiplier_legendary_weapon", "6.0");
     g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "4.0");
     g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.0");
-    g_PalettePrice = register_cvar("incom_palette_case_price", "90");
-    g_HeritagePrice = register_cvar("incom_heritage_case_price", "90");
-    g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "60");
+    g_PalettePrice = register_cvar("incom_palette_case_price", "60");
+    g_HeritagePrice = register_cvar("incom_heritage_case_price", "100");
+    g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "90");
     g_CaseMotdUrl = register_cvar("incom_newyear_gifts_case_motd_url", "");
     g_ExchangeRate = register_cvar("incom_exchange_snowflakes", "2.0");
 
@@ -2276,15 +2276,10 @@ CasePrice(type)
     return clamp(get_pcvar_num(price), 1, GIFT_MAX_BALANCE);
 }
 
-// Skin prices are a fixed ladder per rarity scaled by the case price and the
-// quality multiplier: Цена = Ступень × Множитель × ЦенаКейса / 120. The number
-// of sibling skins of the same rarity no longer affects the price, and rounding
-// stays in the player's favour. The steps calibrate to the reference case:
-// обычный 10, редкий 37, эпический 266, легендарный 2400, нож 15 000 за кейс 60.
-new const PRICE_STEPS[CASE_RARITY_COUNT + 1] = {10, 37, 133, 800, 3000};
+// Firearm prices use a fixed rarity ladder scaled by the live case price.
+new const PRICE_STEPS[CASE_RARITY_COUNT] = {10, 37, 133, 800};
 
-// Quality multipliers keep their cvars: обычное/редкое ×2, эпическое ×4,
-// легендарное ×6, нож ×10. Multipliers are converted to hundredths for the math.
+// Multipliers are converted to hundredths for the price calculation.
 stock DuplicateMultiplierHundredth(group)
 {
     new cvar = g_DuplicateMultiplierOther;
@@ -2300,11 +2295,21 @@ stock DuplicateMultiplierHundredth(group)
 stock SkinValue(type, skin)
 {
     new group = CaseRewardGroup(skin);
-    new head = PRICE_STEPS[group] * DuplicateMultiplierHundredth(group);
+    new multiplier = DuplicateMultiplierHundredth(group);
     new price = CasePrice(type);
-    if (head > cellmax / price)
-        return cellmax;
-    return (head * price + 11999) / 12000;
+    if (group == CASE_RARITY_COUNT)
+    {
+        new weight = CaseGroupWeight(type, group);
+        if (!weight)
+            return 0;
+        return ScaleRewardRoundedUp(price * (CASE_DROP_ROLL_COUNT / 100), multiplier, weight);
+    }
+
+    new head = PRICE_STEPS[group] * multiplier;
+    new remainder = head % 12000;
+    // Scale both factors before multiplying their remainders.
+    return head / 12000 * price + price / 12000 * remainder
+        + (remainder * (price % 12000) + 11999) / 12000;
 }
 
 ScaleRewardRoundedUp(amount, multiplier, divisor)
@@ -2600,7 +2605,7 @@ bool:BuildCaseContents(type, packet[], size)
         for (new group = CASE_RARITY_COUNT; group >= CASE_RARITY_COMMON; group--)
         {
             new skins[5], count = TokenGroupSkins(type, group, skins);
-            if (!AppendCaseContentsGroup(type, skins, count, TokenGroupWeight(type, group), packet, size, offset))
+            if (!AppendCaseContentsGroup(type, skins, count, CaseGroupWeight(type, group), packet, size, offset))
                 return false;
         }
     }
@@ -2773,7 +2778,7 @@ TokenGroupSkins(type, group, skins[5])
     return count;
 }
 
-TokenGroupWeight(type, group)
+CaseGroupWeight(type, group)
 {
     if (type == CASE_TYPE_PALETTE)
         return PALETTE_WEIGHTS[group];
@@ -2784,7 +2789,7 @@ TokenCaseRoll(type, roll)
 {
     for (new group; group <= CASE_RARITY_COUNT; group++)
     {
-        new weight = TokenGroupWeight(type, group);
+        new weight = CaseGroupWeight(type, group);
         if (roll < weight)
         {
             new skins[5], count = TokenGroupSkins(type, group, skins);
@@ -2983,7 +2988,7 @@ bool:ShowCaseScene(id, caseId, balance)
         legendaryCount = TokenGroupSkins(caseId, CASE_RARITY_COUNT, knives);
         for (new i; i < legendaryCount; i++)
             legendary[i] = CaseSkinCode(caseId, knives[i]);
-        legendaryWeight = TokenGroupWeight(caseId, CASE_RARITY_COUNT);
+        legendaryWeight = CaseGroupWeight(caseId, CASE_RARITY_COUNT);
     }
     else
     {
