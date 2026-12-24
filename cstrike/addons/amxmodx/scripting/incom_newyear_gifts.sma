@@ -16,12 +16,14 @@
 
 native bool:is_vote_started();
 
+// Profile transfers can load two inventories and their case queues at once.
+#pragma dynamic 16384
+
 #define MAX_GIFTS 24
 #define MAX_GIFT_POINTS 128
 #define AUTO_POINT_LIFETIME 120.0
 #define AUTO_POINT_SPACING 84.0
 #define MAX_FLOOR_SHIFT 64.0
-#define CASE_STOCK_MAX 50
 #define QUEST_DATA 192
 #define QUEST_MARKER "|Q1 "
 #define PROFILE_SIZE ((GIFT_COLLECTION_SIZE + 1) * 7 + sizeof CASE_TYPES * (CASE_STOCK_MAX + 1) + QUEST_DATA + 1)
@@ -48,6 +50,7 @@ new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define MINE_EXPLOSION_SOUND "weapons/c4_explode1.wav"
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
+#define CASE_PURCHASE_MAX 50
 #define CASE_FAST_BATCH 5
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
 #define CASE_OPEN_ALL_FAST (CASE_STOCK_MAX + 2)
@@ -127,7 +130,7 @@ new const CASE_TYPES[CASE_TYPE_COUNT + TOKEN_CASE_COUNT][CaseType] = {
     {CASE_EVENT_TOKENS, "Наследие", true}
 };
 new const CASE_ALPHABET[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
-new const CASE_BATCH_QUANTITIES[] = {1, 2, CASE_BATCH_MAX};
+new const CASE_BATCH_QUANTITIES[] = {1, 2, CASE_BATCH_MAX, CASE_PURCHASE_MAX};
 
 // Fair odds: the win chance equals 1 / multiplier. Multipliers are stored as hundredths.
 new const UPGRADE_MULTIPLIERS[UPGRADE_MULTIPLIER_COUNT] = {150, 200, 500, 1000, 2500};
@@ -2477,7 +2480,7 @@ ShowCaseQuantity(id, type, bool:purchase)
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
     new stored = strlen(cases[type]);
-    new limit = min(CASE_BATCH_MAX, purchase ? CASE_STOCK_MAX - stored : stored);
+    new limit = purchase ? CASE_STOCK_MAX - stored : min(CASE_BATCH_MAX, stored);
     if (!limit && !purchase)
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
 
@@ -2486,8 +2489,8 @@ ShowCaseQuantity(id, type, bool:purchase)
     new title[160], label[80], data[16], unit[24];
     CaseCurrency(type, unit, charsmax(unit), true);
     if (purchase)
-        formatex(title, charsmax(title), "\yКупить «%s»^n\w%s: \y%d \w| В наличии: \y%d",
-                 CASE_TYPES[type][CaseName], unit, balance, stored);
+        formatex(title, charsmax(title), "\yКупить «%s»^n\w%s: \y%d \w| В наличии: \y%d/%d",
+                 CASE_TYPES[type][CaseName], unit, balance, stored, CASE_STOCK_MAX);
     else
         formatex(title, charsmax(title), "\yОткрыть «%s»^n\wВ наличии: \y%d",
                  CASE_TYPES[type][CaseName], stored);
@@ -2540,7 +2543,7 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
     type = str_to_num(typeText);
     count = str_to_num(countText);
     return type >= 0 && type < sizeof CASE_TYPES
-        && (count == 0 || count == 1 || count == 2 || count == CASE_BATCH_MAX
+        && (count == 0 || count == 1 || count == 2 || count == CASE_BATCH_MAX || count == CASE_PURCHASE_MAX
             || count == CASE_OPEN_ALL || count == CASE_OPEN_ALL_FAST || count == CASE_VIEW_CONTENTS);
 }
 
@@ -2668,7 +2671,7 @@ CaseSkinCode(type, skin)
 public BuyCaseQuantity(id, menu, item)
 {
     new type, count;
-    if (!ReadCaseQuantity(menu, item, type, count) || count > CASE_BATCH_MAX || !CASE_TYPES[type][CaseAvailable])
+    if (!ReadCaseQuantity(menu, item, type, count) || count > CASE_PURCHASE_MAX || !CASE_TYPES[type][CaseAvailable])
         return PLUGIN_HANDLED;
     if (count == CASE_VIEW_CONTENTS)
         return ShowCaseContents(id, type);
@@ -2813,7 +2816,7 @@ bool:QueueCaseRewards(type, count, queue[CASE_STOCK_MAX + 1], stored)
 public OpenCaseQuantity(id, menu, item)
 {
     new type, count;
-    if (!ReadCaseQuantity(menu, item, type, count))
+    if (!ReadCaseQuantity(menu, item, type, count) || count == CASE_PURCHASE_MAX)
         return PLUGIN_HANDLED;
     if (count == CASE_VIEW_CONTENTS)
         return ShowCaseContents(id, type);
@@ -2968,8 +2971,8 @@ bool:ShowCaseScene(id, caseId, balance)
     if (!GetCaseMotdUrl(url, charsmax(url)))
         return false;
 
-    new packet[CASE_STOCK_MAX * 4 + 1], filler[CASE_MOTD_ITEMS + 1];
-    new epic[CASE_STOCK_MAX + 1], legendary[CASE_STOCK_MAX + 1], epicCount, legendaryCount;
+    new packet[CASE_STOCK_MAX + 1], sold[(CASE_STOCK_MAX + 4) / 5 + 1], filler[CASE_MOTD_ITEMS + 1];
+    new epic[sizeof CASE_ALPHABET], legendary[sizeof CASE_ALPHABET], epicCount, legendaryCount;
     new epicWeight, legendaryWeight;
     if (CaseUsesTokens(caseId))
     {
@@ -2995,16 +2998,30 @@ bool:ShowCaseScene(id, caseId, balance)
         epicWeight = CaseDropWeight(caseId, CASE_WEAPON_BUTTERFLY, CASE_RARITY_EPIC);
         legendaryWeight = CaseDropWeight(caseId, CASE_WEAPON_BUTTERFLY, CASE_RARITY_LEGENDARY);
     }
-    new base = sizeof CASE_ALPHABET - 1;
+    // A bit per sale plus one price per rarity keeps large batches inside the MOTD URL limit.
+    new prices[CASE_RARITY_COUNT + 1], partialIndex, partialCredit, mask;
     for (new i; i < g_RevealCount[id]; i++)
     {
-        new credit = g_RevealCredit[id][i];
-        if (credit >= base * base * base)
-            return false;
-        packet[4 * i] = CaseSkinCode(caseId, g_RevealReward[id][i]);
-        packet[4 * i + 1] = CASE_ALPHABET[credit / (base * base)];
-        packet[4 * i + 2] = CASE_ALPHABET[credit / base % base];
-        packet[4 * i + 3] = CASE_ALPHABET[credit % base];
+        new reward = g_RevealReward[id][i], credit = g_RevealCredit[id][i], bit = i % 5;
+        packet[i] = CaseSkinCode(caseId, reward);
+        if (credit)
+        {
+            new group = CaseRewardGroup(reward);
+            mask |= 1 << bit;
+            if (!prices[group])
+                prices[group] = credit;
+            else if (prices[group] != credit)
+            {
+                // At most the sale that fills the wallet can have a reduced payout.
+                partialIndex = i + 1;
+                partialCredit = credit;
+            }
+        }
+        if (bit == 4 || i + 1 == g_RevealCount[id])
+        {
+            sold[i / 5] = CASE_ALPHABET[mask];
+            mask = 0;
+        }
     }
     for (new i; i < CASE_MOTD_ITEMS; i++)
     {
@@ -3017,13 +3034,14 @@ bool:ShowCaseScene(id, caseId, balance)
         } while (GiftSkinWeapon(skin) == CASE_WEAPON_BUTTERFLY);
         filler[i] = CaseSkinCode(caseId, skin);
     }
-    new address[511];
-    if (strlen(url) + strlen(packet) + strlen(filler) + epicCount + legendaryCount + 89 >= charsmax(address))
-        return false;
-    formatex(address, charsmax(address), "%s%ccaseview=27&turn=%d-%d#!.%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d;%d",
+    new address[768];
+    new length = formatex(address, charsmax(address), "%s%ccaseview=28&turn=%d-%d#!~%s;%s;%d;%d;%d;%d;%d;%s;%s;%d;%d;%d~%s;%d,%d,%d,%d,%d;%d;%d",
              url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
              packet, filler, CASE_MOTD_START, CASE_MOTD_TARGET, balance, CASE_MOTD_SPIN_MS, caseId,
-             epic, legendary, epicWeight, legendaryWeight, g_RevealFast[id] ? 1 : 0);
+             epic, legendary, epicWeight, legendaryWeight, g_RevealFast[id] ? 1 : 0,
+             sold, prices[0], prices[1], prices[2], prices[3], prices[4], partialIndex, partialCredit);
+    if (length > 510)
+        return false;
     show_motd(id, address, CASE_TYPES[caseId][CaseName]);
     return true;
 }

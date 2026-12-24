@@ -14,7 +14,8 @@
     var alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV";
     var mysteryKnife = "knife-mystery.png";
     var extended = location.hash.indexOf("#!.") === 0;
-    var hash = extended ? "#!" + location.hash.slice(3) : location.hash;
+    var compact = /^#!~([^~]+)~([0-9a-v]+);(\d+,\d+,\d+,\d+,\d+);(\d+);(\d+)$/.exec(location.hash);
+    var hash = compact ? "#!" + compact[1] : extended ? "#!" + location.hash.slice(3) : location.hash;
     var request = /^#([0-9a-zA-V,]+);(\d+);(\d+);(\d+);(\d+);([0-9,]+);(\d+)$/.exec(hash);
     var sequence = /^#!([0-9a-zA-V]+);([0-9a-zA-V]+);(\d+);(\d+);(\d+);(\d+);(\d+)(?:;([0-9a-zA-V]*);([0-9a-zA-V]*);(\d+);(\d+)(?:;(\d+))?)?$/.exec(hash);
 
@@ -102,8 +103,13 @@
         var packet = sequence[1], filler = sequence[2];
         var epicKnives = sequence[8] || "", legendaryKnives = sequence[9] || "";
         var epicWeight = Number(sequence[10] || 0), legendaryWeight = Number(sequence[11] || 0);
-        var stride = extended ? 4 : 3;
-        if (packet.length % stride || packet.length > 50 * stride || targetIndex >= filler.length - 1) {
+        var stride = compact ? 1 : extended ? 4 : 3;
+        var count = packet.length / stride;
+        var prices = compact ? compact[3].split(",") : [];
+        var tiers = {common: 0, rare: 1, epic: 2, legendary: 3};
+        if (!allowedCards || packet.length % stride || count > (compact ? 200 : 50)
+            || targetIndex >= filler.length - 1 || (compact && (compact[2].length !== Math.ceil(count / 5)
+            || Number(compact[4]) > count))) {
             showFallback();
             return;
         }
@@ -120,8 +126,18 @@
             strip[targetIndex] = packet.charAt(pos);
             encoded.push(strip.join(""));
             var credit = 0;
-            for (var digit = 1; digit < stride; digit++) {
-                credit = credit * alphabet.length + alphabet.indexOf(packet.charAt(pos + digit));
+            if (compact) {
+                var mask = alphabet.indexOf(compact[2].charAt(Math.floor(pos / 5)));
+                if (mask & (1 << (pos % 5))) {
+                    var winner = caseCards[allowedCards[alphabet.indexOf(packet.charAt(pos))]];
+                    if (!winner) { showFallback(); return; }
+                    credit = pos + 1 === Number(compact[4]) ? Number(compact[5])
+                        : Number(prices[winner.knife ? 4 : tiers[winner.tier]]);
+                }
+            } else {
+                for (var digit = 1; digit < stride; digit++) {
+                    credit = credit * alphabet.length + alphabet.indexOf(packet.charAt(pos + digit));
+                }
             }
             credits.push(String(credit));
             currentBalance -= credit;
@@ -134,7 +150,7 @@
             }
         }
     }
-    if (!allowedCards || !encoded.length || encoded.length > (sequence ? 50 : 5) || encoded.length !== credits.length || startIndex < 1
+    if (!allowedCards || !encoded.length || encoded.length > (compact ? 200 : sequence ? 50 : 5) || encoded.length !== credits.length || startIndex < 1
         || targetIndex <= startIndex || spinTime < 1000 || spinTime > 15000) {
         showFallback();
         return;

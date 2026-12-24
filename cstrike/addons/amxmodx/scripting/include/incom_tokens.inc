@@ -12,6 +12,7 @@ enum
 
 #define TOKEN_CASE_SLOTS 32
 #define TOKEN_CASE_SKIN_LIMIT 999999
+#define CASE_STOCK_MAX 200
 
 // Token balance, unopened drops and ownership share a single wallet record.
 native incom_tokens_balance(const key[]);
