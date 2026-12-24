@@ -491,7 +491,7 @@
         var caseId = Number(data[1]), opened = Number(data[2]), sales = Number(data[3]);
         var proceeds = Number(data[4]), featured = caseCards[Number(data[5])];
         var packet = data[6], kept = [], savedCount = 0;
-        if (!caseNames[caseId] || !featured || opened < 201 || opened > 1000 || sales > opened
+        if (!caseNames[caseId] || !featured || opened < 1 || opened > 1000 || sales > opened
             || packet.length % 4 || packet.length > caseCards.length * 4) return false;
         for (var i = 0; i < packet.length; i += 4) {
             var skin = alphabet.indexOf(packet.charAt(i)) * alphabet.length + alphabet.indexOf(packet.charAt(i + 1));

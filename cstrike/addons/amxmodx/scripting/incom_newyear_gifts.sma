@@ -51,17 +51,20 @@ new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define CASE_BOX_OPEN_TIME 0.50
 #define CASE_BATCH_MAX 5
 #define CASE_PURCHASE_MAX 50
+// Keep the larger storage buffer for queues saved under the previous limit.
+#define CASE_STOCK_LIMIT 200
 #define CASE_FAST_BATCH 5
 #define CASE_ROULETTE_MAX 200
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
 #define CASE_OPEN_ALL_FAST (CASE_STOCK_MAX + 2)
+#define CASE_OPEN_INSTANT (CASE_STOCK_MAX + 3)
 #define CASE_VIEW_CONTENTS -1
 #define CASE_RESULT_HOLD 1.85
 #define COLLECTION_MODEL_LAST_INDEX 511
 #define TASK_UPGRADE_REVEAL 6600
 #define UPGRADE_SPIN_MS 8000
 #define UPGRADE_LANDING_TIME 0.35
-#define UPGRADE_MULTIPLIER_COUNT 5
+#define UPGRADE_MULTIPLIER_COUNT 4
 #define UPGRADE_FULL_TURNS 8
 #define UPGRADE_TICK_DEG 30
 
@@ -134,8 +137,8 @@ new const CASE_ALPHABET[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO
 new const CASE_BATCH_QUANTITIES[] = {1, 2, CASE_BATCH_MAX, CASE_PURCHASE_MAX};
 
 // Fair odds: the win chance equals 1 / multiplier. Multipliers are stored as hundredths.
-new const UPGRADE_MULTIPLIERS[UPGRADE_MULTIPLIER_COUNT] = {150, 200, 500, 1000, 2500};
-new const UPGRADE_WIN_WEIGHTS[UPGRADE_MULTIPLIER_COUNT] = {6667, 5000, 2000, 1000, 400};
+new const UPGRADE_MULTIPLIERS[UPGRADE_MULTIPLIER_COUNT] = {200, 500, 1000, 2500};
+new const UPGRADE_WIN_WEIGHTS[UPGRADE_MULTIPLIER_COUNT] = {5000, 2000, 1000, 400};
 
 new const PALETTE_NAMES[PALETTE_LEGACY_COUNT][] = {
     "Графит", "Олива", "Песок", "Кобальт", "Бирюза", "Фуксия",
@@ -1653,7 +1656,7 @@ QueueGiftCase(event, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1])
     for (new type; type < sizeof CASE_TYPES; type++)
     {
         if (CASE_TYPES[type][CaseEvent] == event && CASE_TYPES[type][CaseAvailable]
-            && strlen(cases[type]) < CASE_STOCK_MAX)
+            && strlen(cases[type]) < CASE_STOCK_LIMIT)
             eligible[count++] = type;
     }
     if (!count)
@@ -2487,7 +2490,7 @@ ShowCaseQuantity(id, type, bool:purchase)
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
     new stored = strlen(cases[type]);
-    new limit = purchase ? CASE_STOCK_MAX - stored : min(CASE_BATCH_MAX, stored);
+    new limit = purchase ? max(0, CASE_STOCK_LIMIT - stored) : min(CASE_BATCH_MAX, stored);
     if (!limit && !purchase)
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
 
@@ -2497,11 +2500,13 @@ ShowCaseQuantity(id, type, bool:purchase)
     CaseCurrency(type, unit, charsmax(unit), true);
     if (purchase)
         formatex(title, charsmax(title), "\yКупить «%s»^n\w%s: \y%d \w| В наличии: \y%d/%d",
-                 CASE_TYPES[type][CaseName], unit, balance, stored, CASE_STOCK_MAX);
+                 CASE_TYPES[type][CaseName], unit, balance, stored, CASE_STOCK_LIMIT);
     else
         formatex(title, charsmax(title), "\yОткрыть «%s»^n\wВ наличии: \y%d",
                  CASE_TYPES[type][CaseName], stored);
     new menu = CreateWinterMenu(title, purchase ? "BuyCaseQuantity" : "OpenCaseQuantity");
+    if (!purchase)
+        menu_setprop(menu, MPROP_PERPAGE, 0);
     if (!limit)
         menu_addtext2(menu, "Хранилище заполнено.");
     new cost = CasePrice(type);
@@ -2522,16 +2527,19 @@ ShowCaseQuantity(id, type, bool:purchase)
     }
     if (!purchase)
     {
+        new animatedCount = min(stored, CASE_ROULETTE_MAX);
         formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL);
-        formatex(label, charsmax(label), "\y%s \w(%d шт.)",
-            stored > CASE_ROULETTE_MAX ? "Открыть все сразу" : "Открыть все", stored);
+        formatex(label, charsmax(label), "\yОткрыть подряд \w(%d шт.)", animatedCount);
         menu_additem(menu, label, data);
-        if (stored > 1 && stored <= CASE_ROULETTE_MAX)
+        if (animatedCount > 1)
         {
             formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL_FAST);
-            formatex(label, charsmax(label), "\yОткрыть все (быстро) \w(%d шт., по 5 разом)", stored);
+            formatex(label, charsmax(label), "\yОткрыть быстро \w(%d шт., по %d)", animatedCount, CASE_FAST_BATCH);
             menu_additem(menu, label, data);
         }
+        formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_INSTANT);
+        formatex(label, charsmax(label), "\yОткрыть моментально \w(%d шт.)", stored);
+        menu_additem(menu, label, data);
     }
     formatex(data, charsmax(data), "%d %d", type, CASE_VIEW_CONTENTS);
     menu_additem(menu, "\yПросмотр содержимого", data);
@@ -2552,7 +2560,8 @@ bool:ReadCaseQuantity(menu, item, &type, &count)
     count = str_to_num(countText);
     return type >= 0 && type < sizeof CASE_TYPES
         && (count == 0 || count == 1 || count == 2 || count == CASE_BATCH_MAX || count == CASE_PURCHASE_MAX
-            || count == CASE_OPEN_ALL || count == CASE_OPEN_ALL_FAST || count == CASE_VIEW_CONTENTS);
+            || count == CASE_OPEN_ALL || count == CASE_OPEN_ALL_FAST
+            || count == CASE_OPEN_INSTANT || count == CASE_VIEW_CONTENTS);
 }
 
 ShowCaseContents(id, type)
@@ -2700,9 +2709,9 @@ public BuyCaseQuantity(id, menu, item)
         return ShowCaseQuantity(id, type, true);
     }
     new stored = strlen(cases[type]);
-    if (count > CASE_STOCK_MAX - stored)
+    if (count > CASE_STOCK_LIMIT - stored)
     {
-        client_print_color(id, print_team_red, "^4[Кейсы]^1 Лимит хранилища: ^3%d^1 одного типа.", CASE_STOCK_MAX);
+        client_print_color(id, print_team_red, "^4[Кейсы]^1 Лимит хранилища: ^3%d^1 одного типа.", CASE_STOCK_LIMIT);
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
     }
     if (!QueueCaseRewards(type, count, cases[type], stored))
@@ -2841,12 +2850,12 @@ public OpenCaseQuantity(id, menu, item)
         return ShowBalance(id);
     LoadProfile(key, balance, inventory, cases);
     new stored = strlen(cases[type]);
-    new bool:sequential = count == CASE_OPEN_ALL;
-    if (sequential)
+    new bool:fast = count == CASE_OPEN_ALL_FAST;
+    new bool:instant = count == CASE_OPEN_INSTANT;
+    if (instant)
         count = stored;
-    new bool:fast = count == CASE_OPEN_ALL_FAST && stored > 1;
-    if (fast)
-        count = stored;
+    else if (count == CASE_OPEN_ALL || fast)
+        count = min(stored, CASE_ROULETTE_MAX);
     if (!count || stored < count)
         return ShowCaseStorage(id, CASE_TYPES[type][CaseEvent]);
 
@@ -2884,7 +2893,7 @@ public OpenCaseQuantity(id, menu, item)
         log_amx("Could not save case history after saving the inventory (player slot %d, %d cases)", id, count);
     g_RevealCount[id] = count;
     g_RevealFast[id] = fast;
-    StartCaseReveal(id, type, balance);
+    StartCaseReveal(id, type, balance, instant);
     return PLUGIN_HANDLED;
 }
 
@@ -3093,7 +3102,7 @@ ShowBulkCaseSummary(id, caseId)
     }
 
     new address[1024];
-    new length = formatex(address, charsmax(address), "%s%ccaseview=29&turn=%d-%d#!bulk;%d;%d;%d;%d;%d;%s",
+    new length = formatex(address, charsmax(address), "%s%ccaseview=30&turn=%d-%d#!bulk;%d;%d;%d;%d;%d;%s",
         url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
         caseId, g_RevealCount[id], sold, proceeds, featured, packet);
     if (length <= 510)
@@ -3116,15 +3125,18 @@ AnnounceBulkCaseDrops(id)
             g_RevealName[id], g_RevealCount[id], legendary, knives);
 }
 
-StartCaseReveal(id, caseId, balance)
+StartCaseReveal(id, caseId, balance, bool:instant)
 {
     g_Revealing[id] = true;
     g_RevealShown[id] = 0;
     get_user_name(id, g_RevealName[id], charsmax(g_RevealName[]));
-    if (g_RevealCount[id] > CASE_ROULETTE_MAX)
+    if (instant)
     {
         ShowBulkCaseSummary(id, caseId);
-        AnnounceBulkCaseDrops(id);
+        if (g_RevealCount[id] == 1)
+            PrintCaseResult(id, 0);
+        else
+            AnnounceBulkCaseDrops(id);
         g_RevealShown[id] = g_RevealCount[id];
         FinishCaseReveal(id);
         return;
@@ -4328,7 +4340,7 @@ public Float:NativeInventoryValue(plugin, params)
     for (new skin; skin < sizeof inventory; skin++)
         if (inventory[skin])
         {
-            total += float(inventory[skin]) * prices[skin];
+            total += prices[skin];
             if (mostValuableSkin < 0 || prices[skin] > prices[mostValuableSkin])
                 mostValuableSkin = skin;
         }
