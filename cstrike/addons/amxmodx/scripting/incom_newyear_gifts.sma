@@ -17,7 +17,7 @@
 native bool:is_vote_started();
 
 // Profile transfers can load two inventories and their case queues at once.
-#pragma dynamic 16384
+#pragma dynamic 49152
 
 #define MAX_GIFTS 24
 #define MAX_GIFT_POINTS 128
@@ -26,7 +26,7 @@ native bool:is_vote_started();
 #define MAX_FLOOR_SHIFT 64.0
 #define QUEST_DATA 192
 #define QUEST_MARKER "|Q1 "
-#define PROFILE_SIZE ((GIFT_COLLECTION_SIZE + 1) * 7 + sizeof CASE_TYPES * (CASE_STOCK_MAX + 1) + QUEST_DATA + 1)
+#define PROFILE_SIZE ((GIFT_WINTER_SKINS + 1) * 7 + CASE_TYPE_COUNT * (CASE_STOCK_MAX + 1) + QUEST_DATA + 1)
 #define MIN_POINT_DISTANCE 48.0
 #define TASK_CASE_REVEAL 7100
 #define TASK_GIFT_MINE 9300
@@ -52,6 +52,7 @@ new Float:g_GiftShowRings[MAX_GIFT_POINTS][GIFT_SHOW_SEGMENTS][3];
 #define CASE_BATCH_MAX 5
 #define CASE_PURCHASE_MAX 50
 #define CASE_FAST_BATCH 5
+#define CASE_ROULETTE_MAX 200
 #define CASE_OPEN_ALL (CASE_STOCK_MAX + 1)
 #define CASE_OPEN_ALL_FAST (CASE_STOCK_MAX + 2)
 #define CASE_VIEW_CONTENTS -1
@@ -2517,9 +2518,10 @@ ShowCaseQuantity(id, type, bool:purchase)
     if (!purchase)
     {
         formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL);
-        formatex(label, charsmax(label), "\yОткрыть все \w(%d шт.)", stored);
+        formatex(label, charsmax(label), "\y%s \w(%d шт.)",
+            stored > CASE_ROULETTE_MAX ? "Открыть все сразу" : "Открыть все", stored);
         menu_additem(menu, label, data);
-        if (stored > 1)
+        if (stored > 1 && stored <= CASE_ROULETTE_MAX)
         {
             formatex(data, charsmax(data), "%d %d", type, CASE_OPEN_ALL_FAST);
             formatex(label, charsmax(label), "\yОткрыть все (быстро) \w(%d шт., по 5 разом)", stored);
@@ -2972,7 +2974,7 @@ bool:ShowCaseScene(id, caseId, balance)
     if (!GetCaseMotdUrl(url, charsmax(url)))
         return false;
 
-    new packet[CASE_STOCK_MAX + 1], sold[(CASE_STOCK_MAX + 4) / 5 + 1], filler[CASE_MOTD_ITEMS + 1];
+    new packet[CASE_ROULETTE_MAX + 1], sold[(CASE_ROULETTE_MAX + 4) / 5 + 1], filler[CASE_MOTD_ITEMS + 1];
     new epic[sizeof CASE_ALPHABET], legendary[sizeof CASE_ALPHABET], epicCount, legendaryCount;
     new epicWeight, legendaryWeight;
     if (CaseUsesTokens(caseId))
@@ -3047,11 +3049,81 @@ bool:ShowCaseScene(id, caseId, balance)
     return true;
 }
 
+ShowBulkCaseSummary(id, caseId)
+{
+    new url[256];
+    if (!GetCaseMotdUrl(url, charsmax(url)))
+        return;
+
+    new kept[GIFT_COLLECTION_SIZE], proceeds, sold, featured, featuredRank = -1;
+    for (new i; i < g_RevealCount[id]; i++)
+    {
+        new skin = g_RevealReward[id][i], credit = g_RevealCredit[id][i];
+        new rank = CaseRewardGroup(skin);
+        if (rank > featuredRank)
+        {
+            featured = skin;
+            featuredRank = rank;
+        }
+        if (credit > 0)
+        {
+            proceeds += credit;
+            sold++;
+        }
+        else
+            kept[skin]++;
+    }
+
+    // Two digits for the catalog ID, two for the number of kept copies.
+    new packet[GIFT_COLLECTION_SIZE * 4 + 1], offset;
+    new base = sizeof CASE_ALPHABET - 1;
+    for (new skin; skin < sizeof kept; skin++)
+    {
+        if (!kept[skin])
+            continue;
+        packet[offset++] = CASE_ALPHABET[skin / base];
+        packet[offset++] = CASE_ALPHABET[skin % base];
+        packet[offset++] = CASE_ALPHABET[kept[skin] / base];
+        packet[offset++] = CASE_ALPHABET[kept[skin] % base];
+    }
+
+    new address[1024];
+    new length = formatex(address, charsmax(address), "%s%ccaseview=29&turn=%d-%d#!bulk;%d;%d;%d;%d;%d;%s",
+        url, contain(url, "?") >= 0 ? '&' : '?', get_systime(), ++g_CaseSceneSerial,
+        caseId, g_RevealCount[id], sold, proceeds, featured, packet);
+    if (length <= 510)
+        show_motd(id, address, CASE_TYPES[caseId][CaseName]);
+}
+
+AnnounceBulkCaseDrops(id)
+{
+    new legendary, knives;
+    for (new i; i < g_RevealCount[id]; i++)
+    {
+        switch (CaseRewardGroup(g_RevealReward[id][i]))
+        {
+            case CASE_RARITY_LEGENDARY: legendary++;
+            case CASE_RARITY_COUNT: knives++;
+        }
+    }
+    if (legendary || knives)
+        client_print_color(0, print_team_red, "^4[Кейсы]^1 ^3%s^1 открыл ^3%d^1 кейсов. Легендарных: ^4%d^1, ножей: ^4%d^1.",
+            g_RevealName[id], g_RevealCount[id], legendary, knives);
+}
+
 StartCaseReveal(id, caseId, balance)
 {
     g_Revealing[id] = true;
     g_RevealShown[id] = 0;
     get_user_name(id, g_RevealName[id], charsmax(g_RevealName[]));
+    if (g_RevealCount[id] > CASE_ROULETTE_MAX)
+    {
+        ShowBulkCaseSummary(id, caseId);
+        AnnounceBulkCaseDrops(id);
+        g_RevealShown[id] = g_RevealCount[id];
+        FinishCaseReveal(id);
+        return;
+    }
     g_RevealStep[id] = -1;
     g_RevealDeadline[id] = get_gametime() + CASE_BOX_OPEN_TIME + float(CASE_MOTD_SPIN_MS) / 1000.0;
     if (ShowCaseScene(id, caseId, balance))

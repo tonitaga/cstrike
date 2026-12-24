@@ -69,7 +69,13 @@
         hide(intro);
         show(saved);
         saved.firstElementChild.textContent = "Графическая рулетка недоступна";
-        saved.lastElementChild.textContent = "Закрой окно и открой /skins. Предмет уже выдан.";
+        saved.lastElementChild.textContent = "Закрой окно и открой /skins. Результаты уже сохранены.";
+    }
+
+    var bulk = /^#!bulk;(\d+);(\d+);(\d+);(\d+);(\d+);([0-9a-zA-V]*)$/.exec(location.hash);
+    if (bulk) {
+        if (!showBulkSummary(bulk)) showFallback();
+        return;
     }
 
     if ((!request && !sequence) || typeof caseCards === "undefined" || typeof caseSkinIds === "undefined") {
@@ -477,8 +483,32 @@
             savedItems[index].count++;
         }
 
+        renderOpeningSummary(winners.length, savedItems, savedCount, sales, proceeds, featured, tokens);
+    }
+
+    function showBulkSummary(data) {
+        if (typeof caseCards === "undefined" || typeof caseNames === "undefined") return false;
+        var caseId = Number(data[1]), opened = Number(data[2]), sales = Number(data[3]);
+        var proceeds = Number(data[4]), featured = caseCards[Number(data[5])];
+        var packet = data[6], kept = [], savedCount = 0;
+        if (!caseNames[caseId] || !featured || opened < 201 || opened > 1000 || sales > opened
+            || packet.length % 4 || packet.length > caseCards.length * 4) return false;
+        for (var i = 0; i < packet.length; i += 4) {
+            var skin = alphabet.indexOf(packet.charAt(i)) * alphabet.length + alphabet.indexOf(packet.charAt(i + 1));
+            var count = alphabet.indexOf(packet.charAt(i + 2)) * alphabet.length + alphabet.indexOf(packet.charAt(i + 3));
+            if (!caseCards[skin] || count < 1) return false;
+            kept.push({item: caseCards[skin], count: count});
+            savedCount += count;
+        }
+        if (savedCount + sales !== opened) return false;
+        var useTokens = typeof caseTokenGroups !== "undefined" && caseTokenGroups[caseId] === true;
+        renderOpeningSummary(opened, kept, savedCount, sales, proceeds, featured, useTokens);
+        return true;
+    }
+
+    function renderOpeningSummary(opened, savedItems, savedCount, sales, proceeds, featured, useTokens) {
         var summary = document.getElementById("opening-summary");
-        document.getElementById("summary-opened").textContent = "Открыто кейсов · " + winners.length;
+        document.getElementById("summary-opened").textContent = "Открыто кейсов · " + opened;
         var collection = document.getElementById("summary-collection");
         var cards = document.getElementById("summary-cards");
         document.getElementById("summary-kept").textContent = "В инвентаре · " + savedCount;
@@ -495,7 +525,7 @@
         mostRare.className += " " + (featured.knife ? "history-knife" : featured.tier);
         mostRare.appendChild(text("span", featured.weapon + " · " + featured.name));
         document.getElementById("summary-credit").textContent = (proceeds ? "+" : "")
-            + String(proceeds).replace(/\B(?=(\d{3})+$)/g, "\u00a0") + (tokens ? " жет." : " снеж.");
+            + String(proceeds).replace(/\B(?=(\d{3})+$)/g, "\u00a0") + (useTokens ? " жет." : " снеж.");
         document.getElementById("summary-sold").textContent = "Продано скинов · " + sales;
         hide(document.getElementById("reveal-scene"));
         document.body.className += " contents-mode";

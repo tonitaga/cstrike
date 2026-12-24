@@ -2,10 +2,13 @@
 #include <nvault>
 #include <incom_case_stats>
 #include <incom_newyear_gifts>
+#include <incom_tokens>
 #include <sqlx>
 
+#pragma dynamic 16384
+
 #define CASE_STATS_MAX 2147483000
-#define CASE_OPENING_BATCH_LIMIT 200
+#define CASE_OPENING_BATCH_LIMIT CASE_STOCK_MAX
 #define CASE_RECENT_SKINS_WINDOW 200
 #define CASE_HISTORY_PAGE_SIZE 7
 #define CASE_HISTORY_DEFAULT_MASK 28

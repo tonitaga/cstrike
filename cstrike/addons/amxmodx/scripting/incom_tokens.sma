@@ -7,6 +7,8 @@
 #include <incom_case_stats>
 #include <incom_boost>
 
+#pragma dynamic 16384
+
 #define TOKEN_MAX_BALANCE 2000000000
 #define TOKEN_QUEUE_SIZE (CASE_STOCK_MAX + 1)
 #define TOKEN_WALLET_SIZE (76 + TOKEN_CASE_COUNT * (CASE_STOCK_MAX + TOKEN_CASE_SLOTS * 7))
