@@ -19,10 +19,11 @@ enum _:Ballot
     BALLOT_ARMS,
     BALLOT_TEAMGOAL,
     BALLOT_MEATGOAL,
+    BALLOT_BOMBARDMENT_GOAL,
     BALLOT_SHOOTING
 };
 
-new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка", "Перехват"};
+new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка", "Перехват", "Бомбардировка"};
 // Same team palette the capture zones and the flag use: gold neutral,
 // red Terrorists, blue Counter-Terrorists.
 new const TEAM_HUD_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
@@ -32,6 +33,7 @@ new const POINT_GOALS[] = {300, 400, 500};
 new const TEAM_GOALS[] = {100, 150, 200};
 // Meat match counts every player's kills together against one shared goal.
 new const MEAT_GOALS[] = {200, 250, 300};
+new const BOMBARDMENT_GOALS[] = {150, 200, 250};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
 new const AMMO_NAMES[][] = {"Разрывные", "Обычные"};
 new const ARMS_MODE_NAMES[][] = {"Командный бой", "Мясорубка"};
@@ -67,7 +69,7 @@ const TASK_NEXT_MAP = 28160;
 const TASK_EXTENSION_RESET = 28161;
 const TASK_EXTENDED_MODE_RESTART = 28162;
 // One vote slot per possible menu choice across all ballots.
-const MAX_BALLOT_CHOICES = 5;
+const MAX_BALLOT_CHOICES = 6;
 // Winner MOTD row caps: the team table lists every winner, meat keeps a top ten.
 const TEAM_STATS_ROWS = 16;
 const MEAT_STATS_ROWS = 10;
@@ -143,6 +145,7 @@ new Float:g_AnnouncerUntil;
 new bool:g_HudFlip;
 
 #include <incom_teamdm_stats>
+#include <incom_teamdm_bombardment>
 
 public plugin_natives()
 {
@@ -180,7 +183,10 @@ public plugin_precache()
     // skipped. The mp3 channel never collides with gameplay sounds, unlike
     // the engine sound channel that weapon fire kept cutting mid-sentence.
     if (!g_CsMap)
+    {
         PrecacheAnnouncerClips();
+        PrecacheBombardmentModels();
+    }
     if (!g_DeMap && !g_CsMap)
         PrecacheModeVoteUi();
 }
@@ -202,6 +208,7 @@ public plugin_init()
     g_MatchArchiveIndex = TrieCreate();
     g_MatchArchive = ArrayCreate(MatchPlayer);
     InitTeamDmStats();
+    InitBombardment();
     g_MenuCallback = menu_makecallback("AllowVoteItem");
     register_event("DeathMsg", "OnDeathMessage", "a");
     register_forward(FM_CmdStart, "OnPlayerCommand");
@@ -308,18 +315,19 @@ public NativeDeMeatAvailable()
 
 public NativeDeMeatStartVote()
 {
+    new mode = get_param(1);
     if (!DeMeatAvailable() || g_DeMeatSetup || g_AwaitingRestart || g_MatchWon
-        || g_Mode != TEAMDM_MODE_PENDING || is_vote_started() || is_vote_finished())
+        || !SoloFragsMode(mode) || g_Mode != TEAMDM_MODE_PENDING || is_vote_started() || is_vote_finished())
         return false;
     g_DeMeatSetup = true;
-    g_SelectedMode = TEAMDM_MODE_MEAT;
-    StartBallot(BALLOT_MEATGOAL);
+    g_SelectedMode = mode;
+    StartBallot(mode == TEAMDM_MODE_MEAT ? BALLOT_MEATGOAL : BALLOT_BOMBARDMENT_GOAL);
     return true;
 }
 
 public NativeDeMeatBusy()
 {
-    return g_DeMap && (g_DeMeatSetup || g_Mode == TEAMDM_MODE_MEAT);
+    return g_DeMap && (g_DeMeatSetup || SoloFragsMode(g_Mode));
 }
 
 // False once the ammo vote picks «Обычные» on awp maps: AWP shots stop exploding.
@@ -405,7 +413,7 @@ bool:FfaMode()
 {
     if (!TeamDmEnabled() || g_MatchWon)
         return false;
-    if (g_Mode == TEAMDM_MODE_MEAT)
+    if (SoloFragsMode(g_Mode))
         return true;
     return g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa;
 }
@@ -509,8 +517,11 @@ public UpdateMatch()
                 for (new i = 1; i <= MaxClients; i++)
                     if (IsVoter(i) && g_MatchKills[i] > top)
                         top = g_MatchKills[i];
-                formatex(line1, charsmax(line1), "Мясорубка: %d/%d", g_MeatTotalKills, g_MeatGoal);
+                formatex(line1, charsmax(line1), "%s: %d/%d",
+                    MODE_NAMES[g_Mode - TEAMDM_MODE_PLAIN], g_MeatTotalKills, g_MeatGoal);
                 formatex(line2, charsmax(line2), "Ты: %d • Лидер: %d", g_MatchKills[id], top);
+                if (g_Mode == TEAMDM_MODE_BOMBARDMENT)
+                    format(line2, charsmax(line2), "%s • Нож и гранаты", line2);
 
                 // Progress ladder: white, gold from halfway, red from 85%,
                 // pulsing gold/red over the last 25 kills.
@@ -652,13 +663,7 @@ UpdateVotePreparation(Float:now)
     if (now >= g_PrepareUntil)
     {
         g_PrepareUntil = 0.0;
-        if (g_DmMap)
-        {
-            g_SelectedMode = TEAMDM_MODE_MEAT;
-            StartBallot(BALLOT_MEATGOAL);
-        }
-        else
-            StartBallot(BALLOT_MODE);
+        StartBallot(BALLOT_MODE);
         return;
     }
 
@@ -691,15 +696,20 @@ StartBallot(ballot)
         {
             g_ArmsFfa = false;
             g_ModeChoiceCount = 0;
-            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
-            g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
-            // The arms rotation would replace the pistol supplied by an aim map.
-            if (!g_AmmoMap && !g_PistolAimMap)
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
-            if (g_HasLayout)
-                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
-            if (g_HasSpawns)
+            if (!g_DmMap)
+            {
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_PLAIN;
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_FLAG;
+                if (!g_AmmoMap && !g_PistolAimMap)
+                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_ARMS;
+                if (g_HasLayout)
+                    g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_POINTS;
+            }
+            if (g_DmMap || g_HasSpawns)
+            {
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_BOMBARDMENT;
+            }
             copy(title, charsmax(title), MODE_VOTE_TITLE);
         }
         case BALLOT_MODE_RUNOFF: copy(title, charsmax(title), MODE_VOTE_RUNOFF_TITLE);
@@ -708,6 +718,7 @@ StartBallot(ballot)
         case BALLOT_ARMS: copy(title, charsmax(title), "Гонка вооружений: как играем?");
         case BALLOT_TEAMGOAL: copy(title, charsmax(title), "Командный бой: сколько убийств до победы?");
         case BALLOT_MEATGOAL: copy(title, charsmax(title), "Мясорубка: сколько убийств до победы?");
+        case BALLOT_BOMBARDMENT_GOAL: copy(title, charsmax(title), "Бомбардировка: сколько убийств до победы?");
         case BALLOT_SHOOTING: copy(title, charsmax(title), g_AwpMap ? "Вид патронов" : "Как стреляем?");
     }
     g_Menu = CreateModeVoteMenu(title, "SubmitVote", g_MenuCallback, ChoiceCount());
@@ -726,6 +737,7 @@ ChoiceCount()
         case BALLOT_ARMS: return sizeof ARMS_MODE_NAMES;
         case BALLOT_TEAMGOAL: return sizeof TEAM_GOALS;
         case BALLOT_MEATGOAL: return sizeof MEAT_GOALS;
+        case BALLOT_BOMBARDMENT_GOAL: return sizeof BOMBARDMENT_GOALS;
     }
     return sizeof SHOOTING_NAMES;
 }
@@ -746,6 +758,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
             case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
             case BALLOT_TEAMGOAL: formatex(choice, charsmax(choice), "%d убийств", TEAM_GOALS[i]);
             case BALLOT_MEATGOAL: formatex(choice, charsmax(choice), "%d убийств", MEAT_GOALS[i]);
+            case BALLOT_BOMBARDMENT_GOAL: formatex(choice, charsmax(choice), "%d убийств", BOMBARDMENT_GOALS[i]);
             case BALLOT_SHOOTING:
             {
                 if (g_AwpMap)
@@ -819,7 +832,7 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
         case BALLOT_MODE, BALLOT_MODE_RUNOFF:
         {
             g_SelectedMode = g_ModeChoices[winner];
-            if (ballot == BALLOT_MODE && !count)
+            if (ballot == BALLOT_MODE && !count && !g_DmMap)
             {
                 // The map keeps its usual rules: no restart, no further ballots.
                 ClearVoteScreens();
@@ -842,6 +855,7 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
                 }
                 case TEAMDM_MODE_PLAIN: StartBallot(BALLOT_TEAMGOAL);
                 case TEAMDM_MODE_MEAT: StartBallot(BALLOT_MEATGOAL);
+                case TEAMDM_MODE_BOMBARDMENT: StartBallot(BALLOT_BOMBARDMENT_GOAL);
                 default: StartShootingOrApply();
             }
         }
@@ -854,6 +868,11 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
         {
             g_PendingMeatGoal = MEAT_GOALS[winner];
             StartShootingOrApply();
+        }
+        case BALLOT_BOMBARDMENT_GOAL:
+        {
+            g_PendingMeatGoal = BOMBARDMENT_GOALS[winner];
+            ApplyVoteResult(0);
         }
         case BALLOT_FLAGS:
         {
@@ -893,7 +912,7 @@ bool:SelectedModeAvailable(mode)
     switch (mode)
     {
         case TEAMDM_MODE_POINTS: return g_HasLayout;
-        case TEAMDM_MODE_MEAT: return g_DmMap || g_HasSpawns;
+        case TEAMDM_MODE_MEAT, TEAMDM_MODE_BOMBARDMENT: return g_DmMap || g_HasSpawns;
         case TEAMDM_MODE_ARMS: return !g_ArmsFfa || g_HasSpawns;
     }
     return true;
@@ -927,9 +946,11 @@ ApplyVoteResult(shooting)
     else
         g_PendingHeads = shooting == 1;
     g_AwaitingRestart = true;
-    new title[20];
+    new title[48];
     GetModeName(g_SelectedMode, title, charsmax(title));
-    if (g_AwpMap)
+    if (g_SelectedMode == TEAMDM_MODE_BOMBARDMENT)
+        client_print_color(0, print_team_default, "^4[Режим]^1 %s. Нож и гранаты.", title);
+    else if (g_AwpMap)
         client_print_color(0, print_team_default, "^4[Режим]^1 %s. Патроны: %s.", title, AMMO_NAMES[shooting]);
     else if (!g_AmmoMap)
         client_print_color(0, print_team_default, "^4[Режим]^1 %s. %s.", title, SHOOTING_NAMES[shooting]);
@@ -1106,7 +1127,7 @@ public OnRoundRestart()
         return;
     g_AwaitingRestart = false;
     new bool:canStart = g_DeMap
-        ? (g_DeMeatSetup && g_SelectedMode == TEAMDM_MODE_MEAT && DeMeatAvailable() && g_TeamDm != 0)
+        ? (g_DeMeatSetup && SoloFragsMode(g_SelectedMode) && DeMeatAvailable() && g_TeamDm != 0)
         : TeamDmEnabled();
     g_DeMeatSetup = false;
     if (!canStart || is_vote_started() || is_vote_finished())
@@ -1124,7 +1145,7 @@ public OnRoundRestart()
     if (g_RevotePending)
         SaveModeRestartClock();
     g_RevotePending = false;
-    if (g_Mode == TEAMDM_MODE_MEAT || (g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa))
+    if (SoloFragsMode(g_Mode) || (g_Mode == TEAMDM_MODE_ARMS && g_ArmsFfa))
         ActivateFfa();
     g_HeadsOnly = g_PendingHeads;
     g_ExplosiveAmmo = g_PendingExplosive;
@@ -1179,7 +1200,12 @@ bool:PlainMatchActive()
 
 bool:MeatMatchActive()
 {
-    return TeamDmEnabled() && !g_MatchWon && g_Mode == TEAMDM_MODE_MEAT && g_MeatGoal > 0;
+    return TeamDmEnabled() && !g_MatchWon && SoloFragsMode(g_Mode) && g_MeatGoal > 0;
+}
+
+bool:SoloFragsMode(mode)
+{
+    return mode == TEAMDM_MODE_MEAT || mode == TEAMDM_MODE_BOMBARDMENT;
 }
 
 // One clip per mode combination (docs/announcer.md): the filename is built
@@ -1239,7 +1265,7 @@ AnnouncerNotifyMusic(const handler[], Float:total = 0.0)
 // rule suffix. Returns false for modes without a clip.
 bool:BuildAnnouncerFile(out[], len)
 {
-    new kind[8], goal[12], rule[12];
+    new kind[16], goal[12], rule[12];
 
     switch (g_Mode)
     {
@@ -1252,6 +1278,12 @@ bool:BuildAnnouncerFile(out[], len)
         {
             copy(kind, charsmax(kind), "meat");
             num_to_str(g_MeatGoal, goal, charsmax(goal));
+        }
+        case TEAMDM_MODE_BOMBARDMENT:
+        {
+            num_to_str(g_MeatGoal, goal, charsmax(goal));
+            AnnouncerFileName(out, len, "bombardment", goal, "");
+            return true;
         }
         case TEAMDM_MODE_FLAG:
         {
@@ -1304,6 +1336,12 @@ PrecacheAnnouncerClips()
     static const GOALS_FLAG[4][4] = { "10", "15", "20", "30" };
     static const GOALS_POINTS[3][4] = { "300", "400", "500" };
     static const ARMS_FORMATS[2][6] = { "team", "ffa" };
+    new bombardmentGoal[12];
+    for (new i; i < sizeof BOMBARDMENT_GOALS; i++)
+    {
+        num_to_str(BOMBARDMENT_GOALS[i], bombardmentGoal, charsmax(bombardmentGoal));
+        PrecacheAnnouncerClip("bombardment", bombardmentGoal, "");
+    }
 
     if (g_DeMap)
     {
@@ -1390,6 +1428,8 @@ AbortMatchSetup()
 
 public client_disconnected(id)
 {
+    g_BombardmentNext[id] = 0.0;
+    g_BombardmentSuper[id] = false;
     if (g_MatchAuth[id][0] && g_Mode != TEAMDM_MODE_PENDING && !g_MatchWon)
         ArchiveMatchPlayer(id);
     g_MatchAuth[id][0] = 0;
@@ -1493,6 +1533,8 @@ public OnPlayerSpawn(id)
         SetVoteScreen(id, true);
     if (ArmsActive() && is_user_alive(id))
         GiveArmsWeapon(id, true);
+    else if (BombardmentActive() && is_user_alive(id))
+        EquipBombardmentPlayer(id);
 }
 
 GiveArmsWeapon(id, bool:onSpawn)
@@ -1512,9 +1554,14 @@ GiveArmsWeapon(id, bool:onSpawn)
     engclient_cmd(id, ARMS_WEAPONS[stage]);
 }
 
+bool:WeaponLoadoutLocked()
+{
+    return ArmsActive() || BombardmentActive();
+}
+
 public OnAcquireItem(id, item)
 {
-    if (!ArmsActive() || g_Granting[id])
+    if (!WeaponLoadoutLocked() || g_Granting[id])
         return HC_CONTINUE;
     SetHookChainReturn(ATYPE_INTEGER, 0);
     return HC_SUPERCEDE;
@@ -1522,7 +1569,7 @@ public OnAcquireItem(id, item)
 
 public OnGiveAmmo(id, amount, const name[], maxAmmo)
 {
-    if (!ArmsActive() || g_Granting[id])
+    if (!WeaponLoadoutLocked() || g_Granting[id])
         return HC_CONTINUE;
     SetHookChainReturn(ATYPE_INTEGER, -1);
     return HC_SUPERCEDE;
@@ -1530,7 +1577,7 @@ public OnGiveAmmo(id, amount, const name[], maxAmmo)
 
 public OnBuyWeapon(id, WeaponIdType:weapon)
 {
-    if (!ArmsActive() && !IsGameplayLocked())
+    if (!WeaponLoadoutLocked() && !IsGameplayLocked())
         return HC_CONTINUE;
     SetHookChainReturn(ATYPE_INTEGER, 0);
     return HC_SUPERCEDE;
@@ -1538,17 +1585,17 @@ public OnBuyWeapon(id, WeaponIdType:weapon)
 
 public OnBuyEquipment(id, slot)
 {
-    return ArmsActive() || IsGameplayLocked() ? HC_SUPERCEDE : HC_CONTINUE;
+    return WeaponLoadoutLocked() || IsGameplayLocked() ? HC_SUPERCEDE : HC_CONTINUE;
 }
 
 public OnGiveShield(id, bool:deploy)
 {
-    return ArmsActive() && !g_Granting[id] ? HC_SUPERCEDE : HC_CONTINUE;
+    return WeaponLoadoutLocked() && !g_Granting[id] ? HC_SUPERCEDE : HC_CONTINUE;
 }
 
 public OnDropItem(id, const name[])
 {
-    if (!ArmsActive() && !IsGameplayLocked())
+    if (!WeaponLoadoutLocked() && !IsGameplayLocked())
         return HC_CONTINUE;
     SetHookChainReturn(ATYPE_INTEGER, 0);
     return HC_SUPERCEDE;
@@ -1556,7 +1603,7 @@ public OnDropItem(id, const name[])
 
 public OnDropCommand(id)
 {
-    return ArmsActive() || IsGameplayLocked() ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+    return WeaponLoadoutLocked() || IsGameplayLocked() ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
 }
 
 // The meat mode hands out no bomb at all.
@@ -1676,7 +1723,7 @@ TrackTeamDeath(attacker, victim)
     if (1 <= attacker <= MaxClients && !IsHuman(attacker))
         return;
     g_MatchDeaths[victim]++;
-    if (attacker == victim || !IsVoter(attacker))
+    if (!IsVoter(attacker) || (attacker == victim && !BombardmentActive()))
         return;
 
     // Nominal teams live on in the FFA meat match, so only the team match
@@ -1689,7 +1736,7 @@ TrackTeamDeath(attacker, victim)
         g_TeamKills[attackerTeam]++;
         CheckTeamGoal(attackerTeam);
     }
-    // In the meat match every player kill moves one shared counter.
+    // Both solo frag modes have a shared match target.
     if (MeatMatchActive())
     {
         g_MatchKills[attacker]++;
@@ -1711,7 +1758,8 @@ CheckMeatGoal(total)
 
     new details[128], top[MatchPlayer];
     ArrayGetArray(players, 0, top);
-    formatex(details, charsmax(details), "Мясорубка<br>Норма %d суммарных убийств выполнена", g_MeatGoal);
+    formatex(details, charsmax(details), "%s<br>Норма %d суммарных убийств выполнена",
+        MODE_NAMES[g_Mode - TEAMDM_MODE_PLAIN], g_MeatGoal);
     ShowMatchResult(top[MATCH_NAME], details, players, false);
     ArrayDestroy(players);
     set_task(float(RESULT_SECONDS), "AdvanceAfterResult", TASK_NEXT_MAP);
@@ -1739,6 +1787,12 @@ public OnMatchTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
 {
     if (!PlainMatchActive() && !MeatMatchActive())
         return HC_CONTINUE;
+    new Float:adjusted = BombardmentPlayerDamage(inflictor, damage);
+    if (adjusted != damage)
+    {
+        damage = adjusted;
+        SetHookChainArg(4, ATYPE_FLOAT, adjusted);
+    }
     if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim))
         return HC_CONTINUE;
     if ((damageBits & DMG_GRENADE) && inflictor > MaxClients && pev_valid(inflictor))
@@ -1798,7 +1852,7 @@ public mapm_intermission_delay()
     new leader[MAX_NAME_LENGTH], details[160], mode[40];
     GetModeName(g_Mode, mode, charsmax(mode));
     copy(leader, charsmax(leader), "Ничья");
-    if (g_Mode == TEAMDM_MODE_ARMS || g_Mode == TEAMDM_MODE_MEAT)
+    if (g_Mode == TEAMDM_MODE_ARMS || SoloFragsMode(g_Mode))
     {
         new first[MatchPlayer], second[MatchPlayer], count = ArraySize(players);
         if (count)
@@ -1852,7 +1906,7 @@ ShowMatchResult(const winner[], const details[], Array:players, bool:mapEnded, w
 BuildWinnerMotd(const winner[], const details[], Array:players, bool:mapEnded)
 {
     new bool:arms = g_Mode == TEAMDM_MODE_ARMS, bool:points = g_Mode == TEAMDM_MODE_POINTS;
-    new bool:stats = g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT;
+    new bool:stats = g_Mode == TEAMDM_MODE_PLAIN || SoloFragsMode(g_Mode);
     new row[MatchPlayer], name[75], metric[128], pointsCell[48], header[80];
     EscapeMotdName(winner, name, charsmax(name));
     if (stats)
@@ -1866,7 +1920,7 @@ BuildWinnerMotd(const winner[], const details[], Array:players, bool:mapEnded)
 
     new limit = RESULT_LIMIT;
     if (stats)
-        limit = g_Mode == TEAMDM_MODE_MEAT ? MEAT_STATS_ROWS : TEAM_STATS_ROWS;
+        limit = SoloFragsMode(g_Mode) ? MEAT_STATS_ROWS : TEAM_STATS_ROWS;
     for (new index, place = 1; index < ArraySize(players) && place <= limit; index++)
     {
         ArrayGetArray(players, index, row);
@@ -1956,7 +2010,7 @@ public CompareResultPlayers(Array:players, const left[MatchPlayer], const right[
     new leftScore = ResultScore(left), rightScore = ResultScore(right);
     if (leftScore != rightScore)
         return leftScore > rightScore ? -1 : 1;
-    if (g_Mode == TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_MEAT)
+    if (g_Mode == TEAMDM_MODE_PLAIN || SoloFragsMode(g_Mode))
     {
         if (left[MATCH_DEATHS] != right[MATCH_DEATHS])
             return left[MATCH_DEATHS] < right[MATCH_DEATHS] ? -1 : 1;

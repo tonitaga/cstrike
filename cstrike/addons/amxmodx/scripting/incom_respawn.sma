@@ -533,7 +533,7 @@ public CBasePlayer_Spawn_Post(playerId)
 {
 	if (!get_pcvar_num(g_RespawnEnabled) || !is_user_alive(playerId))
 		return;
-	if (!g_ClassicMap)
+	if (!g_ClassicMap && incom_teamdm_match_mode() != TEAMDM_MODE_BOMBARDMENT)
 	{
 		new ArmorType:armorType;
 		rg_get_user_armor(playerId, armorType);
@@ -905,9 +905,12 @@ bool:CanChooseLoadout(id)
 {
     if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
         return false;
-    if (incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
+    new mode = incom_teamdm_match_mode();
+    if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_BOMBARDMENT)
     {
-        client_print_color(id, print_team_default, "^4[TeamDM]^1 В гонке вооружений оружие выдаётся автоматически.");
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 %s", mode == TEAMDM_MODE_BOMBARDMENT
+            ? "В «Бомбардировке» нож и гранаты выдаются автоматически."
+            : "В гонке вооружений оружие выдаётся автоматически.");
         return false;
     }
     if (g_GloryOverride)
@@ -1176,7 +1179,8 @@ SetActiveLoadout(id, selection)
 
 stock GiveWeapons(playerId)
 {
-    if (g_GloryOverride || incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
+    if (g_GloryOverride || incom_teamdm_match_mode() == TEAMDM_MODE_ARMS
+        || incom_teamdm_match_mode() == TEAMDM_MODE_BOMBARDMENT)
         return PLUGIN_HANDLED;
 
     new selectedType = g_SelectedWeaponsStorage[playerId];

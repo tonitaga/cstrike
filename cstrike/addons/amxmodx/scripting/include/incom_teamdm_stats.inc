@@ -5,9 +5,10 @@
 
 const TEAMDM_HISTORY_LIMIT = 20;
 const TEAMDM_HISTORY_PAGE = 3;
-const TEAMDM_STATS_VERSION = 3;
+const TEAMDM_STATS_VERSION = 4;
 const TEAMDM_STATS_MODES = sizeof MODE_NAMES;
 const TEAMDM_LEGACY_STATS_MODES = TEAMDM_MODE_MEAT - TEAMDM_MODE_PLAIN + 1;
+const TEAMDM_STATS_V3_MODES = TEAMDM_MODE_RETAKE - TEAMDM_MODE_PLAIN + 1;
 
 enum _:TeamDmRecord
 {
@@ -119,7 +120,11 @@ LoadTeamDmProfile(const auth[], records[TEAMDM_STATS_MODES][TeamDmRecord],
         return 0;
 
     new recordFields = version == 1 ? RECORD_BEST_MINE_KILLS : TeamDmRecord;
-    new storedModes = version < 3 ? TEAMDM_LEGACY_STATS_MODES : TEAMDM_STATS_MODES;
+    new storedModes = TEAMDM_STATS_MODES;
+    if (version < 3)
+        storedModes = TEAMDM_LEGACY_STATS_MODES;
+    else if (version == 3)
+        storedModes = TEAMDM_STATS_V3_MODES;
     for (new mode; mode < storedModes; mode++)
         for (new stat; stat < recordFields; stat++)
             records[mode][stat] = ReadTeamDmStatNumber(data, position);
@@ -162,10 +167,10 @@ SaveTeamDmProfile(const auth[], const records[TEAMDM_STATS_MODES][TeamDmRecord],
 
 SaveTeamDmMatch(Array:players, bool:mapEnded, winningTeam)
 {
-    if (g_TeamDmStatsVault == INVALID_HANDLE || g_Mode < TEAMDM_MODE_PLAIN || g_Mode > TEAMDM_MODE_MEAT)
+    if (g_TeamDmStatsVault == INVALID_HANDLE || g_Mode < TEAMDM_MODE_PLAIN || g_Mode == TEAMDM_MODE_RETAKE)
         return;
 
-    new bool:solo = g_Mode == TEAMDM_MODE_ARMS || g_Mode == TEAMDM_MODE_MEAT;
+    new bool:solo = g_Mode == TEAMDM_MODE_ARMS || SoloFragsMode(g_Mode);
     new count = ArraySize(players), playedAt = get_systime();
     new elapsed = max(1, floatround(get_gametime() - g_StatsMatchStarted));
     new row[MatchPlayer], entry[TeamDmHistory], map[32];
@@ -238,7 +243,7 @@ RecordTeamDmMatch(const auth[], const entry[TeamDmHistory], best, secondary, ela
             && (!records[mode][RECORD_FASTEST] || elapsed < records[mode][RECORD_FASTEST]))
             records[mode][RECORD_FASTEST] = elapsed;
     }
-    if ((entry[HISTORY_MODE] == TEAMDM_MODE_ARMS || entry[HISTORY_MODE] == TEAMDM_MODE_MEAT)
+    if ((entry[HISTORY_MODE] == TEAMDM_MODE_ARMS || SoloFragsMode(entry[HISTORY_MODE]))
         && entry[HISTORY_OUTCOME] != MATCH_INCOMPLETE && entry[HISTORY_SCORE] <= 3)
         records[mode][RECORD_PODIUMS]++;
     records[mode][RECORD_BEST] = max(records[mode][RECORD_BEST], best);
@@ -414,7 +419,7 @@ ShowTeamDmHistoryMotd(id, const history[TEAMDM_HISTORY_LIMIT][TeamDmHistory], co
 FormatTeamDmHistoryRow(const entry[TeamDmHistory], result[], resultLen, personal[], personalLen)
 {
     new mode = entry[HISTORY_MODE], value = entry[HISTORY_PERSONAL], extra = entry[HISTORY_EXTRA];
-    if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_MEAT)
+    if (mode == TEAMDM_MODE_ARMS || SoloFragsMode(mode))
         formatex(result, resultLen, "Место %d из %d", entry[HISTORY_SCORE], entry[HISTORY_OTHER]);
     else
         formatex(result, resultLen, "Счёт %d:%d", entry[HISTORY_SCORE], entry[HISTORY_OTHER]);
@@ -452,7 +457,7 @@ ShowTeamDmRecordMotd(id, modeIndex, const record[TeamDmRecord])
         new mode = modeIndex + TEAMDM_MODE_PLAIN;
         if (mode != TEAMDM_MODE_RETAKE)
             format(motd, charsmax(motd), "%s<tr><td>Рекорд убийств подарками<td>%d", motd, record[RECORD_BEST_MINE_KILLS]);
-        if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_MEAT)
+        if (mode == TEAMDM_MODE_ARMS || SoloFragsMode(mode))
             format(motd, charsmax(motd), "%s<tr><td>Финишей в топ-3<td>%d", motd, record[RECORD_PODIUMS]);
 
         switch (mode)

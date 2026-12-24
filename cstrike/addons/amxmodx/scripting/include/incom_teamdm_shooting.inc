@@ -11,14 +11,15 @@ enum _:TeamDmMode
     TEAMDM_MODE_ARMS,
     TEAMDM_MODE_POINTS,
     TEAMDM_MODE_MEAT,
-    TEAMDM_MODE_RETAKE
+    TEAMDM_MODE_RETAKE,
+    TEAMDM_MODE_BOMBARDMENT
 };
 
 native bool:incom_teamdm_shooting_vote_active();
 native incom_teamdm_match_mode();
 // The de_* ballot delegates the Meat setup and match to TeamDM.
 native bool:incom_teamdm_de_meat_available();
-native bool:incom_teamdm_de_meat_start_vote();
+native bool:incom_teamdm_de_meat_start_vote(mode = TEAMDM_MODE_MEAT);
 native bool:incom_teamdm_de_meat_busy();
 const Float:INCOM_MODE_HUD_Y = 0.84;
 const Float:INCOM_MODE_HINT_Y = 0.75;

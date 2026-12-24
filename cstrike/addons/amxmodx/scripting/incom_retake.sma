@@ -39,7 +39,8 @@ enum _:DeMode
 {
     DE_MODE_CLASSIC,
     DE_MODE_RETAKE,
-    DE_MODE_MEAT
+    DE_MODE_MEAT,
+    DE_MODE_BOMBARDMENT
 };
 
 enum _:SpawnPoint
@@ -58,7 +59,7 @@ enum _:RetakePlayerStats
     RETAKE_STATS_DEFUSES
 };
 
-new const DE_MODE_NAMES[][] = {"Обычная игра", "Перехват", "Мясорубка"};
+new const DE_MODE_NAMES[][] = {"Обычная игра", "Перехват", "Мясорубка", "Бомбардировка"};
 new const ROUND_CVARS[][] =
 {
     "mp_freezetime", "mp_buytime", "mp_autoteambalance", "mp_limitteams",
@@ -537,7 +538,7 @@ AvailableModes()
             modes |= 1 << DE_MODE_RETAKE;
     }
     if (LibraryExists("incom_teamdm_shooting", LibType_Library) && incom_teamdm_de_meat_available())
-        modes |= 1 << DE_MODE_MEAT;
+        modes |= (1 << DE_MODE_MEAT) | (1 << DE_MODE_BOMBARDMENT);
     return modes ? modes | (1 << DE_MODE_CLASSIC) : 0;
 }
 
@@ -670,10 +671,10 @@ VoteChoiceCount()
     return g_State == RETAKE_VOTE_GOAL ? sizeof RETAKE_ROUND_GOALS : g_ModeChoiceCount;
 }
 
-GetVotes(votes[3])
+GetVotes(votes[sizeof DE_MODE_NAMES])
 {
     new total;
-    arrayset(votes, 0, 3);
+    arrayset(votes, 0, sizeof DE_MODE_NAMES);
     for (new id = 1; id <= MaxClients; id++)
         if (IsPlaying(id, true) && g_Ballots[id])
         {
@@ -693,7 +694,7 @@ bool:AllVoted()
 
 DrawVote()
 {
-    new votes[3], total = GetVotes(votes);
+    new votes[sizeof DE_MODE_NAMES], total = GetVotes(votes);
     new left = max(1, floatround(g_VoteUntil - get_gametime(), floatround_ceil));
     g_LastVoteSecond = left;
     new choice[80];
@@ -787,7 +788,7 @@ FinishVote()
         CancelVote();
         return;
     }
-    new votes[3], leaders[3];
+    new votes[sizeof DE_MODE_NAMES], leaders[sizeof DE_MODE_NAMES];
     GetVotes(votes);
     new count = GetModeVoteLeaders(votes, VoteChoiceCount(), leaders);
     CloseVote();
@@ -814,12 +815,13 @@ FinishVote()
                 g_State = RETAKE_CLASSIC;
             }
             case DE_MODE_RETAKE: OpenVote(RETAKE_VOTE_GOAL);
-            case DE_MODE_MEAT:
+            case DE_MODE_MEAT, DE_MODE_BOMBARDMENT:
             {
                 ClearVoteScreens();
                 // Release ScreenFade before TeamDM takes ownership of the next ballot.
                 g_State = RETAKE_MEAT;
-                if (!incom_teamdm_de_meat_start_vote())
+                if (!incom_teamdm_de_meat_start_vote(g_ModeChoices[winner] == DE_MODE_MEAT
+                    ? TEAMDM_MODE_MEAT : TEAMDM_MODE_BOMBARDMENT))
                     CancelVote();
             }
         }

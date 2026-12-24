@@ -47,6 +47,12 @@ def build_combos():
             f"Перехват! До {words} побед. Бомба на точке. Спецназ, обезвредьте её!",
         ))
 
+    for goal, words in team_goals[1:] + [("250", "двести пятьдесят")]:
+        combos.append((
+            f"bombardment_{goal}",
+            f"Бомбардировка! Общая цель — {words} убийств.",
+        ))
+
     for goal, words in team_goals:
         text = f"Командный бой! Цель матча — {words} убийств."
         combos += [
@@ -206,7 +212,7 @@ def main():
                 synthesize(text, rate, raw_mp3)
                 normalize_to_mp3(raw_mp3, out_path, ffmpeg)
                 seconds = mp3_seconds(ffprobe, out_path)
-                if name.startswith("retake_") and seconds > MAX_SECONDS:
+                if name.startswith(("retake_", "bombardment_")) and seconds > MAX_SECONDS:
                     # Preserve the synthesized voice even when a timed re-synthesis fails.
                     normalize_to_mp3(raw_mp3, out_path, ffmpeg, seconds / (MAX_SECONDS - 0.25))
                     seconds = mp3_seconds(ffprobe, out_path)

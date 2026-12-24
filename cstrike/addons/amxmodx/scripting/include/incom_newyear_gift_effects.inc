@@ -12,7 +12,7 @@ enum
     GIFT_EFFECT_JUMP,
     GIFT_EFFECT_SPEED,
     GIFT_EFFECT_COCOA,
-    GIFT_EFFECT_ICE_VEST,
+    GIFT_EFFECT_BULLET_PROTECTION,
     GIFT_EFFECT_DOUBLE_JUMP,
     GIFT_EFFECT_SNOW_VEIL,
     GIFT_EFFECT_MAGAZINE_KILL,
@@ -123,7 +123,7 @@ UpdateGiftEffectsHud(id, Float:now)
             case GIFT_EFFECT_JUMP: formatex(label, charsmax(label), "Высота +%d%%", strength);
             case GIFT_EFFECT_SPEED: formatex(label, charsmax(label), "Скорость +%d%%", strength);
             case GIFT_EFFECT_COCOA: formatex(label, charsmax(label), "+%d HP/с", strength);
-            case GIFT_EFFECT_ICE_VEST: copy(label, charsmax(label), "До +50 брони");
+            case GIFT_EFFECT_BULLET_PROTECTION: formatex(label, charsmax(label), "Защита от пуль: %d%%", strength);
             case GIFT_EFFECT_DOUBLE_JUMP: formatex(label, charsmax(label), "Прыжки: %d", strength);
             case GIFT_EFFECT_SNOW_VEIL:
             {
@@ -203,6 +203,7 @@ RollGiftEffectStrength(effect)
     {
         case GIFT_EFFECT_JUMP, GIFT_EFFECT_SPEED: return random_num(4, 15) * 5;
         case GIFT_EFFECT_COCOA: return random_num(5, 10);
+        case GIFT_EFFECT_BULLET_PROTECTION: return random_num(1, 10) * 5;
         case GIFT_EFFECT_DOUBLE_JUMP: return random_num(2, 5);
     }
     return 0;
@@ -232,18 +233,7 @@ ApplyGiftEffect(id, effect, duration)
             if (!wasActive)
                 g_CocoaNextHeal[id] = now + 1.0;
         }
-        case GIFT_EFFECT_ICE_VEST:
-            GiveGiftIceVestArmor(id);
     }
-}
-
-GiveGiftIceVestArmor(id)
-{
-    new ArmorType:armorType;
-    new current = rg_get_user_armor(id, armorType);
-    new added = min(50, max(0, 100 - current));
-    if (added)
-        rg_set_user_armor(id, current + added, armorType == ARMOR_NONE ? ARMOR_KEVLAR : armorType);
 }
 
 public GiftEffectTick(task)
@@ -355,12 +345,18 @@ public GiftEffectJumpPost(id)
     return HC_CONTINUE;
 }
 
-public GiftEffectDamagePre(id)
+public GiftEffectDamagePre(id, inflictor, attacker, Float:damage, damagebits)
 {
+    #pragma unused inflictor, attacker
     if (GiftEffectActive(id, GIFT_EFFECT_COCOA) || GiftEffectActive(id, GIFT_EFFECT_SNOW_VEIL))
     {
         g_GiftHealthBefore[id] = get_entvar(id, var_health);
         g_GiftArmorBefore[id] = get_entvar(id, var_armorvalue);
+    }
+    if (damage > 0.0 && (damagebits & DMG_BULLET) && GiftEffectActive(id, GIFT_EFFECT_BULLET_PROTECTION))
+    {
+        new protection = g_GiftEffectStrength[id][GIFT_EFFECT_BULLET_PROTECTION];
+        SetHookChainArg(4, ATYPE_FLOAT, damage * (100 - protection) / 100.0);
     }
     return HC_CONTINUE;
 }
@@ -535,8 +531,6 @@ public GiftEffectSpawnPost(id)
     g_GiftDoubleJumpPending[id] = false;
     if (GiftEffectActive(id, GIFT_EFFECT_SPEED))
         rg_reset_maxspeed(id);
-    if (GiftEffectActive(id, GIFT_EFFECT_ICE_VEST))
-        GiveGiftIceVestArmor(id);
     UpdateGiftEffectsHud(id, get_gametime());
     return HC_CONTINUE;
 }
