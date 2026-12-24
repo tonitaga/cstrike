@@ -513,8 +513,8 @@ public plugin_init()
     g_KillCooldown = register_cvar("incom_newyear_gifts_kill_cooldown", "20");
     g_DuplicateMultiplierKnife = register_cvar("incom_case_duplicate_multiplier_knife", "0.20");
     g_DuplicateMultiplierLegendary = register_cvar("incom_case_duplicate_multiplier_legendary_weapon", "6.0");
-    g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "4.0");
-    g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "2.0");
+    g_DuplicateMultiplierEpic = register_cvar("incom_case_duplicate_multiplier_epic", "2.5");
+    g_DuplicateMultiplierOther = register_cvar("incom_case_duplicate_multiplier_other", "0.65");
     g_PalettePrice = register_cvar("incom_palette_case_price", "60");
     g_HeritagePrice = register_cvar("incom_heritage_case_price", "100");
     g_CasePrice = register_cvar("incom_newyear_gifts_case_price", "90");
