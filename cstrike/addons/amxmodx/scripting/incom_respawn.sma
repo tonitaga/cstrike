@@ -94,7 +94,9 @@ new const AMMO_COUNT = 210
 #define DEFAULT_RANDOM_WEAPONS_ENABLED "0"
 
 new g_RespawnEnabled;
-new g_RoundInfinite, g_InfiniteAmmo;
+new g_RoundInfinite, g_InfiniteAmmo, g_RefillAmmo, g_PreviousRefillAmmo;
+new g_InfiniteGrenades, g_PreviousInfiniteGrenades;
+new bool:g_RefillAmmoOverridden, bool:g_InfiniteGrenadesOverridden;
 new g_PreviousRoundRules[256], g_TeamDmRoundRules[256];
 new g_GodmodeTime;
 new g_RespawnTime;
@@ -207,6 +209,8 @@ public plugin_cfg()
 {
 	g_RoundInfinite = get_cvar_pointer("mp_round_infinite");
 	g_InfiniteAmmo = get_cvar_pointer("mp_infinite_ammo");
+	g_RefillAmmo = get_cvar_pointer("mp_refill_bpammo_weapons");
+	g_InfiniteGrenades = get_cvar_pointer("mp_infinite_grenades");
 
 	g_RespawnEnabled       = create_cvar(KEY_ENABLED, DEFAULT_ENABLED, _, "Статус плагина^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
 	g_GodmodeTime          = create_cvar(KEY_GODMODE_TIME, DEFAULT_GODMODE_TIME, _, "Длительность режима бога после возрождения", true, 0.0, true, 10.0);
@@ -242,6 +246,8 @@ public OnConfigsExecuted()
 public plugin_end()
 {
     UpdateTeamDmRoundRules(false);
+    SetLimitedAmmoCvar(g_RefillAmmo, false, g_PreviousRefillAmmo, g_RefillAmmoOverridden);
+    SetLimitedAmmoCvar(g_InfiniteGrenades, false, g_PreviousInfiniteGrenades, g_InfiniteGrenadesOverridden);
     if (g_InfiniteAmmo)
         set_pcvar_num(g_InfiniteAmmo, 0);
     if (g_WeaponsVault != INVALID_HANDLE)
@@ -250,8 +256,27 @@ public plugin_end()
 
 UpdateReserveAmmo(bool:teamDmEnabled)
 {
+    new mode = teamDmEnabled ? incom_teamdm_match_mode() : TEAMDM_MODE_PENDING;
+    new bool:lastBullet = mode == TEAMDM_MODE_LAST_BULLET;
     if (g_InfiniteAmmo)
-        set_pcvar_num(g_InfiniteAmmo, !g_ClassicMap || teamDmEnabled ? 2 : 0);
+        set_pcvar_num(g_InfiniteAmmo, (!g_ClassicMap || teamDmEnabled) && !lastBullet ? 2 : 0);
+    SetLimitedAmmoCvar(g_RefillAmmo, lastBullet, g_PreviousRefillAmmo, g_RefillAmmoOverridden);
+    SetLimitedAmmoCvar(g_InfiniteGrenades, mode == TEAMDM_MODE_BOMBARDMENT,
+        g_PreviousInfiniteGrenades, g_InfiniteGrenadesOverridden);
+}
+
+SetLimitedAmmoCvar(cvar, bool:limited, &previous, &bool:overridden)
+{
+    if (!cvar || limited == overridden)
+        return;
+    if (limited)
+    {
+        previous = get_pcvar_num(cvar);
+        set_pcvar_num(cvar, 0);
+    }
+    else if (!get_pcvar_num(cvar))
+        set_pcvar_num(cvar, previous);
+    overridden = limited;
 }
 
 UpdateTeamDmRoundRules(bool:enabled)
@@ -324,13 +349,16 @@ public OnTeamDmFfaRulesChanged()
         g_EnablingFfaAtRestart = false;
     }
     UpdateTeamDmRoundRules(true);
+    UpdateReserveAmmo(true);
 }
 
 public OnTeamDmModeReset()
 {
+    new bool:enabled = get_pcvar_num(g_RespawnEnabled) != 0;
     if (g_TeamDmRoundRules[0])
         UpdateTeamDmRoundRules(false);
-    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
+    UpdateTeamDmRoundRules(enabled);
+    UpdateReserveAmmo(enabled);
 }
 
 public plugin_precache()
@@ -906,6 +934,11 @@ bool:CanChooseLoadout(id)
     if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
         return false;
     new mode = incom_teamdm_match_mode();
+    if (mode == TEAMDM_MODE_LAST_BULLET)
+    {
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 В «Последнем патроне» нож и Deagle выдаются автоматически.");
+        return false;
+    }
     if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_BOMBARDMENT)
     {
         client_print_color(id, print_team_default, "^4[TeamDM]^1 %s", mode == TEAMDM_MODE_BOMBARDMENT
@@ -1179,8 +1212,8 @@ SetActiveLoadout(id, selection)
 
 stock GiveWeapons(playerId)
 {
-    if (g_GloryOverride || incom_teamdm_match_mode() == TEAMDM_MODE_ARMS
-        || incom_teamdm_match_mode() == TEAMDM_MODE_BOMBARDMENT)
+    new mode = incom_teamdm_match_mode();
+    if (g_GloryOverride || mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_BOMBARDMENT || mode == TEAMDM_MODE_LAST_BULLET)
         return PLUGIN_HANDLED;
 
     new selectedType = g_SelectedWeaponsStorage[playerId];

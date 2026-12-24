@@ -12,7 +12,8 @@ enum _:TeamDmMode
     TEAMDM_MODE_POINTS,
     TEAMDM_MODE_MEAT,
     TEAMDM_MODE_RETAKE,
-    TEAMDM_MODE_BOMBARDMENT
+    TEAMDM_MODE_BOMBARDMENT,
+    TEAMDM_MODE_LAST_BULLET
 };
 
 native bool:incom_teamdm_shooting_vote_active();

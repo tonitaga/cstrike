@@ -19,11 +19,11 @@ enum _:Ballot
     BALLOT_ARMS,
     BALLOT_TEAMGOAL,
     BALLOT_MEATGOAL,
-    BALLOT_BOMBARDMENT_GOAL,
+    BALLOT_SPECIAL_SOLO_GOAL,
     BALLOT_SHOOTING
 };
 
-new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка", "Перехват", "Бомбардировка"};
+new const MODE_NAMES[][] = {"Командный бой", "Захват флага", "Гонка вооружений", "Захват точек", "Мясорубка", "Перехват", "Бомбардировка", "Последний патрон"};
 // Same team palette the capture zones and the flag use: gold neutral,
 // red Terrorists, blue Counter-Terrorists.
 new const TEAM_HUD_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
@@ -33,7 +33,7 @@ new const POINT_GOALS[] = {300, 400, 500};
 new const TEAM_GOALS[] = {100, 150, 200};
 // Meat match counts every player's kills together against one shared goal.
 new const MEAT_GOALS[] = {200, 250, 300};
-new const BOMBARDMENT_GOALS[] = {150, 200, 250};
+new const SPECIAL_SOLO_GOALS[] = {150, 200, 250};
 new const SHOOTING_NAMES[][] = {"Без ограничений", "Только в голову"};
 new const AMMO_NAMES[][] = {"Разрывные", "Обычные"};
 new const ARMS_MODE_NAMES[][] = {"Командный бой", "Мясорубка"};
@@ -69,7 +69,7 @@ const TASK_NEXT_MAP = 28160;
 const TASK_EXTENSION_RESET = 28161;
 const TASK_EXTENDED_MODE_RESTART = 28162;
 // One vote slot per possible menu choice across all ballots.
-const MAX_BALLOT_CHOICES = 6;
+const MAX_BALLOT_CHOICES = 7;
 // Winner MOTD row caps: the team table lists every winner, meat keeps a top ten.
 const TEAM_STATS_ROWS = 16;
 const MEAT_STATS_ROWS = 10;
@@ -146,6 +146,7 @@ new bool:g_HudFlip;
 
 #include <incom_teamdm_stats>
 #include <incom_teamdm_bombardment>
+#include <incom_teamdm_last_bullet>
 
 public plugin_natives()
 {
@@ -321,7 +322,7 @@ public NativeDeMeatStartVote()
         return false;
     g_DeMeatSetup = true;
     g_SelectedMode = mode;
-    StartBallot(mode == TEAMDM_MODE_MEAT ? BALLOT_MEATGOAL : BALLOT_BOMBARDMENT_GOAL);
+    StartBallot(mode == TEAMDM_MODE_MEAT ? BALLOT_MEATGOAL : BALLOT_SPECIAL_SOLO_GOAL);
     return true;
 }
 
@@ -452,6 +453,12 @@ GetModeName(mode, name[], length)
 
 public UpdateMatch()
 {
+    // The respawn cvar can be toggled while a voted FFA mode is paused.
+    if (g_SemiclipOff && !TeamDmEnabled())
+        RestoreFfaSettings();
+    else if (!g_SemiclipOff && FfaMode())
+        ActivateFfa();
+
     new Float:now = get_gametime();
     new bool:plain = PlainMatchActive();
     new bool:meat = MeatMatchActive();
@@ -522,6 +529,8 @@ public UpdateMatch()
                 formatex(line2, charsmax(line2), "Ты: %d • Лидер: %d", g_MatchKills[id], top);
                 if (g_Mode == TEAMDM_MODE_BOMBARDMENT)
                     format(line2, charsmax(line2), "%s • Нож и гранаты", line2);
+                else if (g_Mode == TEAMDM_MODE_LAST_BULLET)
+                    format(line2, charsmax(line2), "%s • Deagle и нож", line2);
 
                 // Progress ladder: white, gold from halfway, red from 85%,
                 // pulsing gold/red over the last 25 kills.
@@ -709,6 +718,7 @@ StartBallot(ballot)
             {
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_MEAT;
                 g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_BOMBARDMENT;
+                g_ModeChoices[g_ModeChoiceCount++] = TEAMDM_MODE_LAST_BULLET;
             }
             copy(title, charsmax(title), MODE_VOTE_TITLE);
         }
@@ -718,7 +728,12 @@ StartBallot(ballot)
         case BALLOT_ARMS: copy(title, charsmax(title), "Гонка вооружений: как играем?");
         case BALLOT_TEAMGOAL: copy(title, charsmax(title), "Командный бой: сколько убийств до победы?");
         case BALLOT_MEATGOAL: copy(title, charsmax(title), "Мясорубка: сколько убийств до победы?");
-        case BALLOT_BOMBARDMENT_GOAL: copy(title, charsmax(title), "Бомбардировка: сколько убийств до победы?");
+        case BALLOT_SPECIAL_SOLO_GOAL:
+        {
+            new modeName[48];
+            GetModeName(g_SelectedMode, modeName, charsmax(modeName));
+            formatex(title, charsmax(title), "%s: сколько убийств до победы?", modeName);
+        }
         case BALLOT_SHOOTING: copy(title, charsmax(title), g_AwpMap ? "Вид патронов" : "Как стреляем?");
     }
     g_Menu = CreateModeVoteMenu(title, "SubmitVote", g_MenuCallback, ChoiceCount());
@@ -737,7 +752,7 @@ ChoiceCount()
         case BALLOT_ARMS: return sizeof ARMS_MODE_NAMES;
         case BALLOT_TEAMGOAL: return sizeof TEAM_GOALS;
         case BALLOT_MEATGOAL: return sizeof MEAT_GOALS;
-        case BALLOT_BOMBARDMENT_GOAL: return sizeof BOMBARDMENT_GOALS;
+        case BALLOT_SPECIAL_SOLO_GOAL: return sizeof SPECIAL_SOLO_GOALS;
     }
     return sizeof SHOOTING_NAMES;
 }
@@ -758,7 +773,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
             case BALLOT_ARMS: copy(choice, charsmax(choice), ARMS_MODE_NAMES[i]);
             case BALLOT_TEAMGOAL: formatex(choice, charsmax(choice), "%d убийств", TEAM_GOALS[i]);
             case BALLOT_MEATGOAL: formatex(choice, charsmax(choice), "%d убийств", MEAT_GOALS[i]);
-            case BALLOT_BOMBARDMENT_GOAL: formatex(choice, charsmax(choice), "%d убийств", BOMBARDMENT_GOALS[i]);
+            case BALLOT_SPECIAL_SOLO_GOAL: formatex(choice, charsmax(choice), "%d убийств", SPECIAL_SOLO_GOALS[i]);
             case BALLOT_SHOOTING:
             {
                 if (g_AwpMap)
@@ -855,7 +870,7 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
                 }
                 case TEAMDM_MODE_PLAIN: StartBallot(BALLOT_TEAMGOAL);
                 case TEAMDM_MODE_MEAT: StartBallot(BALLOT_MEATGOAL);
-                case TEAMDM_MODE_BOMBARDMENT: StartBallot(BALLOT_BOMBARDMENT_GOAL);
+                case TEAMDM_MODE_BOMBARDMENT, TEAMDM_MODE_LAST_BULLET: StartBallot(BALLOT_SPECIAL_SOLO_GOAL);
                 default: StartShootingOrApply();
             }
         }
@@ -869,9 +884,9 @@ FinishBallot(const votes[MAX_BALLOT_CHOICES])
             g_PendingMeatGoal = MEAT_GOALS[winner];
             StartShootingOrApply();
         }
-        case BALLOT_BOMBARDMENT_GOAL:
+        case BALLOT_SPECIAL_SOLO_GOAL:
         {
-            g_PendingMeatGoal = BOMBARDMENT_GOALS[winner];
+            g_PendingMeatGoal = SPECIAL_SOLO_GOALS[winner];
             ApplyVoteResult(0);
         }
         case BALLOT_FLAGS:
@@ -912,7 +927,7 @@ bool:SelectedModeAvailable(mode)
     switch (mode)
     {
         case TEAMDM_MODE_POINTS: return g_HasLayout;
-        case TEAMDM_MODE_MEAT, TEAMDM_MODE_BOMBARDMENT: return g_DmMap || g_HasSpawns;
+        case TEAMDM_MODE_MEAT, TEAMDM_MODE_BOMBARDMENT, TEAMDM_MODE_LAST_BULLET: return g_DmMap || g_HasSpawns;
         case TEAMDM_MODE_ARMS: return !g_ArmsFfa || g_HasSpawns;
     }
     return true;
@@ -950,6 +965,8 @@ ApplyVoteResult(shooting)
     GetModeName(g_SelectedMode, title, charsmax(title));
     if (g_SelectedMode == TEAMDM_MODE_BOMBARDMENT)
         client_print_color(0, print_team_default, "^4[Режим]^1 %s. Нож и гранаты.", title);
+    else if (g_SelectedMode == TEAMDM_MODE_LAST_BULLET)
+        client_print_color(0, print_team_default, "^4[Режим]^1 %s. Одно попадание из Deagle убивает.", title);
     else if (g_AwpMap)
         client_print_color(0, print_team_default, "^4[Режим]^1 %s. Патроны: %s.", title, AMMO_NAMES[shooting]);
     else if (!g_AmmoMap)
@@ -1205,7 +1222,7 @@ bool:MeatMatchActive()
 
 bool:SoloFragsMode(mode)
 {
-    return mode == TEAMDM_MODE_MEAT || mode == TEAMDM_MODE_BOMBARDMENT;
+    return mode == TEAMDM_MODE_MEAT || mode == TEAMDM_MODE_BOMBARDMENT || mode == TEAMDM_MODE_LAST_BULLET;
 }
 
 // One clip per mode combination (docs/announcer.md): the filename is built
@@ -1337,9 +1354,9 @@ PrecacheAnnouncerClips()
     static const GOALS_POINTS[3][4] = { "300", "400", "500" };
     static const ARMS_FORMATS[2][6] = { "team", "ffa" };
     new bombardmentGoal[12];
-    for (new i; i < sizeof BOMBARDMENT_GOALS; i++)
+    for (new i; i < sizeof SPECIAL_SOLO_GOALS; i++)
     {
-        num_to_str(BOMBARDMENT_GOALS[i], bombardmentGoal, charsmax(bombardmentGoal));
+        num_to_str(SPECIAL_SOLO_GOALS[i], bombardmentGoal, charsmax(bombardmentGoal));
         PrecacheAnnouncerClip("bombardment", bombardmentGoal, "");
     }
 
@@ -1535,6 +1552,8 @@ public OnPlayerSpawn(id)
         GiveArmsWeapon(id, true);
     else if (BombardmentActive() && is_user_alive(id))
         EquipBombardmentPlayer(id);
+    else if (LastBulletActive() && is_user_alive(id))
+        EquipLastBulletPlayer(id);
 }
 
 GiveArmsWeapon(id, bool:onSpawn)
@@ -1556,7 +1575,7 @@ GiveArmsWeapon(id, bool:onSpawn)
 
 bool:WeaponLoadoutLocked()
 {
-    return ArmsActive() || BombardmentActive();
+    return ArmsActive() || BombardmentActive() || LastBulletActive();
 }
 
 public OnAcquireItem(id, item)
@@ -1609,7 +1628,10 @@ public OnDropCommand(id)
 // The meat mode hands out no bomb at all.
 public OnGiveC4()
 {
-    return FfaMode() ? HC_SUPERCEDE : HC_CONTINUE;
+    if (!FfaMode())
+        return HC_CONTINUE;
+    SetHookChainReturn(ATYPE_INTEGER, NULLENT);
+    return HC_SUPERCEDE;
 }
 
 public OnDeathMessage()
@@ -1736,9 +1758,11 @@ TrackTeamDeath(attacker, victim)
         g_TeamKills[attackerTeam]++;
         CheckTeamGoal(attackerTeam);
     }
-    // Both solo frag modes have a shared match target.
+    // Solo frag modes have a shared match target.
     if (MeatMatchActive())
     {
+        if (LastBulletActive())
+            GrantLastBullet(attacker);
         g_MatchKills[attacker]++;
         CheckMeatGoal(++g_MeatTotalKills);
     }
@@ -1788,11 +1812,11 @@ public OnMatchTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
     if (!PlainMatchActive() && !MeatMatchActive())
         return HC_CONTINUE;
     new Float:adjusted = BombardmentPlayerDamage(inflictor, damage);
+    new bool:lethal = IsLastBulletHit(victim, inflictor, attacker, damageBits);
+    if (lethal)
+        adjusted = LastBulletLethalDamage(victim, damage);
     if (adjusted != damage)
-    {
-        damage = adjusted;
         SetHookChainArg(4, ATYPE_FLOAT, adjusted);
-    }
     if (attacker == victim || !IsVoter(attacker) || !IsVoter(victim))
         return HC_CONTINUE;
     if ((damageBits & DMG_GRENADE) && inflictor > MaxClients && pev_valid(inflictor))
@@ -1806,7 +1830,8 @@ public OnMatchTakeDamage(victim, inflictor, attacker, Float:damage, damageBits)
     // damage and must not inflate the MOTD numbers.
     if (g_Mode == TEAMDM_MODE_PLAIN && get_member(attacker, m_iTeam) == get_member(victim, m_iTeam))
         return HC_CONTINUE;
-    g_MatchDamage[attacker] += floatround(damage);
+    new Float:creditedDamage = lethal ? (Float:get_entvar(victim, var_health)) : adjusted;
+    g_MatchDamage[attacker] += floatround(creditedDamage);
     return HC_CONTINUE;
 }
 

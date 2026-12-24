@@ -182,7 +182,8 @@ ApplyAllGiftEffects(id)
     if (!duration)
         return;
 
-    for (new effect = GIFT_EFFECT_JUMP; effect < GIFT_EFFECT_COUNT; effect++)
+    new last = LastAvailableGiftEffect();
+    for (new effect = GIFT_EFFECT_JUMP; effect <= last; effect++)
     {
         if (effect == GIFT_EFFECT_SNOW_VEIL && get_pcvar_num(g_GiftSnowVeilDuration) <= 0)
             continue;
@@ -193,8 +194,14 @@ ApplyAllGiftEffects(id)
 
 ApplyRandomGiftEffect(id, duration)
 {
-    ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, GIFT_EFFECT_COUNT - 1), duration);
+    ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, LastAvailableGiftEffect()), duration);
     UpdateGiftEffectsHud(id, get_gametime());
+}
+
+LastAvailableGiftEffect()
+{
+    return LibraryExists("incom_teamdm_shooting", LibType_Library)
+        && incom_teamdm_match_mode() == TEAMDM_MODE_LAST_BULLET ? GIFT_EFFECT_MAGAZINE_KILL - 1 : GIFT_EFFECT_COUNT - 1;
 }
 
 RollGiftEffectStrength(effect)
@@ -512,7 +519,7 @@ public GiftEffectKilledPost(id, attacker, gibtype)
         g_CocoaNextHeal[id] = now + 5.0;
 
     if (attacker < 1 || attacker > MaxClients || attacker == id
-        || !GiftEffectActive(attacker, GIFT_EFFECT_MAGAZINE_KILL))
+        || !GiftEffectActive(attacker, GIFT_EFFECT_MAGAZINE_KILL) || LastAvailableGiftEffect() < GIFT_EFFECT_MAGAZINE_KILL)
         return HC_CONTINUE;
 
     new weapon = get_member(attacker, m_pActiveItem);

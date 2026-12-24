@@ -476,7 +476,8 @@ public plugin_natives()
 public FilterGiftHudVoteNatives(const name[], index, trap)
 {
     if (!trap && (equal(name, "is_vote_started") || equal(name, "incom_teamdm_shooting_vote_active")
-        || equal(name, "incom_teamdm_ffa_mode") || equal(name, "incom_teamdm_record_mine_blast")))
+        || equal(name, "incom_teamdm_ffa_mode") || equal(name, "incom_teamdm_record_mine_blast")
+        || equal(name, "incom_teamdm_match_mode")))
         return PLUGIN_HANDLED;
     return PLUGIN_CONTINUE;
 }

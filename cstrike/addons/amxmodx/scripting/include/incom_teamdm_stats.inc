@@ -5,10 +5,11 @@
 
 const TEAMDM_HISTORY_LIMIT = 20;
 const TEAMDM_HISTORY_PAGE = 3;
-const TEAMDM_STATS_VERSION = 4;
+const TEAMDM_STATS_VERSION = 5;
 const TEAMDM_STATS_MODES = sizeof MODE_NAMES;
 const TEAMDM_LEGACY_STATS_MODES = TEAMDM_MODE_MEAT - TEAMDM_MODE_PLAIN + 1;
 const TEAMDM_STATS_V3_MODES = TEAMDM_MODE_RETAKE - TEAMDM_MODE_PLAIN + 1;
+const TEAMDM_STATS_V4_MODES = TEAMDM_MODE_BOMBARDMENT - TEAMDM_MODE_PLAIN + 1;
 
 enum _:TeamDmRecord
 {
@@ -125,6 +126,8 @@ LoadTeamDmProfile(const auth[], records[TEAMDM_STATS_MODES][TeamDmRecord],
         storedModes = TEAMDM_LEGACY_STATS_MODES;
     else if (version == 3)
         storedModes = TEAMDM_STATS_V3_MODES;
+    else if (version == 4)
+        storedModes = TEAMDM_STATS_V4_MODES;
     for (new mode; mode < storedModes; mode++)
         for (new stat; stat < recordFields; stat++)
             records[mode][stat] = ReadTeamDmStatNumber(data, position);

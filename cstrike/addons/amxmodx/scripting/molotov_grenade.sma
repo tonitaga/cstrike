@@ -413,9 +413,7 @@ public NativeGiveUserMolotov(plugin, params)
         return false;
     }
 
-    giveNade(id, get_param(arg_count), get_param(arg_maximum));
-
-    return true;
+    return giveNade(id, get_param(arg_count), get_param(arg_maximum)) > 0;
 }
 
 public NativeIsUserHasMolotov(plugin, params)
@@ -487,10 +485,15 @@ public BuyMolotov_Cmd(id) {
 		return PLUGIN_HANDLED;
 	}
 
+	if (giveNade(id, 1, 1) <= 0) {
+		client_print(id, print_center, "Сейчас нельзя купить «Молотов».");
+		return PLUGIN_HANDLED;
+	}
+
 	rg_add_account(id, -g_eCvar[CVAR_COST]);
 	rh_emit_sound2(id, 0, CHAN_ITEM, AMMOPICKUP_SOUND);
-	giveNade(id, 1, 1);
-	BuyLimit[id]--;
+	if (BuyLimit[id] > 0)
+		BuyLimit[id]--;
 	return PLUGIN_HANDLED;
 }
 
