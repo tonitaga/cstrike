@@ -1,3 +1,5 @@
+#include <incom_hud>
+
 #define TASK_GIFT_EFFECT 7300
 #define GIFT_SMOKE_CLASS "incom_newyear_gift_smoke"
 #define GIFT_SMOKE_SPRITE "sprites/gas_puff_02.spr"
@@ -22,7 +24,6 @@ enum
 new g_GiftEffectChance, g_GiftEffectDuration;
 new g_GiftSnowVeilDuration, g_GiftSnowVeilSize;
 new g_GiftSnowSprite, g_GiftSmokePieces;
-new g_GiftEffectsHud;
 new bool:g_GiftEffectsHudVisible[MAX_PLAYERS + 1];
 new Float:g_GiftEffectsHudNext[MAX_PLAYERS + 1];
 new g_GiftEffectStrength[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
@@ -46,7 +47,6 @@ InitGiftEffects()
     g_GiftEffectDuration = register_cvar("incom_newyear_gifts_effect_duration", "20");
     g_GiftSnowVeilDuration = register_cvar("incom_newyear_gifts_snow_veil_duration", "5");
     g_GiftSnowVeilSize = register_cvar("incom_newyear_gifts_snow_veil_size", "0.5");
-    g_GiftEffectsHud = CreateHudSyncObj();
     set_task(0.25, "TickGiftEffectsHud", .flags = "b");
     g_GiftSmokePieces = get_cvar_pointer("amx_smokegren_pieces");
     register_think(GIFT_SMOKE_CLASS, "GiftNewYearSmokeThink");
@@ -68,7 +68,7 @@ bool:GiftEffectActive(id, effect)
 ClearGiftEffectsHud(id)
 {
     if (g_GiftEffectsHudVisible[id] && is_user_connected(id))
-        ClearSyncHud(id, g_GiftEffectsHud);
+        ClearIncomHud(id, HUD_WALLET);
     g_GiftEffectsHudVisible[id] = false;
     g_GiftEffectsHudNext[id] = 0.0;
 }
@@ -146,9 +146,8 @@ UpdateGiftEffectsHud(id, Float:now)
     }
 
     // GoldSrc treats negative X as an inset from the right edge.
-    // Right column, below the match mode block (see incom_teamdm_shooting).
-    set_hudmessage(145, 215, 255, -0.01, 0.25, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0);
-    ShowSyncHudMsg(id, g_GiftEffectsHud, "%s", text);
+    set_hudmessage(145, 215, 255, -0.01, 0.25, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0, .channel = HUD_WALLET);
+    show_hudmessage(id, "%s", text);
     g_GiftEffectsHudVisible[id] = true;
     g_GiftEffectsHudNext[id] = now + 0.9;
 }

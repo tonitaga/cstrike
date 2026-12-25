@@ -1,4 +1,5 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <amxmisc>
 #include <engine>
 #include <fakemeta>
@@ -25,7 +26,7 @@ new const TEAM_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
 
 new g_CaptureTime, g_CaptureAward, g_PlayerAward, g_PassiveInterval, g_PassiveAward;
 new g_Radius, g_Height, g_SplitPlayers;
-new g_Beam, g_Hud, g_RenderPoint, g_ActiveGoal;
+new g_Beam, g_RenderPoint, g_ActiveGoal;
 new g_LabelEntities[TEAMDM_POINT_COUNT];
 new Float:g_FlashUntil[TEAMDM_POINT_COUNT];
 new g_Score[3], g_Owner[TEAMDM_POINT_COUNT], g_Attacker[TEAMDM_POINT_COUNT];
@@ -59,7 +60,6 @@ public plugin_init()
     g_Radius = register_cvar("incom_points_radius", "72");
     g_Height = register_cvar("incom_points_height", "8");
     g_SplitPlayers = register_cvar("incom_points_split_players", "4");
-    g_Hud = CreateHudSyncObj();
     register_concmd("amx_point_add", "AddPoint", ADMIN_CFG, "- add a capture point at your feet (max 3)");
     register_concmd("amx_point_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest capture point");
 }
@@ -271,7 +271,7 @@ ResetPoints()
     }
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            ClearSyncHud(id, g_Hud);
+            ClearIncomHud(id, HUD_MODE);
 }
 
 CreatePointLabels()
@@ -502,10 +502,10 @@ ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime, bool:pau
             len += formatex(points[len], charsmax(points) - len, "  ");
     }
 
-    set_hudmessage(170, 220, 245, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.85, 0.0, 0.0, -1);
+    set_hudmessage(170, 220, 245, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.95, 0.0, 0.0, HUD_MODE);
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            ShowSyncHudMsg(id, g_Hud, "Захват точек  |  Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s%s",
+            show_hudmessage(id, "Захват точек  |  Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s%s",
                 g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points,
                 paused ? "^nОжидание соперников" : "");
 }

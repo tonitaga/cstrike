@@ -20,7 +20,7 @@ new g_msgChannel
 
 new g_Colors[MAX_CLR][] = {"COL_WHITE", "COL_RED", "COL_GREEN", "COL_BLUE", "COL_YELLOW", "COL_MAGENTA", "COL_CYAN", "COL_ORANGE", "COL_OCEAN", "COL_MAROON"}
 new g_Values[MAX_CLR][] = {{255, 255, 255}, {255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}, {255, 0, 255}, {0, 255, 255}, {227, 96, 8}, {45, 89, 116}, {103, 44, 38}}
-new Float:g_Pos[4][] = {{0.0, 0.0}, {0.05, 0.55}, {-1.0, 0.2}, {-1.0, 0.7}}
+new Float:g_Pos[4][] = {{0.0, 0.0}, {0.05, 0.55}, {-1.0, 0.2}, {-1.0, 0.50}}
 
 new amx_show_activity;
 new amx_flood_time;
@@ -28,6 +28,32 @@ new g_AdminChatFlag = ADMIN_CHAT;
 
 new Float:g_Flooding[MAX_PLAYERS + 1] = {0.0, ...}
 new g_Flood[MAX_PLAYERS + 1] = {0, ...}
+
+// DHUD limits a message to 128 bytes. Keep long notices on two UTF-8 lines.
+ShowAdminHud(id, color, Float:x, Float:y, const fmt[], any:...)
+{
+    new text[232], first[125], length, split
+    length = vformat(text, charsmax(text), fmt, 6)
+    set_dhudmessage(g_Values[color][0], g_Values[color][1], g_Values[color][2], x, y, 0, 6.0, 6.0, 0.5, 0.15)
+    if (length > 126)
+    {
+        split = 124
+        while (split > max(80, length - 126) && text[split] != ' ')
+            split--
+        if (text[split] != ' ')
+        {
+            split = 124
+            while ((text[split] & 0xC0) == 0x80)
+                split--
+        }
+        copy(first, split, text)
+        show_dhudmessage(id, "%s", first)
+        set_dhudmessage(g_Values[color][0], g_Values[color][1], g_Values[color][2], x, y + 0.045, 0, 6.0, 6.0, 0.5, 0.15)
+        show_dhudmessage(id, "%s", text[split])
+    }
+    else
+        show_dhudmessage(id, "%s", text)
+}
 
 public plugin_init()
 {
@@ -133,7 +159,7 @@ public cmdSayChat(id, level)
 	
 	new Float:verpos = g_Pos[i][1] + float(g_msgChannel) / 35.0
 	
-	set_hudmessage(g_Values[a][0], g_Values[a][1], g_Values[a][2], g_Pos[i][0], verpos, 0, 6.0, 6.0, 0.5, 0.15, -1)
+	new Float:horpos = g_Pos[i][0]
 
 	switch (get_pcvar_num(amx_show_activity))
 	{
@@ -147,24 +173,24 @@ public cmdSayChat(id, level)
 
 				if (is_user_admin(pl))
 				{
-					show_hudmessage(pl, "%s :   %s", name, message[i + n])
+					ShowAdminHud(pl, a, horpos, verpos, "%s :   %s", name, message[i + n])
 					client_print(pl, print_notify, "%s :   %s", name, message[i + n])
 				}
 				else
 				{
-					show_hudmessage(pl, "%s", message[i + n])
+					ShowAdminHud(pl, a, horpos, verpos, "%s", message[i + n])
 					client_print(pl, print_notify, "%s", message[i + n])
 				}
 			}
 		}
 		case 2:
 		{
-			show_hudmessage(0, "%s :   %s", name, message[i + n])
+			ShowAdminHud(0, a, horpos, verpos, "%s :   %s", name, message[i + n])
 			client_print(0, print_notify, "%s :   %s", name, message[i + n])
 		}
 		default:
 		{
-			show_hudmessage(0, "%s", message[i + n])
+			ShowAdminHud(0, a, horpos, verpos, "%s", message[i + n])
 			client_print(0, print_notify, "%s", message[i + n])
 		}
 	}
@@ -378,7 +404,7 @@ public cmdTsay(id, level, cid)
 	get_user_authid(id, authid, charsmax(authid))
 	get_user_name(id, name, charsmax(name))
 	userid = get_user_userid(id)
-	set_hudmessage(g_Values[a][0], g_Values[a][1], g_Values[a][2], tsay ? 0.05 : -1.0, verpos, 0, 6.0, 6.0, 0.5, 0.15, -1)
+	new Float:horpos = tsay ? 0.05 : -1.0
 
 	switch (get_pcvar_num(amx_show_activity))
 	{
@@ -392,12 +418,12 @@ public cmdTsay(id, level, cid)
 				
 				if (is_user_admin(pl))
 				{
-					show_hudmessage(pl, "%s :   %s", name, message[length])
+					ShowAdminHud(pl, a, horpos, verpos, "%s :   %s", name, message[length])
 					client_print(pl, print_notify, "%s :   %s", name, message[length])
 				}
 				else
 				{
-					show_hudmessage(pl, "%s", message[length])
+					ShowAdminHud(pl, a, horpos, verpos, "%s", message[length])
 					client_print(pl, print_notify, "%s", message[length])
 				}
 			}
@@ -405,13 +431,13 @@ public cmdTsay(id, level, cid)
 		}
 		case 2:
 		{
-			show_hudmessage(0, "%s :   %s", name, message[length])
+			ShowAdminHud(0, a, horpos, verpos, "%s :   %s", name, message[length])
 			client_print(0, print_notify, "%s :   %s", name, message[length])
 			console_print(id, "%s :  %s", name, message[length])
 		}
 		default:
 		{
-			show_hudmessage(0, "%s", message[length])
+			ShowAdminHud(0, a, horpos, verpos, "%s", message[length])
 			client_print(0, print_notify, "%s", message[length])
 			console_print(id, "%s", message[length])
 		}

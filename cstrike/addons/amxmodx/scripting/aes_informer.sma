@@ -8,6 +8,7 @@
 */
 
 #include <amxmodx>
+#include <incom_hud>
 #include <amxmisc>
 #include <reapi>
 #include <csx>
@@ -69,9 +70,6 @@ new bool:hudInfoOn, Float:hudInfoxPos,Float:hudInfoyPos,hudInfoColor[3],bool:hud
 new bool:hudDeadOn, Float:hudDeadxPos, Float:hudDeadyPos,hudDeadColor[3],bool:hudDeadColorRandom;
 new chatLvlUpStyle,bool:isTplMode,aesMaxLevel,g_trackmode;
 new playerLevel[MAX_PLAYERS + 1][AES_MAX_LEVEL_LENGTH],playerWatchLevel[MAX_PLAYERS + 1];
-
-/* - SYNC HUD OBJ - */
-new informerSyncObj;
 
 /* - FILE STORAGE - */
 
@@ -241,8 +239,6 @@ public plugin_cfg()
 		hudInfoxPos = str_to_float(sColor[0]);
 		hudInfoyPos = str_to_float(sColor[1]);
 
-		informerSyncObj = CreateHudSyncObj();
-
 		if(isTplMode){ // sum
 			new tplString[256];
 			formatex(tplString,charsmax(tplString),"%L",LANG_SERVER,"AES_HUD_TPL");
@@ -275,9 +271,6 @@ public plugin_cfg()
 
 		hudDeadxPos = str_to_float(sColor[0]);
 		hudDeadyPos = str_to_float(sColor[1]);
-
-		if(!informerSyncObj)
-			informerSyncObj = CreateHudSyncObj();
 
 		if(isTplMode)
 		{ // sum
@@ -456,6 +449,7 @@ public Informer_Switch(id)
 		client_print_color(id,print_team_red,"%L %L",id,"AES_TAG",id,"AES_INFORMER_DISABLED");
 
 		remove_task(PLAYER_HUD_OFFSET + id);
+		ClearIncomHud(id, HUD_AES);
 	}
 	else
 	{
@@ -487,7 +481,7 @@ CheckStringInArray(Array:which,string[])
 
 public client_putinserver(id)
 {
-	if(hudInfoOn && !is_user_bot(id))
+	if(hudInfoOn && !is_user_bot(id) && !is_user_hltv(id))
 	{
 		new trackId[36];
 		get_player_trackid(id,trackId,charsmax(trackId));
@@ -598,8 +592,8 @@ public Show_Hud_Informer(taskId)
 	new isAlive = is_user_alive(id);
 	new szTime[64]; get_time("%H:%M:%S", szTime, charsmax(szTime));
 
-	if(informerSyncObj != 0)
-		ClearSyncHud(id,informerSyncObj);
+	if(!isAlive && !hudDeadOn)
+		return;
 
 	if(!isAlive){
 		watchId = get_entvar(id, var_iuser2);
@@ -622,8 +616,6 @@ public Show_Hud_Informer(taskId)
 		status = false;
 
 	if(hudInfoOn){
-		ClearSyncHud(id,informerSyncObj);
-
 		if(status)
 		{
 			if(!isTplMode)
@@ -690,7 +682,7 @@ public Show_Hud_Informer(taskId)
 				hudInfoColor[2] = random(255);
 			}
 
-			set_hudmessage(hudInfoColor[0], hudInfoColor[1], hudInfoColor[2], hudInfoxPos , hudInfoyPos,.holdtime = hudUpdateInterval,.channel = 3);
+			set_hudmessage(hudInfoColor[0], hudInfoColor[1], hudInfoColor[2], hudInfoxPos , hudInfoyPos,.holdtime = hudUpdateInterval + 0.3, .fadeintime = 0.0, .fadeouttime = 0.0, .channel = HUD_AES);
 		}
 		else if(!isAlive && hudDeadOn)
 		{
@@ -701,11 +693,11 @@ public Show_Hud_Informer(taskId)
 				hudDeadColor[2] = random(255);
 			}
 
-			set_hudmessage(hudDeadColor[0],hudDeadColor[1],hudDeadColor[2],hudDeadxPos,hudDeadyPos,0,.holdtime = hudUpdateInterval,.channel = 3);
+			set_hudmessage(hudDeadColor[0],hudDeadColor[1],hudDeadColor[2],hudDeadxPos,hudDeadyPos,0,.holdtime = hudUpdateInterval + 0.3, .fadeintime = 0.0, .fadeouttime = 0.0, .channel = HUD_AES);
 		}
 
 		replace_all(hudMessage,charsmax(hudMessage),"\n","^n");
-		ShowSyncHudMsg(id,informerSyncObj,hudMessage);
+		show_hudmessage(id, "%s", hudMessage);
 
 		len = 0;
 		hudMessage[0] = 0;

@@ -1,4 +1,5 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <fakemeta>
 #include <nvault>
 #include <map_manager>
@@ -61,9 +62,9 @@ new const ARMS_LABELS[][] =
 
 const KILLS_PER_WEAPON = 2;
 const KNIFE_STAGE = sizeof ARMS_WEAPONS - 1;
-// Finish stretch widths: match lines blink gold this close to the goal.
-const MATCH_BLINK_KILLS = 10;
-const MEAT_BLINK_KILLS = 25;
+// Use a steady gold highlight for the final stretch.
+const MATCH_FINAL_KILLS = 10;
+const MEAT_FINAL_KILLS = 25;
 const RESULT_SECONDS = 7;
 const TASK_NEXT_MAP = 28160;
 const TASK_EXTENSION_RESET = 28161;
@@ -81,8 +82,7 @@ const Float:ANNOUNCER_PAD = 0.5;
 const Float:ANNOUNCER_MAX_SECONDS = 30.0;
 new const ANNOUNCER_DIR[] = "sound/incom/announcer";
 
-new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_Hud, g_ResultForward, g_MatchResetForward;
-new g_ScoreHud[2];
+new g_TeamDm, g_VoteTime, g_MinPlayers, g_VoteDelay, g_MeatMinSpawns, g_ResultForward, g_MatchResetForward;
 new g_ScreenFade, g_LastCountdown;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_Mode, g_SelectedMode, g_FlagGoal, g_PointsGoal, g_TeamGoal, g_PendingTeamGoal, g_MeatGoal, g_PendingMeatGoal, g_Ballot, g_Menu = -1, g_MenuCallback;
@@ -142,7 +142,6 @@ new bool:g_PreserveMapClock;
 new Float:g_ExtendedMapStart, Float:g_ExtendedMapDeadline;
 // Match announcer (docs/announcer.md): one clip per mode combination.
 new Float:g_AnnouncerUntil;
-new bool:g_HudFlip;
 
 #include <incom_teamdm_stats>
 #include <incom_teamdm_bombardment>
@@ -199,9 +198,6 @@ public plugin_init()
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("amx_incom_teamdm_vote_first_delay", "30");
     g_MeatMinSpawns = register_cvar("amx_incom_teamdm_meat_min_spawns", "8");
-    g_Hud = CreateHudSyncObj();
-    for (new i; i < sizeof g_ScoreHud; i++)
-        g_ScoreHud[i] = CreateHudSyncObj();
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_ResultForward = CreateMultiForward("incom_teamdm_match_won", ET_IGNORE);
@@ -465,16 +461,6 @@ public UpdateMatch()
     if ((ArmsActive() || plain || meat) && now >= g_NextHud)
     {
         g_NextHud = now + 0.8;
-        // Bottom center: two lines on two sync objects. The four regular HUD
-        // channels are reserved for the four permanent blocks (match lines,
-        // gift effects HUD, AES informer); every transient notice server-wide
-        // goes through the director HUD stack instead, so nothing ever steals
-        // a channel here. Both lines are sent in the same frame and redrawn
-        // faster than their holdtime: they appear at once, never flicker.
-        new Float:lineY[2];
-        lineY[0] = INCOM_MODE_HUD_Y;
-        lineY[1] = INCOM_MODE_HUD_Y + 0.03;
-
         for (new id = 1; id <= MaxClients; id++)
         {
             new team = 0, enemy = 0;
@@ -485,7 +471,7 @@ public UpdateMatch()
             enemy = 3 - team;
 
             new line1[96], line2[96];
-            new r1, g1, b1, r2, g2, b2;
+            new red, green, blue;
 
             if (plain)
             {
@@ -497,25 +483,14 @@ public UpdateMatch()
                     format(line1, charsmax(line1), "%s (-%d)", line1, -lead);
                 formatex(line2, charsmax(line2), "Соперники %d/%d", g_TeamKills[enemy], g_TeamGoal);
 
-                r1 = TEAM_HUD_COLORS[team][0];
-                g1 = TEAM_HUD_COLORS[team][1];
-                b1 = TEAM_HUD_COLORS[team][2];
-                r2 = TEAM_HUD_COLORS[enemy][0];
-                g2 = TEAM_HUD_COLORS[enemy][1];
-                b2 = TEAM_HUD_COLORS[enemy][2];
-                // Finish stretch: both lines blink in the project gold,
-                // in sync with each other.
-                if (g_TeamGoal - g_TeamKills[team] <= MATCH_BLINK_KILLS && g_HudFlip)
+                red = TEAM_HUD_COLORS[team][0];
+                green = TEAM_HUD_COLORS[team][1];
+                blue = TEAM_HUD_COLORS[team][2];
+                if (g_TeamGoal - max(g_TeamKills[team], g_TeamKills[enemy]) <= MATCH_FINAL_KILLS)
                 {
-                    r1 = 240;
-                    g1 = 216;
-                    b1 = 118;
-                }
-                if (g_TeamGoal - g_TeamKills[enemy] <= MATCH_BLINK_KILLS && g_HudFlip)
-                {
-                    r2 = 240;
-                    g2 = 216;
-                    b2 = 118;
+                    red = 240;
+                    green = 216;
+                    blue = 118;
                 }
             }
             else if (meat)
@@ -532,32 +507,27 @@ public UpdateMatch()
                 else if (g_Mode == TEAMDM_MODE_LAST_BULLET)
                     format(line2, charsmax(line2), "%s • Deagle и нож", line2);
 
-                // Progress ladder: white, gold from halfway, red from 85%,
-                // pulsing gold/red over the last 25 kills.
-                r1 = 220;
-                g1 = 220;
-                b1 = 220;
+                red = 220;
+                green = 220;
+                blue = 220;
                 if (g_MeatTotalKills * 2 >= g_MeatGoal)
                 {
-                    r1 = 240;
-                    g1 = 216;
-                    b1 = 118;
+                    red = 240;
+                    green = 216;
+                    blue = 118;
                 }
                 if (g_MeatTotalKills * 20 >= g_MeatGoal * 17)
                 {
-                    r1 = 255;
-                    g1 = 65;
-                    b1 = 65;
+                    red = 255;
+                    green = 65;
+                    blue = 65;
                 }
-                if (g_MeatGoal - g_MeatTotalKills <= MEAT_BLINK_KILLS && g_HudFlip)
+                if (g_MeatGoal - g_MeatTotalKills <= MEAT_FINAL_KILLS)
                 {
-                    r1 = 240;
-                    g1 = 216;
-                    b1 = 118;
+                    red = 240;
+                    green = 216;
+                    blue = 118;
                 }
-                r2 = 220;
-                g2 = 220;
-                b2 = 220;
             }
             else
             {
@@ -577,32 +547,15 @@ public UpdateMatch()
                     formatex(line2, charsmax(line2), "До следующего: %d/%d • Лидер: этап %d",
                         g_Kills[id], KILLS_PER_WEAPON, leaderStage + 1);
 
-                r1 = 240;
-                g1 = 216;
-                b1 = 118;
-                // One kill away from promotion: the next-kill line turns gold.
-                if (stage != KNIFE_STAGE && g_Kills[id] >= KILLS_PER_WEAPON - 1)
-                {
-                    r2 = 240;
-                    g2 = 216;
-                    b2 = 118;
-                }
-                else
-                {
-                    r2 = 220;
-                    g2 = 220;
-                    b2 = 220;
-                }
+                new bool:nearPromotion = stage == KNIFE_STAGE || g_Kills[id] >= KILLS_PER_WEAPON - 1;
+                red = nearPromotion ? 240 : 220;
+                green = nearPromotion ? 216 : 220;
+                blue = nearPromotion ? 118 : 220;
             }
 
-            set_hudmessage(r1, g1, b1, -1.0, lineY[0], 0, 0.0, 1.05, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_ScoreHud[0], line1);
-            set_hudmessage(r2, g2, b2, -1.0, lineY[1], 0, 0.0, 1.05, 0.0, 0.0, -1);
-            ShowSyncHudMsg(id, g_ScoreHud[1], line2);
+            set_hudmessage(red, green, blue, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 1.2, 0.0, 0.0, HUD_MODE);
+            show_hudmessage(id, "%s^n%s", line1, line2);
         }
-
-        // One flip per drawn frame: the pulse alternates between draws.
-        g_HudFlip = !g_HudFlip;
     }
 
     if (g_Mode != TEAMDM_MODE_PENDING || g_AwaitingRestart || g_MatchWon || g_MapIntermission)
@@ -688,7 +641,7 @@ UpdateVotePreparation(Float:now)
         if (justJoined)
             SetVoteScreen(id, true);
         if (announce || justJoined)
-            ShowModeVoteClock(id, g_Hud, remaining, true);
+            ShowModeVoteClock(id, remaining, true);
     }
 }
 
@@ -795,7 +748,7 @@ RefreshBallot(const votes[MAX_BALLOT_CHOICES], total)
         if (IsVoter(id))
         {
             menu_display(id, g_Menu);
-            ShowModeVoteClock(id, g_Hud, remaining);
+            ShowModeVoteClock(id, remaining);
         }
     }
 }
@@ -1115,7 +1068,7 @@ ClearVoteScreens()
     for (new id = 1; id <= MaxClients; id++)
         if (g_VoteDarkened[id] && is_user_connected(id))
         {
-            ClearSyncHud(id, g_Hud);
+            ClearIncomHud(id, HUD_MODE);
             SetVoteScreen(id, false);
         }
 }
@@ -1752,7 +1705,7 @@ TrackTeamDeath(attacker, victim)
     if (1 <= attacker <= MaxClients && !IsHuman(attacker))
         return;
     g_MatchDeaths[victim]++;
-    if (!IsVoter(attacker) || (attacker == victim && !BombardmentActive()))
+    if (attacker == victim || !IsVoter(attacker))
         return;
 
     // Nominal teams live on in the FFA meat match, so only the team match
@@ -1928,9 +1881,7 @@ ShowMatchResult(const winner[], const details[], Array:players, bool:mapEnded, w
     for (new id = 1; id <= MaxClients; id++)
         if (IsHuman(id))
         {
-            ClearSyncHud(id, g_Hud);
-            ClearSyncHud(id, g_ScoreHud[0]);
-            ClearSyncHud(id, g_ScoreHud[1]);
+            ClearIncomHud(id, HUD_MODE);
             show_motd(id, g_WinnerMotd, "Итоги TeamDM");
         }
 }

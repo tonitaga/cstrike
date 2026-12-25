@@ -1,4 +1,5 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <amxmisc>
 #include <fakemeta>
 #include <reapi>
@@ -93,11 +94,11 @@ const AWP_INDEX = sizeof LOADOUT_WEAPONS - 1;
 new g_SmgChance, g_AwpChance;
 new bool:g_SmgRound;
 
-new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_Hud, g_ResultForward, g_StartedForward;
+new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_ResultForward, g_StartedForward;
 new g_VoteSeconds, g_VoteDelay, g_MinPlayers, g_C4Seconds, g_TeamDM, g_PistolInterval, g_BombDropMsg;
 new g_VoteMenu = -1, g_VoteCallback, g_Ballots[MAX_PLAYERS + 1], g_LastVoteSecond, g_LastCountdown;
 new Float:g_VoteReadyAt, Float:g_VotePrepareUntil, Float:g_VoteUntil;
-new g_VoteHud, g_ScreenFade;
+new g_ScreenFade;
 new bool:g_VoteDarkened[MAX_PLAYERS + 1], bool:g_SendingVoteFade;
 new g_LoadoutMenu, g_LoadoutOffers[MAX_PLAYERS + 1][LOADOUT_CHOICES];
 new bool:g_LoadoutPending[MAX_PLAYERS + 1], bool:g_PistolRound;
@@ -166,8 +167,6 @@ public plugin_init()
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("incom_retake_vote_delay", "30");
     g_VoteSeconds = register_cvar("incom_retake_vote_seconds", "10");
-    g_Hud = CreateHudSyncObj();
-    g_VoteHud = CreateHudSyncObj();
     g_ScreenFade = get_user_msgid("ScreenFade");
     register_message(g_ScreenFade, "KeepVoteScreenDark");
     g_BombDropMsg = get_user_msgid("BombDrop");
@@ -650,7 +649,7 @@ PrepareVote(Float:now, modes)
         if (justJoined)
             SetVoteScreen(id, true);
         if (announce || justJoined)
-            ShowModeVoteClock(id, g_VoteHud, remaining, true);
+            ShowModeVoteClock(id, remaining, true);
     }
 }
 
@@ -737,11 +736,11 @@ DrawVote()
         {
             CloseModeVoteForPlayer(id, g_VoteMenu);
             g_Ballots[id] = 0;
-            ClearSyncHud(id, g_VoteHud);
+            ClearIncomHud(id, HUD_MODE);
             continue;
         }
         menu_display(id, g_VoteMenu);
-        ShowModeVoteClock(id, g_VoteHud, left);
+        ShowModeVoteClock(id, left);
     }
 }
 
@@ -784,7 +783,7 @@ ClearVoteScreens()
     for (new id = 1; id <= MaxClients; id++)
         if (g_VoteDarkened[id] && is_user_connected(id))
         {
-            ClearSyncHud(id, g_VoteHud);
+            ClearIncomHud(id, HUD_MODE);
             SetVoteScreen(id, false);
         }
 }
@@ -1497,7 +1496,12 @@ UpdateScoreboard()
 
 ShowMatchHud()
 {
-    new status[90];
+    static previousState, Float:nextRefresh;
+    new status[90], Float:now = get_gametime();
+    if (g_State == previousState && now < nextRefresh)
+        return;
+    previousState = g_State;
+    nextRefresh = now + 0.5;
     if (g_State == RETAKE_LOADOUT)
         formatex(status, charsmax(status), "Выбор оружия %d с", max(0, floatround(g_LoadoutUntil - get_gametime(), floatround_ceil)));
     else if (g_State == RETAKE_LIVE)
@@ -1505,8 +1509,8 @@ ShowMatchHud()
     else
         copy(status, charsmax(status), "Раунд завершён");
 
-    set_hudmessage(235, 231, 210, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.3, 0.0, 0.0);
-    ShowSyncHudMsg(0, g_Hud, "Перехват%s | Плент %c | %s^nСостав 1 (%s)  %d:%d  Состав 2 (%s) | До %d",
+    set_hudmessage(235, 231, 210, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 1.0, 0.0, 0.0, HUD_MODE);
+    show_hudmessage(0, "Перехват%s | Плент %c | %s^nСостав 1 (%s)  %d:%d  Состав 2 (%s) | До %d",
         g_PistolRound ? " • Пистолетный раунд" : (g_SmgRound ? " • ПП-раунд" : ""),
         'A' + g_Site, status, g_TSquad == 0 ? "T" : "CT", g_Wins[0], g_Wins[1],
         g_TSquad == 0 ? "CT" : "T", g_Goal);
@@ -1521,7 +1525,7 @@ FinishMatch(winner)
     g_NextMapCheck = g_ResultUntil;
     g_NextMap[0] = 0;
     get_cvar_string("amx_nextmap", g_NextMap, charsmax(g_NextMap));
-    ClearSyncHud(0, g_Hud);
+    ClearIncomHud(0, HUD_MODE);
     new ignored;
     // Let the scheduler hold the original limit through the vote and restore it on extension.
     ReleaseMapTimeLimit();

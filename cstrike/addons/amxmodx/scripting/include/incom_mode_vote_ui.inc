@@ -68,16 +68,16 @@ stock CloseModeVoteMenu(menu)
     menu_destroy(menu);
 }
 
-stock ShowModeVoteClock(id, hud, remaining, bool:preparing = false)
+stock ShowModeVoteClock(id, remaining, bool:preparing = false)
 {
-    set_hudmessage(90, 245, 100, -1.0, 0.30, 0, 0.0, preparing ? 1.05 : 1.25, 0.0, 0.0, -1);
+    set_hudmessage(90, 245, 100, -1.0, 0.30, 0, 0.0, preparing ? 1.05 : 1.25, 0.0, 0.0, HUD_MODE);
     if (preparing)
     {
-        ShowSyncHudMsg(id, hud, "Голосование за режим через %d", remaining);
+        show_hudmessage(id, "Голосование за режим через %d", remaining);
         rg_send_audio(id, MODE_VOTE_COUNTDOWN[remaining - 1]);
     }
     else
-        ShowSyncHudMsg(id, hud, "До конца голосования: %d с", remaining);
+        show_hudmessage(id, "До конца голосования: %d с", remaining);
 }
 
 stock SendModeVoteFade(id, message, bool:dark)

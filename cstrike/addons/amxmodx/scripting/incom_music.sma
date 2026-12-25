@@ -1,4 +1,5 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <amxmisc>
 #include <reapi>
 #include <nvault>
@@ -13,6 +14,7 @@ new amx_incom_music_enable;
 new amx_incom_music_request_timeout;
 new amx_incom_music_request_enable;
 
+#define MAX_STR_LENGTH 256
 #define ADMIN_FLAG ADMIN_IMMUNITY
 
 #define MUSIC_COMMAND_SAY           "say /music"
@@ -22,6 +24,11 @@ new amx_incom_music_request_enable;
 
 new g_SongRequested = false;
 new g_SongRequestCounter = 0;
+new g_CurrentSong[73], g_CurrentRequester[32], g_WaveSong[73];
+new g_QueueMenu[MAX_PLAYERS + 1];
+new Trie:g_MusicTitles;
+new g_ActiveTrackPath[MAX_STR_LENGTH];
+native bool:is_vote_started();
 
 new const g_SondRequestTaskId = 20000;
 
@@ -45,8 +52,6 @@ enum Sections {
     MUSIC_WAVE_SECTION,
     MUSIC_WAVE_CLIPS_SECTION
 };
-
-#define MAX_STR_LENGTH 256
 
 // Текущая обрабатываемая секция
 new Sections:g_CurrentIniSection = MUSIC_NONE_SECTION;
@@ -77,13 +82,20 @@ new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 new g_EventMusicOwner[MAX_PLAYERS + 1];
 // Announcer interplay: interrupted playback resumes after the series ends.
 new bool:g_MusicPausedByAnnouncer;
+new g_PausedWaveSeconds;
 new g_LastMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
 new Float:g_LastMusicAt[MAX_PLAYERS + 1];
 new g_PendingMusicFile[MAX_PLAYERS + 1][MAX_STR_LENGTH];
 new g_PendingMusicOwner[MAX_PLAYERS + 1];
 
+public FilterMapVoteNative(const name[], index, trap)
+{
+    return !trap && equal(name, "is_vote_started") ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
+
 public plugin_natives()
 {
+    set_native_filter("FilterMapVoteNative");
     register_library("incom_music");
     register_native("incom_music_wave_active", "NativeMusicWaveActive");
     register_native("incom_sound_enabled", "NativeSoundEnabled");
@@ -188,7 +200,7 @@ public plugin_cfg()
         log_amx("Unable to open music vault");
     else
         LoadWave();
-    set_task(1.0, "CheckMusicSchedule", .flags = "b");
+    set_task(1.0, "UpdateMusic", .flags = "b");
 }
 
 public plugin_precache()
@@ -198,6 +210,7 @@ public plugin_precache()
     g_CatalogSongs = ArrayCreate(MAX_STR_LENGTH);
     g_CatalogPaths = ArrayCreate(MAX_STR_LENGTH);
     g_CatalogOwners = ArrayCreate(1);
+    g_MusicTitles = TrieCreate();
     g_WaveClips = TrieCreate();
     g_WaveAnnouncements = ArrayCreate(MAX_STR_LENGTH);
     LoadMusicConfig();
@@ -207,10 +220,12 @@ public plugin_end()
 {
     if (g_MusicVault != INVALID_HANDLE)
         nvault_close(g_MusicVault);
+    g_MusicVault = INVALID_HANDLE;
     ArrayDestroy(g_CatalogNames);
     ArrayDestroy(g_CatalogSongs);
     ArrayDestroy(g_CatalogPaths);
     ArrayDestroy(g_CatalogOwners);
+    TrieDestroy(g_MusicTitles);
     TrieDestroy(g_WaveClips);
     ArrayDestroy(g_WaveAnnouncements);
     ArrayDestroy(g_RoundendSounds);
@@ -278,6 +293,7 @@ public OnIniKeyValue(INIParser:handle, const key[], const value[], bool:invalid_
         {
             if (quotelessKey[0] && ValidMusicFile(quotelessValue))
             {
+                TrieSetString(g_MusicTitles, quotelessValue, quotelessKey);
                 ArrayPushString(g_CatalogSongs, quotelessKey);
                 ArrayPushString(g_CatalogPaths, quotelessValue);
                 ArrayPushCell(g_CatalogOwners, g_IniCatalog);
@@ -322,6 +338,7 @@ public OnIniKeyValue(INIParser:handle, const key[], const value[], bool:invalid_
         {
             if (ValidMusicFile(quotelessValue))
             {
+                TrieSetString(g_MusicTitles, quotelessValue, quotelessKey);
                 ArrayPushString(g_RoundendSounds, quotelessValue);
                 PrecacheMusicFile(quotelessValue);
             }
@@ -349,6 +366,7 @@ public OnIniParseEnd(INIParser:handle, bool:halted, any:data)
 
 public client_connect(playerId)
 {
+    g_QueueMenu[playerId] = -1;
     g_SoundMuted[playerId] = SOUND_DEFAULT_MUTED;
     g_SoundFromCatalog[playerId] = false;
 }
@@ -480,18 +498,23 @@ QueueMusicFile(playerId, const sound[], eventOwner)
 // without racing the first clip.
 public OnAnnouncerStarted(Float:total)
 {
+    if (g_MusicPausedByAnnouncer)
+        return;
+
     g_MusicPausedByAnnouncer = true;
-    new bool:waveActive = g_WaveStep >= 0;
+    // The step already points to the next clip, including -1 during the final one.
+    if (task_exists(MUSIC_WAVE_AUDIO_TASK))
+    {
+        g_PausedWaveSeconds = g_WaveSong[0] ? g_WaveClipSeconds : g_AnnouncementSeconds;
+        remove_task(MUSIC_WAVE_AUDIO_TASK);
+    }
     for (new id = 1; id <= MaxClients; id++)
     {
         g_PendingMusicFile[id][0] = 0;
         g_PendingMusicOwner[id] = 0;
         if (!is_user_connected(id))
             continue;
-        // Only genuinely fresh tracks resume; older ones stay stopped. An
-        // active wave holds its own step instead: replaying it here would
-        // double the clip the wave schedule plays next.
-        if (!waveActive && g_LastMusicFile[id][0] && get_gametime() - g_LastMusicAt[id] < 600.0)
+        if (g_LastMusicFile[id][0] && get_gametime() - g_LastMusicAt[id] < 600.0)
         {
             copy(g_PendingMusicFile[id], charsmax(g_PendingMusicFile[]), g_LastMusicFile[id]);
             g_PendingMusicOwner[id] = g_EventMusicOwner[id];
@@ -505,10 +528,14 @@ public OnAnnouncerFinished()
     if (!g_MusicPausedByAnnouncer)
         return;
     g_MusicPausedByAnnouncer = false;
-    // An interrupted wave keeps playing: the cut clip replays in full and the
-    // next one follows a whole clip window later.
-    if (g_WaveStep >= 0)
-        g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
+    if (g_PausedWaveSeconds)
+    {
+        if (amx_incom_music_enable && get_pcvar_num(g_WaveInterval) > 0 && g_MusicVault != INVALID_HANDLE)
+            ScheduleWaveAudio(g_PausedWaveSeconds);
+        else
+            StopSound(0);
+        g_PausedWaveSeconds = 0;
+    }
     for (new id = 1; id <= MaxClients; id++)
     {
         if (!g_PendingMusicFile[id][0] || !is_user_connected(id))
@@ -693,10 +720,81 @@ public ShowCatalogMenu(id)
     return PLUGIN_HANDLED;
 }
 
+public UpdateMusic()
+{
+    new menu, activeMenu;
+    CheckMusicSchedule();
+    UpdateMusicHud();
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (g_QueueMenu[id] < 0 || !is_user_connected(id))
+            continue;
+        player_menu_info(id, menu, activeMenu);
+        if (activeMenu == g_QueueMenu[id])
+            ShowSongQueue(id);
+    }
+}
+
+UpdateMusicHud()
+{
+    new players[MAX_PLAYERS], count, id, title[96], playing[192];
+    new Float:now = get_gametime();
+
+    // Map Manager uses channel 4 for its countdown and optional vote results.
+    if (!amx_incom_music_enable || g_MusicPausedByAnnouncer
+        || (LibraryExists("map_manager_core", LibType_Library) && is_vote_started()))
+        return;
+
+    if (IsSongAlreadyRequested())
+        formatex(playing, charsmax(playing), "%s^nЗаказал: %s  ·  %d сек.", g_CurrentSong, g_CurrentRequester, g_SongRequestCounter);
+    else if (WaveActive() && task_exists(MUSIC_WAVE_AUDIO_TASK))
+    {
+        if (g_WaveSong[0])
+            formatex(playing, charsmax(playing), "%s^nМузыкальная волна  ·  %d сек.", g_WaveSong, max(0, g_WaveReadyAt - get_systime()));
+        else
+            copy(playing, charsmax(playing), g_WaveName);
+    }
+
+    get_players(players, count, "ch");
+    set_hudmessage(168, 226, 242, -1.0, 0.045, 0, 0.0, 1.35, 0.0, 0.0, HUD_MUSIC);
+    for (new i; i < count; i++)
+    {
+        id = players[i];
+        if (!g_LastMusicFile[id][0] || !SoundEnabled(id, INCOM_SOUND_MUSIC))
+            continue;
+
+        if (playing[0] && equal(g_LastMusicFile[id], g_ActiveTrackPath))
+            show_hudmessage(id, "%s", playing);
+        else if (g_EventMusicOwner[id])
+            show_hudmessage(id, "Bhop");
+        // The client sends no end notification for greetings or round-end clips.
+        else if (now - g_LastMusicAt[id] < 5.0 && TrieGetString(g_MusicTitles, g_LastMusicFile[id], title, charsmax(title)))
+            show_hudmessage(id, "%s", title);
+    }
+}
+
+FormatNowPlaying(title[], length)
+{
+    if (g_MusicPausedByAnnouncer)
+        return copy(title, length, "\yМузыка на паузе: идёт объявление^n");
+    if (IsSongAlreadyRequested())
+        return formatex(title, length, "\yСейчас играет \w· Осталось \y%d сек.^n\w%s^n\dЗаказал: \w%s^n",
+            g_SongRequestCounter, g_CurrentSong, g_CurrentRequester);
+    if (WaveActive())
+    {
+        if (g_WaveSong[0] && task_exists(MUSIC_WAVE_AUDIO_TASK))
+            return formatex(title, length, "\yМузыкальная волна \w· Осталось \y%d сек.^n\w%s^n",
+                max(0, g_WaveReadyAt - get_systime()), g_WaveSong);
+        return copy(title, length, "\yМузыкальная волна^n");
+    }
+    return copy(title, length, "\dСейчас нет активного заказа.^n");
+}
+
 ShowSongQueue(id)
 {
-    new title[860], song[97], playerName[32], cancelData[12], menu, len, owner;
-    len = formatex(title, charsmax(title), "\yОчередь песен \w(%d/%d)^n", g_QueueCount, SONG_QUEUE_LIMIT);
+    new title[890], song[73], playerName[32], cancelData[12], menu, len, owner;
+    len = FormatNowPlaying(title, charsmax(title));
+    len += formatex(title[len], charsmax(title) - len, "^n\yОчередь песен \w(%d/%d)^n", g_QueueCount, SONG_QUEUE_LIMIT);
     if (!g_QueueCount)
         add(title, charsmax(title), "^n\dОчередь пуста.^n");
 
@@ -706,19 +804,21 @@ ShowSongQueue(id)
         get_user_name(owner, playerName, charsmax(playerName));
         replace_all(playerName, charsmax(playerName), "\", "/");
         ArrayGetString(g_CatalogSongs, g_SongQueue[i][RequestSong], song, charsmax(song));
-        len += formatex(title[len], charsmax(title) - len, "^n\y%d. \w%s^n    \dЗаказал: %s%s^n",
+        len += formatex(title[len], charsmax(title) - len, "\y%d. \w%s^n    %s%s^n",
             i + 1, song, owner == id ? "\y" : "\d", playerName);
         if (owner == id)
             num_to_str(g_SongQueue[i][RequestSerial], cancelData, charsmax(cancelData));
     }
 
-    menu = menu_create(title, "SelectSongQueue");
+    menu = menu_create("INCOM Music Queue", "SelectSongQueue");
+    menu_setprop(menu, MPROP_TITLE, title);
     if (cancelData[0])
         menu_additem(menu, "Убрать свою песню", cancelData);
     menu_additem(menu, "Обновить", "refresh");
     menu_additem(menu, "Назад", "back");
     menu_setprop(menu, MPROP_EXITNAME, "Выход");
     menu_display(id, menu);
+    g_QueueMenu[id] = menu;
     return PLUGIN_HANDLED;
 }
 
@@ -726,6 +826,7 @@ public SelectSongQueue(id, menu, item)
 {
     new data[12], access, serial;
     new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data));
+    g_QueueMenu[id] = -1;
     menu_destroy(menu);
     if (!valid)
         return PLUGIN_HANDLED;
@@ -967,6 +1068,10 @@ public CheckMusicSchedule()
 
         ArrayGetString(g_CatalogPaths, songId, path, charsmax(path));
         ArrayGetString(g_CatalogSongs, songId, song, charsmax(song));
+        copy(g_ActiveTrackPath, charsmax(g_ActiveTrackPath), path);
+        copy(g_CurrentSong, charsmax(g_CurrentSong), song);
+        get_user_name(id, g_CurrentRequester, charsmax(g_CurrentRequester));
+        replace_all(g_CurrentRequester, charsmax(g_CurrentRequester), "\", "/");
         SetSongRequested(true);
         StopSound(0);
         PlayMusicFile(0, path);
@@ -1079,7 +1184,14 @@ SyncMusicVault()
 
 bool:WaveActive()
 {
-    return g_WaveStep >= 0 || task_exists(MUSIC_WAVE_AUDIO_TASK) || get_systime() < g_WaveReadyAt;
+    return g_WaveStep >= 0 || g_PausedWaveSeconds > 0 || task_exists(MUSIC_WAVE_AUDIO_TASK) || get_systime() < g_WaveReadyAt;
+}
+
+ScheduleWaveAudio(seconds)
+{
+    g_WaveReadyAt = get_systime() + seconds;
+    SaveWave();
+    set_task(float(seconds), "ContinueMusicWave", MUSIC_WAVE_AUDIO_TASK);
 }
 
 CheckMusicWave()
@@ -1092,6 +1204,7 @@ CheckMusicWave()
         if (WaveActive())
         {
             remove_task(MUSIC_WAVE_AUDIO_TASK);
+            g_PausedWaveSeconds = 0;
             StopSound(0);
             g_WaveStep = -1;
             g_WaveReadyAt = 0;
@@ -1105,6 +1218,7 @@ CheckMusicWave()
         && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60)
     {
         g_WaveLast = now;
+        g_WaveSong[0] = 0;
         g_WaveStep = 0;
         g_WaveLength = g_WaveSongs;
         SelectWaveOrder();
@@ -1125,10 +1239,9 @@ CheckMusicWave()
                 g_LastAnnouncement = random_num(0, announcements - 1);
 
             ArrayGetString(g_WaveAnnouncements, g_LastAnnouncement, announcement, charsmax(announcement));
-            g_WaveReadyAt = now + g_AnnouncementSeconds;
-            SaveWave();
+            ScheduleWaveAudio(g_AnnouncementSeconds);
+            copy(g_ActiveTrackPath, charsmax(g_ActiveTrackPath), announcement);
             PlayMusicFile(0, announcement);
-            set_task(float(g_AnnouncementSeconds), "ContinueMusicWave", MUSIC_WAVE_AUDIO_TASK);
             return;
         }
         g_WaveReadyAt = now;
@@ -1152,15 +1265,15 @@ PlayWaveTrack()
             continue;
         new path[MAX_STR_LENGTH], clip[MAX_STR_LENGTH];
         ArrayGetString(g_CatalogPaths, i, path, charsmax(path));
+        ArrayGetString(g_CatalogSongs, i, g_WaveSong, charsmax(g_WaveSong));
         if (!TrieGetString(g_WaveClips, path, clip, charsmax(clip)))
             copy(clip, charsmax(clip), path);
 
         g_WaveStep = g_WaveStep + 1 == g_WaveLength ? -1 : g_WaveStep + 1;
-        g_WaveReadyAt = get_systime() + g_WaveClipSeconds;
-        SaveWave();
+        ScheduleWaveAudio(g_WaveClipSeconds);
         StopSound(0);
+        copy(g_ActiveTrackPath, charsmax(g_ActiveTrackPath), clip);
         PlayMusicFile(0, clip);
-        set_task(float(g_WaveClipSeconds), "ContinueMusicWave", MUSIC_WAVE_AUDIO_TASK);
         return;
     }
 }

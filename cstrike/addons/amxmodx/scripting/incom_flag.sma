@@ -1,4 +1,5 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <engine>
 #include <fakemeta>
 #include <reapi>
@@ -24,7 +25,8 @@ new const Float:FLAG_BASE_OFFSET = 13.71;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
 new g_DepotRadius, g_DepotDiameter, g_DepotHeight, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
-new g_Flag, g_Carrier, g_CarrierTeam, g_Glow, g_ScoreHud, g_CarrierHud;
+new g_Flag, g_Carrier, g_CarrierTeam, g_Glow;
+new g_FlagHint[MAX_PLAYERS + 1][112];
 new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Score[3];
 new Float:g_Depot[3][3], Float:g_Center[3];
@@ -59,8 +61,6 @@ public plugin_init()
     g_ReturnDelay = register_cvar("incom_flag_return_seconds", "3");
     g_EffectChance = register_cvar("incom_flag_effect_chance", "10");
     g_CarrierColor = register_cvar("incom_flag_carrier_color", "220 85 255");
-    g_ScoreHud = CreateHudSyncObj();
-    g_CarrierHud = CreateHudSyncObj();
     RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilled", true);
     register_forward(FM_AddToFullPack, "OnFlagPlayerPack", true);
@@ -239,7 +239,6 @@ public UpdateFlag()
     if (refresh)
     {
         g_NextHud = now + 0.5;
-        ShowFlagScore(goal, false);
         // Both delivery zones stay visible to everyone for the whole mode.
         DrawDepots();
     }
@@ -248,6 +247,13 @@ public UpdateFlag()
         g_NextCenterRing = now + 0.2;
         DrawCenterRing(now);
     }
+    UpdateFlagState(now, refresh);
+    if (refresh && incom_teamdm_flag_goal() == goal)
+        ShowFlagScore(goal, false);
+}
+
+UpdateFlagState(Float:now, bool:refresh)
+{
     if (now < g_FlagReady)
         return;
     if (!g_Flag || !is_valid_ent(g_Flag))
@@ -285,11 +291,14 @@ public incom_teamdm_match_reset()
 
 ShowFlagScore(goal, bool:paused)
 {
-    set_hudmessage(247, 215, 150, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.6, 0.0, 0.0, -1);
+    set_hudmessage(247, 215, 150, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.85, 0.0, 0.0, HUD_MODE);
     for (new id = 1; id <= MaxClients; id++)
+    {
         if (IsParticipant(id))
-            ShowSyncHudMsg(id, g_ScoreHud, "Захват флага  |  Т %d : %d КТ  |  Цель %d%s",
-                g_Score[1], g_Score[2], goal, paused ? "^nОжидание соперников" : "");
+            show_hudmessage(id, "Захват флага  |  Т %d : %d КТ  |  Цель %d%s",
+                g_Score[1], g_Score[2], goal, paused ? "^nОжидание соперников" : g_FlagHint[id]);
+        g_FlagHint[id][0] = 0;
+    }
 }
 
 FindCarrier(Float:now, bool:refresh)
@@ -324,11 +333,10 @@ FindCarrier(Float:now, bool:refresh)
         }
         if (refresh && !g_PickupStarted[id])
         {
-            set_hudmessage(255, 222, 150, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 0.6, 0.0, 0.0, -1);
             if (g_ReturnAt > 0.0)
-                ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы перехватить флаг (%.1f с)", g_ReturnAt - now);
+                formatex(g_FlagHint[id], charsmax(g_FlagHint[]), "^nУдерживай E, чтобы перехватить флаг (%.1f с)", g_ReturnAt - now);
             else
-                ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы подобрать флаг");
+                copy(g_FlagHint[id], charsmax(g_FlagHint[]), "^nУдерживай E, чтобы подобрать флаг");
         }
     }
     free_tr2(trace);
@@ -490,7 +498,6 @@ DrawZoneBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:
 StartFlagHold(id, Float:now, Float:duration, &Float:started)
 {
     started = now;
-    ClearSyncHud(id, g_CarrierHud);
     new seconds = floatround(duration, floatround_ceil);
     rg_send_bartime2(id, seconds, 100.0 * (float(seconds) - duration) / float(seconds), false);
 }
@@ -522,11 +529,10 @@ UpdateCarrier(Float:now, bool:refresh)
     }
     if (!refresh || g_HoldStarted)
         return;
-    set_hudmessage(255, 222, 150, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
-        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в зону на своём спавне");
+        copy(g_FlagHint[id], charsmax(g_FlagHint[]), "^nОтнеси флаг в зону на своём спавне");
     else
-        ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы доставить флаг");
+        copy(g_FlagHint[id], charsmax(g_FlagHint[]), "^nУдерживай E, чтобы доставить флаг");
 }
 
 ReadCarrierColor()
@@ -738,16 +744,13 @@ ResetPickup()
 {
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (g_PickupStarted[id] && is_user_connected(id))
-            ClearSyncHud(id, g_CarrierHud);
+        g_FlagHint[id][0] = 0;
         StopFlagHold(id, g_PickupStarted[id]);
     }
 }
 
 ClearCarrier()
 {
-    if (g_Carrier && is_user_connected(g_Carrier))
-        ClearSyncHud(g_Carrier, g_CarrierHud);
     if (g_Carrier)
         StopFlagHold(g_Carrier, g_HoldStarted);
     g_Carrier = g_CarrierTeam = 0;
