@@ -3,8 +3,8 @@
 Every mode combination (mode + goal + final rule) is one self-contained clip:
 sound/incom/announcer/<kind>_<goal>[_<rule>].mp3 — e.g. team_200_heads.mp3,
 meat_250_explosive.mp3, arms_ffa_heads.mp3. Clips are loudness-normalized
-(-14 LUFS) and paced to fit 7.5 seconds: a longer clip is re-synthesized at
-+8% and +16% speech rate.
+(-14 LUFS) and paced to fit 7.5 seconds. Longer clips are re-synthesized at
++8% and +16% speech rate, with direct tempo adjustment for Retake.
 
 Usage (from the repo root):
     python -X utf8 tools/build_announcer_voice.py              # all clips
@@ -40,6 +40,22 @@ def build_combos():
     flag_goals = [("10", "десять"), ("15", "пятнадцать"), ("20", "двадцать"), ("30", "тридцать")]
     point_goals = [("300", "триста"), ("400", "четыреста"), ("500", "пятьсот")]
     combos = []
+
+    for goal, words in (("10", "десяти"), ("15", "пятнадцати"), ("20", "двадцати")):
+        combos.append((
+            f"retake_{goal}",
+            f"Перехват! До {words} побед. Бомба на точке. Спецназ, обезвредьте её!",
+        ))
+
+    for goal, words in team_goals[1:] + [("250", "двести пятьдесят")]:
+        combos.append((
+            f"bombardment_{goal}",
+            f"Бомбардировка! Общая цель — {words} убийств.",
+        ))
+        combos.append((
+            f"last_bullet_{goal}",
+            f"Последний патрон! Общая цель — {words} убийств.",
+        ))
 
     for goal, words in team_goals:
         text = f"Командный бой! Цель матча — {words} убийств."
@@ -140,12 +156,13 @@ def synthesize(text, rate, mp3_path):
     raise SystemExit(f"edge-tts failed after {ATTEMPTS} attempts: {last_error}")
 
 
-def normalize_to_mp3(mp3_path, out_path, ffmpeg):
+def normalize_to_mp3(mp3_path, out_path, ffmpeg, tempo=1.0):
+    filters = LOUDNESS if tempo == 1.0 else f"atempo={tempo:.4f},{LOUDNESS}"
     subprocess.run([
         ffmpeg, "-y", "-loglevel", "error",
         "-i", str(mp3_path),
         # Same loudness everywhere, true peak capped so nothing clips.
-        "-af", LOUDNESS,
+        "-af", filters,
         "-ac", "1",
         "-ar", "22050",
         "-codec:a", "libmp3lame",
@@ -199,6 +216,10 @@ def main():
                 synthesize(text, rate, raw_mp3)
                 normalize_to_mp3(raw_mp3, out_path, ffmpeg)
                 seconds = mp3_seconds(ffprobe, out_path)
+                if name.startswith(("retake_", "bombardment_", "last_bullet_")) and seconds > MAX_SECONDS:
+                    # Preserve the synthesized voice even when a timed re-synthesis fails.
+                    normalize_to_mp3(raw_mp3, out_path, ffmpeg, seconds / (MAX_SECONDS - 0.25))
+                    seconds = mp3_seconds(ffprobe, out_path)
                 if seconds and seconds <= MAX_SECONDS:
                     break
 

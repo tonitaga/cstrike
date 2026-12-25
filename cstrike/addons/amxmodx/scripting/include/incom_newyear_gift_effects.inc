@@ -1,3 +1,5 @@
+#include <incom_hud>
+
 #define TASK_GIFT_EFFECT 7300
 #define GIFT_SMOKE_CLASS "incom_newyear_gift_smoke"
 #define GIFT_SMOKE_SPRITE "sprites/gas_puff_02.spr"
@@ -12,7 +14,7 @@ enum
     GIFT_EFFECT_JUMP,
     GIFT_EFFECT_SPEED,
     GIFT_EFFECT_COCOA,
-    GIFT_EFFECT_ICE_VEST,
+    GIFT_EFFECT_BULLET_PROTECTION,
     GIFT_EFFECT_DOUBLE_JUMP,
     GIFT_EFFECT_SNOW_VEIL,
     GIFT_EFFECT_MAGAZINE_KILL,
@@ -22,7 +24,6 @@ enum
 new g_GiftEffectChance, g_GiftEffectDuration;
 new g_GiftSnowVeilDuration, g_GiftSnowVeilSize;
 new g_GiftSnowSprite, g_GiftSmokePieces;
-new g_GiftEffectsHud;
 new bool:g_GiftEffectsHudVisible[MAX_PLAYERS + 1];
 new Float:g_GiftEffectsHudNext[MAX_PLAYERS + 1];
 new g_GiftEffectStrength[MAX_PLAYERS + 1][GIFT_EFFECT_COUNT];
@@ -46,7 +47,6 @@ InitGiftEffects()
     g_GiftEffectDuration = register_cvar("incom_newyear_gifts_effect_duration", "20");
     g_GiftSnowVeilDuration = register_cvar("incom_newyear_gifts_snow_veil_duration", "5");
     g_GiftSnowVeilSize = register_cvar("incom_newyear_gifts_snow_veil_size", "0.5");
-    g_GiftEffectsHud = CreateHudSyncObj();
     set_task(0.25, "TickGiftEffectsHud", .flags = "b");
     g_GiftSmokePieces = get_cvar_pointer("amx_smokegren_pieces");
     register_think(GIFT_SMOKE_CLASS, "GiftNewYearSmokeThink");
@@ -68,7 +68,7 @@ bool:GiftEffectActive(id, effect)
 ClearGiftEffectsHud(id)
 {
     if (g_GiftEffectsHudVisible[id] && is_user_connected(id))
-        ClearSyncHud(id, g_GiftEffectsHud);
+        ClearIncomHud(id, HUD_WALLET);
     g_GiftEffectsHudVisible[id] = false;
     g_GiftEffectsHudNext[id] = 0.0;
 }
@@ -123,7 +123,7 @@ UpdateGiftEffectsHud(id, Float:now)
             case GIFT_EFFECT_JUMP: formatex(label, charsmax(label), "Высота +%d%%", strength);
             case GIFT_EFFECT_SPEED: formatex(label, charsmax(label), "Скорость +%d%%", strength);
             case GIFT_EFFECT_COCOA: formatex(label, charsmax(label), "+%d HP/с", strength);
-            case GIFT_EFFECT_ICE_VEST: copy(label, charsmax(label), "До +50 брони");
+            case GIFT_EFFECT_BULLET_PROTECTION: formatex(label, charsmax(label), "Защита от пуль: %d%%", strength);
             case GIFT_EFFECT_DOUBLE_JUMP: formatex(label, charsmax(label), "Прыжки: %d", strength);
             case GIFT_EFFECT_SNOW_VEIL:
             {
@@ -146,9 +146,8 @@ UpdateGiftEffectsHud(id, Float:now)
     }
 
     // GoldSrc treats negative X as an inset from the right edge.
-    // Right column, below the match mode block (see incom_teamdm_shooting).
-    set_hudmessage(145, 215, 255, -0.01, 0.25, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0);
-    ShowSyncHudMsg(id, g_GiftEffectsHud, "%s", text);
+    set_hudmessage(145, 215, 255, -0.01, 0.25, .holdtime = 1.25, .fadeintime = 0.0, .fadeouttime = 0.0, .channel = HUD_WALLET);
+    show_hudmessage(id, "%s", text);
     g_GiftEffectsHudVisible[id] = true;
     g_GiftEffectsHudNext[id] = now + 0.9;
 }
@@ -182,7 +181,8 @@ ApplyAllGiftEffects(id)
     if (!duration)
         return;
 
-    for (new effect = GIFT_EFFECT_JUMP; effect < GIFT_EFFECT_COUNT; effect++)
+    new last = LastAvailableGiftEffect();
+    for (new effect = GIFT_EFFECT_JUMP; effect <= last; effect++)
     {
         if (effect == GIFT_EFFECT_SNOW_VEIL && get_pcvar_num(g_GiftSnowVeilDuration) <= 0)
             continue;
@@ -193,8 +193,14 @@ ApplyAllGiftEffects(id)
 
 ApplyRandomGiftEffect(id, duration)
 {
-    ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, GIFT_EFFECT_COUNT - 1), duration);
+    ApplyGiftEffect(id, random_num(GIFT_EFFECT_JUMP, LastAvailableGiftEffect()), duration);
     UpdateGiftEffectsHud(id, get_gametime());
+}
+
+LastAvailableGiftEffect()
+{
+    return LibraryExists("incom_teamdm_shooting", LibType_Library)
+        && incom_teamdm_match_mode() == TEAMDM_MODE_LAST_BULLET ? GIFT_EFFECT_MAGAZINE_KILL - 1 : GIFT_EFFECT_COUNT - 1;
 }
 
 RollGiftEffectStrength(effect)
@@ -203,6 +209,7 @@ RollGiftEffectStrength(effect)
     {
         case GIFT_EFFECT_JUMP, GIFT_EFFECT_SPEED: return random_num(4, 15) * 5;
         case GIFT_EFFECT_COCOA: return random_num(5, 10);
+        case GIFT_EFFECT_BULLET_PROTECTION: return random_num(1, 10) * 5;
         case GIFT_EFFECT_DOUBLE_JUMP: return random_num(2, 5);
     }
     return 0;
@@ -232,18 +239,7 @@ ApplyGiftEffect(id, effect, duration)
             if (!wasActive)
                 g_CocoaNextHeal[id] = now + 1.0;
         }
-        case GIFT_EFFECT_ICE_VEST:
-            GiveGiftIceVestArmor(id);
     }
-}
-
-GiveGiftIceVestArmor(id)
-{
-    new ArmorType:armorType;
-    new current = rg_get_user_armor(id, armorType);
-    new added = min(50, max(0, 100 - current));
-    if (added)
-        rg_set_user_armor(id, current + added, armorType == ARMOR_NONE ? ARMOR_KEVLAR : armorType);
 }
 
 public GiftEffectTick(task)
@@ -355,12 +351,18 @@ public GiftEffectJumpPost(id)
     return HC_CONTINUE;
 }
 
-public GiftEffectDamagePre(id)
+public GiftEffectDamagePre(id, inflictor, attacker, Float:damage, damagebits)
 {
+    #pragma unused inflictor, attacker
     if (GiftEffectActive(id, GIFT_EFFECT_COCOA) || GiftEffectActive(id, GIFT_EFFECT_SNOW_VEIL))
     {
         g_GiftHealthBefore[id] = get_entvar(id, var_health);
         g_GiftArmorBefore[id] = get_entvar(id, var_armorvalue);
+    }
+    if (damage > 0.0 && (damagebits & DMG_BULLET) && GiftEffectActive(id, GIFT_EFFECT_BULLET_PROTECTION))
+    {
+        new protection = g_GiftEffectStrength[id][GIFT_EFFECT_BULLET_PROTECTION];
+        SetHookChainArg(4, ATYPE_FLOAT, damage * (100 - protection) / 100.0);
     }
     return HC_CONTINUE;
 }
@@ -516,7 +518,7 @@ public GiftEffectKilledPost(id, attacker, gibtype)
         g_CocoaNextHeal[id] = now + 5.0;
 
     if (attacker < 1 || attacker > MaxClients || attacker == id
-        || !GiftEffectActive(attacker, GIFT_EFFECT_MAGAZINE_KILL))
+        || !GiftEffectActive(attacker, GIFT_EFFECT_MAGAZINE_KILL) || LastAvailableGiftEffect() < GIFT_EFFECT_MAGAZINE_KILL)
         return HC_CONTINUE;
 
     new weapon = get_member(attacker, m_pActiveItem);
@@ -535,8 +537,6 @@ public GiftEffectSpawnPost(id)
     g_GiftDoubleJumpPending[id] = false;
     if (GiftEffectActive(id, GIFT_EFFECT_SPEED))
         rg_reset_maxspeed(id);
-    if (GiftEffectActive(id, GIFT_EFFECT_ICE_VEST))
-        GiveGiftIceVestArmor(id);
     UpdateGiftEffectsHud(id, get_gametime());
     return HC_CONTINUE;
 }

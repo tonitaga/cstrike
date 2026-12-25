@@ -7,9 +7,11 @@
 #include <incom_case_stats>
 #include <incom_boost>
 
+#pragma dynamic 16384
+
 #define TOKEN_MAX_BALANCE 2000000000
-#define TOKEN_QUEUE_SIZE 51
-#define TOKEN_WALLET_SIZE (176 + TOKEN_CASE_COUNT * TOKEN_CASE_SLOTS * 7)
+#define TOKEN_QUEUE_SIZE (CASE_STOCK_MAX + 1)
+#define TOKEN_WALLET_SIZE (76 + TOKEN_CASE_COUNT * (CASE_STOCK_MAX + TOKEN_CASE_SLOTS * 7))
 
 new g_Vault = INVALID_HANDLE;
 new g_Enabled, g_KillReward, g_KillCooldown, g_MinPlayers, g_BotVictims, g_BalanceLimit, g_Notify;

@@ -5,4 +5,3 @@
 //
 maps/aim_usp.bsp
 maps/aim_usp.res
-maps/aim_usp.txt

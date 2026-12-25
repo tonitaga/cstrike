@@ -3,7 +3,28 @@
 #endif
 #define _incom_teamdm_layout_included
 
+#include <fakemeta>
+
 const TEAMDM_POINT_COUNT = 3;
+
+stock bool:TraceTeamDmPointFloor(Float:origin[3])
+{
+    new Float:start[3], Float:end[3], Float:fraction, Float:normal[3];
+    start = origin;
+    end = origin;
+    start[2] += 16.0;
+    end[2] -= 72.0;
+
+    new trace = create_tr2();
+    engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, trace);
+    get_tr2(trace, TR_flFraction, fraction);
+    get_tr2(trace, TR_vecPlaneNormal, normal);
+    new bool:found = fraction < 1.0 && !get_tr2(trace, TR_StartSolid) && normal[2] >= 0.65;
+    if (found)
+        get_tr2(trace, TR_vecEndPos, origin);
+    free_tr2(trace);
+    return found;
+}
 
 stock bool:LoadTeamDmLayout(Float:points[TEAMDM_POINT_COUNT][3])
 {
@@ -61,7 +82,8 @@ stock bool:LoadTeamDmCapturePoints(Float:points[TEAMDM_POINT_COUNT][3], &count)
         points[count][0] = str_to_float(x);
         points[count][1] = str_to_float(y);
         points[count][2] = str_to_float(z);
-        count++;
+        if (TraceTeamDmPointFloor(points[count]))
+            count++;
     }
     fclose(file);
     return count > 0;

@@ -125,7 +125,8 @@ bool:IsBoostActive(id, type)
 
 PrestigeBonus(id)
 {
-    return clamp(aes_get_player_level(id) - FIRST_PRESTIGE_INDEX + 1, 0, MAX_PRESTIGE);
+    new prestige = clamp(aes_get_player_level(id) - FIRST_PRESTIGE_INDEX + 1, 0, MAX_PRESTIGE);
+    return prestige / 2;
 }
 
 CurrencyBonus(id)

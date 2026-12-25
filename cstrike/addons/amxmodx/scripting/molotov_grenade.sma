@@ -35,6 +35,11 @@ new const WEAPON_NEW_NAME[] = "/grenaderad/weapon_molotov";
 new const ITEM_CLASSNAME[] = "weapon_molotov";
 new const GRENADE_CLASSNAME[] = "grenade_molotov";
 const AMMO_ID = 17;
+// Zero would fall back to the server's mp_infinite_ammo setting.
+const FINITE_AMMO_OVERRIDE = -1;
+
+new g_SavedInfiniteAmmo[MAX_PLAYERS + 1];
+new g_MolotovFrameItem[MAX_PLAYERS + 1];
 const NUM_SLOT = 5;
 
 const Float:MOLOTOV_PLAYTHINK_TIME = 0.04;
@@ -349,6 +354,8 @@ public plugin_init() {
 	RegisterHookChain(RG_CSGameRules_CleanUpMap, "CSGameRules_CleanUpMap_Post", true);
 	RegisterHookChain(RG_CBasePlayer_GiveAmmo, "CBasePlayer_GiveAmmo_Pre", false);
 	RegisterHookChain(RG_CBasePlayerWeapon_DefaultDeploy, "CBasePlayerWeapon_DefaultDeploy_Pre", false);
+	RegisterHookChain(RG_CBasePlayerWeapon_ItemPostFrame, "MolotovItemFramePre");
+	RegisterHookChain(RG_CBasePlayerWeapon_ItemPostFrame, "MolotovItemFramePost", true);
 
 	RegisterHam(Ham_Item_Deploy, WEAPON_NAME, "Item_Deploy_Post", true);
 	RegisterHam(Ham_Item_Holster, WEAPON_NAME, "Item_Holster_Post", true);
@@ -406,9 +413,7 @@ public NativeGiveUserMolotov(plugin, params)
         return false;
     }
 
-    giveNade(id, get_param(arg_count), get_param(arg_maximum));
-
-    return true;
+    return giveNade(id, get_param(arg_count), get_param(arg_maximum)) > 0;
 }
 
 public NativeIsUserHasMolotov(plugin, params)
@@ -480,10 +485,15 @@ public BuyMolotov_Cmd(id) {
 		return PLUGIN_HANDLED;
 	}
 
+	if (giveNade(id, 1, 1) <= 0) {
+		client_print(id, print_center, "Сейчас нельзя купить «Молотов».");
+		return PLUGIN_HANDLED;
+	}
+
 	rg_add_account(id, -g_eCvar[CVAR_COST]);
 	rh_emit_sound2(id, 0, CHAN_ITEM, AMMOPICKUP_SOUND);
-	giveNade(id, 1, 1);
-	BuyLimit[id]--;
+	if (BuyLimit[id] > 0)
+		BuyLimit[id]--;
 	return PLUGIN_HANDLED;
 }
 
@@ -779,6 +789,35 @@ public Item_PrimaryAttack_Pre(item) {
 		bCreate[other] = false;
 	}
 
+}
+
+public MolotovItemFramePre(item)
+{
+    new id;
+
+    // The Molotov uses a firearm ID and would otherwise refill after each throw.
+    if (!FClassnameIs(item, ITEM_CLASSNAME))
+        return;
+
+    id = get_member(item, m_pPlayer);
+    g_SavedInfiniteAmmo[id] = get_member(id, m_iWeaponInfiniteAmmo);
+    g_MolotovFrameItem[id] = item;
+    set_member(id, m_iWeaponInfiniteAmmo, FINITE_AMMO_OVERRIDE);
+}
+
+public MolotovItemFramePost(item)
+{
+    new id;
+
+    if (!FClassnameIs(item, ITEM_CLASSNAME))
+        return;
+
+    id = get_member(item, m_pPlayer);
+    if (g_MolotovFrameItem[id] == item)
+    {
+        set_member(id, m_iWeaponInfiniteAmmo, g_SavedInfiniteAmmo[id]);
+        g_MolotovFrameItem[id] = 0;
+    }
 }
 
 public CBasePlayer_ThrowGrenade_Pre(const id, const item, const Float:vecSrc[3], const Float:vecThrow[3], const Float:time, const const usEvent) {

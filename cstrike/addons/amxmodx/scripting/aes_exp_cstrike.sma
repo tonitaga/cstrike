@@ -391,6 +391,7 @@ public parse_aes_bonus_values(Array:which,levelString[])
 
 addExp(id, rule)
 {
-	if(get_playersnum() >= get_pcvar_num(cvar[CVAR_XP_GOAL_MIN_PLAYERS]))
+	if(1 <= id <= MaxClients && is_user_connected(id)
+		&& get_playersnum() >= get_pcvar_num(cvar[CVAR_XP_GOAL_MIN_PLAYERS]))
 		aes_add_player_exp_f(id,get_pcvar_float(cvar[rule]));
 }

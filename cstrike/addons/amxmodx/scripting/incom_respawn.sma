@@ -94,7 +94,9 @@ new const AMMO_COUNT = 210
 #define DEFAULT_RANDOM_WEAPONS_ENABLED "0"
 
 new g_RespawnEnabled;
-new g_RoundInfinite;
+new g_RoundInfinite, g_InfiniteAmmo, g_RefillAmmo, g_PreviousRefillAmmo;
+new g_InfiniteGrenades, g_PreviousInfiniteGrenades;
+new bool:g_RefillAmmoOverridden, bool:g_InfiniteGrenadesOverridden;
 new g_PreviousRoundRules[256], g_TeamDmRoundRules[256];
 new g_GodmodeTime;
 new g_RespawnTime;
@@ -115,6 +117,8 @@ new g_WeaponsAuthId[MAX_PLAYERS + 1][40];
 new g_WeaponsVault = INVALID_HANDLE;
 
 new g_FfaGodmodeTime, g_SpawnDistance;
+new bool:g_EnablingFfaAtRestart;
+new bool:g_ClassicMap;
 
 new weapon_choose_blocked_by_map = false;
 new bool:g_GloryOverride;
@@ -168,6 +172,10 @@ public plugin_init()
 {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 
+	new mapName[64];
+	get_mapname(mapName, charsmax(mapName));
+	g_ClassicMap = equali(mapName, "de_", 3) || equali(mapName, "cs_", 3);
+
 	register_event("DeathMsg", "OnPlayerDeath", "a");
 	register_clcmd("joinclass", "OnAgentChoose");
 
@@ -200,6 +208,9 @@ public plugin_init()
 public plugin_cfg()
 {
 	g_RoundInfinite = get_cvar_pointer("mp_round_infinite");
+	g_InfiniteAmmo = get_cvar_pointer("mp_infinite_ammo");
+	g_RefillAmmo = get_cvar_pointer("mp_refill_bpammo_weapons");
+	g_InfiniteGrenades = get_cvar_pointer("mp_infinite_grenades");
 
 	g_RespawnEnabled       = create_cvar(KEY_ENABLED, DEFAULT_ENABLED, _, "Статус плагина^n0 - Отключен^n1 - Включен", true, 0.0, true, 1.0);
 	g_GodmodeTime          = create_cvar(KEY_GODMODE_TIME, DEFAULT_GODMODE_TIME, _, "Длительность режима бога после возрождения", true, 0.0, true, 10.0);
@@ -221,12 +232,11 @@ public plugin_cfg()
 
 public OnConfigsExecuted()
 {
-    new mapName[64];
-    get_mapname(mapName, charsmax(mapName));
-    new bool:enabled = !equali(mapName, "de_", 3) && !equali(mapName, "cs_", 3);
+    new bool:enabled = !g_ClassicMap;
 
     set_pcvar_num(g_RespawnEnabled, enabled ? 1 : 0);
     UpdateTeamDmRoundRules(enabled);
+    UpdateReserveAmmo(enabled);
 
     // These plugins reload their own defaults even if TeamDM stays enabled across maps.
     if (enabled)
@@ -236,8 +246,37 @@ public OnConfigsExecuted()
 public plugin_end()
 {
     UpdateTeamDmRoundRules(false);
+    SetLimitedAmmoCvar(g_RefillAmmo, false, g_PreviousRefillAmmo, g_RefillAmmoOverridden);
+    SetLimitedAmmoCvar(g_InfiniteGrenades, false, g_PreviousInfiniteGrenades, g_InfiniteGrenadesOverridden);
+    if (g_InfiniteAmmo)
+        set_pcvar_num(g_InfiniteAmmo, 0);
     if (g_WeaponsVault != INVALID_HANDLE)
         nvault_close(g_WeaponsVault);
+}
+
+UpdateReserveAmmo(bool:teamDmEnabled)
+{
+    new mode = teamDmEnabled ? incom_teamdm_match_mode() : TEAMDM_MODE_PENDING;
+    new bool:lastBullet = mode == TEAMDM_MODE_LAST_BULLET;
+    if (g_InfiniteAmmo)
+        set_pcvar_num(g_InfiniteAmmo, (!g_ClassicMap || teamDmEnabled) && !lastBullet ? 2 : 0);
+    SetLimitedAmmoCvar(g_RefillAmmo, lastBullet, g_PreviousRefillAmmo, g_RefillAmmoOverridden);
+    SetLimitedAmmoCvar(g_InfiniteGrenades, mode == TEAMDM_MODE_BOMBARDMENT,
+        g_PreviousInfiniteGrenades, g_InfiniteGrenadesOverridden);
+}
+
+SetLimitedAmmoCvar(cvar, bool:limited, &previous, &bool:overridden)
+{
+    if (!cvar || limited == overridden)
+        return;
+    if (limited)
+    {
+        previous = get_pcvar_num(cvar);
+        set_pcvar_num(cvar, 0);
+    }
+    else if (!get_pcvar_num(cvar))
+        set_pcvar_num(cvar, previous);
+    overridden = limited;
 }
 
 UpdateTeamDmRoundRules(bool:enabled)
@@ -303,7 +342,23 @@ UpdateTeamDmRoundRules(bool:enabled)
 // flag switches when meat starts, and the round rules follow it.
 public OnTeamDmFfaRulesChanged()
 {
-    UpdateTeamDmRoundRules(get_pcvar_num(g_RespawnEnabled) != 0);
+    if (!get_pcvar_num(g_RespawnEnabled))
+    {
+        g_EnablingFfaAtRestart = true;
+        set_pcvar_num(g_RespawnEnabled, 1);
+        g_EnablingFfaAtRestart = false;
+    }
+    UpdateTeamDmRoundRules(true);
+    UpdateReserveAmmo(true);
+}
+
+public OnTeamDmModeReset()
+{
+    new bool:enabled = get_pcvar_num(g_RespawnEnabled) != 0;
+    if (g_TeamDmRoundRules[0])
+        UpdateTeamDmRoundRules(false);
+    UpdateTeamDmRoundRules(enabled);
+    UpdateReserveAmmo(enabled);
 }
 
 public plugin_precache()
@@ -414,17 +469,18 @@ public OnAgentChoose(playerId)
 
 public OnRespawnEnabledChanged(cvar, const old_value[], const new_value[])
 {
-	UpdateTeamDmRoundRules(str_to_num(new_value) != 0);
-
 	new oldVal = str_to_num(old_value);
 	new newVal = str_to_num(new_value);
+	UpdateTeamDmRoundRules(newVal != 0);
+	UpdateReserveAmmo(newVal != 0);
 
 	if (oldVal == 0 && newVal == 1)
 	{
 		ApplyTeamDmCompanionSettings();
 
 		client_print(0, print_center, "%L", LANG_PLAYER, "TEAM_DM_ENABLE");
-		server_cmd("sv_restart 1");
+		if (!g_EnablingFfaAtRestart)
+			server_cmd("sv_restart 1");
 	}
 	else if (oldVal == 1 && newVal == 0)
 	{
@@ -500,23 +556,74 @@ public CBasePlayer_Killed_Post(playerId, attacker, gibType)
 		SchedulePlayerRespawn(playerId);
 }
 
-// The meat mode respawns everyone at the custom points spread over the map.
+// FFA spawns prefer custom positions and check the view from the final position.
 public CBasePlayer_Spawn_Post(playerId)
 {
 	if (!get_pcvar_num(g_RespawnEnabled) || !is_user_alive(playerId))
 		return;
+	if (!g_ClassicMap && incom_teamdm_match_mode() != TEAMDM_MODE_BOMBARDMENT)
+	{
+		new ArmorType:armorType;
+		rg_get_user_armor(playerId, armorType);
+		rg_set_user_armor(playerId, 100, armorType == ARMOR_VESTHELM ? ARMOR_VESTHELM : ARMOR_KEVLAR);
+	}
 	if (!incom_teamdm_ffa_mode())
 		return;
-	if (!LibraryExists("incom_spawn_points", LibType_Library))
-		return;
-	if (incom_spawn_count() <= 0)
-		return;
-
 	new Float:origin[3];
-	SelectSpawnPoint(playerId, origin);
-	engfunc(EngFunc_SetOrigin, playerId, origin);
-	new Float:velocity[3];
-	set_entvar(playerId, var_velocity, velocity);
+	if (LibraryExists("incom_spawn_points", LibType_Library) && incom_spawn_count() > 0)
+	{
+		SelectSpawnPoint(playerId, origin);
+		engfunc(EngFunc_SetOrigin, playerId, origin);
+		set_entvar(playerId, var_velocity, NULL_VECTOR);
+	}
+	else
+		get_entvar(playerId, var_origin, origin);
+
+	FixFfaSpawnView(playerId, origin);
+}
+
+FixFfaSpawnView(playerId, const Float:origin[3])
+{
+    const Float:scanDistance = 256.0;
+    const Float:nearWall = 96.0;
+    new Float:eye[3], Float:angles[3], Float:end[3], Float:fraction;
+    get_entvar(playerId, var_view_ofs, eye);
+    for (new axis; axis < 3; axis++)
+        eye[axis] += origin[axis];
+    get_entvar(playerId, var_angles, angles);
+    end[2] = eye[2];
+
+    new trace = create_tr2();
+    new Float:originalYaw = angles[1], Float:bestYaw = originalYaw, Float:bestFraction;
+    for (new direction; direction < 16; direction++)
+    {
+        new Float:offset = float((direction + 1) / 2) * 22.5;
+        new Float:yaw = originalYaw + (direction % 2 ? offset : -offset);
+        end[0] = eye[0] + scanDistance * floatcos(yaw, degrees);
+        end[1] = eye[1] + scanDistance * floatsin(yaw, degrees);
+        engfunc(EngFunc_TraceLine, eye, end, IGNORE_MONSTERS, playerId, trace);
+        get_tr2(trace, TR_flFraction, fraction);
+        if (get_tr2(trace, TR_StartSolid))
+            continue;
+        if (!direction && fraction * scanDistance >= nearWall)
+            break;
+        if (fraction > bestFraction)
+        {
+            bestFraction = fraction;
+            bestYaw = yaw;
+            if (fraction >= 1.0)
+                break;
+        }
+    }
+    free_tr2(trace);
+
+    if (bestYaw == originalYaw)
+        return;
+    angles[0] = angles[2] = 0.0;
+    angles[1] = bestYaw;
+    set_entvar(playerId, var_angles, angles);
+    set_entvar(playerId, var_v_angle, angles);
+    set_entvar(playerId, var_fixangle, 1);
 }
 
 // Smart pick: drop points too close to living players, then prefer points
@@ -826,9 +933,17 @@ bool:CanChooseLoadout(id)
 {
     if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
         return false;
-    if (incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
+    new mode = incom_teamdm_match_mode();
+    if (mode == TEAMDM_MODE_LAST_BULLET)
     {
-        client_print_color(id, print_team_default, "^4[TeamDM]^1 В гонке вооружений оружие выдаётся автоматически.");
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 В «Последнем патроне» нож и Deagle выдаются автоматически.");
+        return false;
+    }
+    if (mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_BOMBARDMENT)
+    {
+        client_print_color(id, print_team_default, "^4[TeamDM]^1 %s", mode == TEAMDM_MODE_BOMBARDMENT
+            ? "В «Бомбардировке» нож и гранаты выдаются автоматически."
+            : "В гонке вооружений оружие выдаётся автоматически.");
         return false;
     }
     if (g_GloryOverride)
@@ -1097,7 +1212,8 @@ SetActiveLoadout(id, selection)
 
 stock GiveWeapons(playerId)
 {
-    if (g_GloryOverride || incom_teamdm_match_mode() == TEAMDM_MODE_ARMS)
+    new mode = incom_teamdm_match_mode();
+    if (g_GloryOverride || mode == TEAMDM_MODE_ARMS || mode == TEAMDM_MODE_BOMBARDMENT || mode == TEAMDM_MODE_LAST_BULLET)
         return PLUGIN_HANDLED;
 
     new selectedType = g_SelectedWeaponsStorage[playerId];

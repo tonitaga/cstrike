@@ -1,4 +1,5 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <engine>
 #include <fakemeta>
 #include <reapi>
@@ -14,6 +15,9 @@ new const DEPOT_SPRITE[] = "sprites/laserbeam.spr";
 new const SPAWN_CLASS[][] = {"", "info_player_deathmatch", "info_player_start"};
 new const TEAM_NAME[][] = {"", "Террористы", "Спецназ"};
 const DEPOT_SEGMENTS = 16;
+const CENTER_SEGMENTS = 24;
+const Float:CENTER_RING_RADIUS = 54.0;
+const Float:CENTER_RING_PULSE_SECONDS = 3.0;
 // Delivery zones use the same team colors as the capture point rings.
 new const DEPOT_BORDER[3][3] = {{155, 195, 235}, {255, 65, 65}, {60, 170, 255}};
 new const DEPOT_WALL[3][3] = {{35, 75, 145}, {145, 35, 35}, {35, 75, 145}};
@@ -21,15 +25,19 @@ new const Float:FLAG_BASE_OFFSET = 13.71;
 
 new g_Respawn, g_Duration, g_PickupDuration, g_Reward, g_MinPlayers;
 new g_DepotRadius, g_DepotDiameter, g_DepotHeight, g_RespawnDelay, g_ReturnDelay, g_CarrierColor, g_EffectChance, g_EffectDuration;
-new g_Flag, g_Carrier, g_CarrierTeam, g_Glow, g_ScoreHud, g_CarrierHud;
+new g_Flag, g_Carrier, g_CarrierTeam, g_Glow;
+new g_FlagHint[MAX_PLAYERS + 1][112];
 new g_PendingEffects[MAX_PLAYERS + 1], g_PendingTeam[MAX_PLAYERS + 1];
 new g_Score[3];
 new Float:g_Depot[3][3], Float:g_Center[3];
 new Float:g_HoldStarted, Float:g_NextHud, Float:g_PickupStarted[MAX_PLAYERS + 1];
 new Float:g_FlagReady, Float:g_ReturnAt, Float:g_RingRadius;
 new Float:g_Ring[3][DEPOT_SEGMENTS][3];
+new Float:g_CenterRing[CENTER_SEGMENTS][3], Float:g_NextCenterRing;
 new g_CarrierRgb[3];
-new bool:g_MapReady;
+new bool:g_MapReady, bool:g_CenterReady;
+new Float:g_NextCenterCheck;
+new Float:g_PausedAt;
 
 public plugin_precache()
 {
@@ -53,8 +61,6 @@ public plugin_init()
     g_ReturnDelay = register_cvar("incom_flag_return_seconds", "3");
     g_EffectChance = register_cvar("incom_flag_effect_chance", "10");
     g_CarrierColor = register_cvar("incom_flag_carrier_color", "220 85 255");
-    g_ScoreHud = CreateHudSyncObj();
-    g_CarrierHud = CreateHudSyncObj();
     RegisterHookChain(RG_CBasePlayer_Spawn, "OnPlayerSpawn", true);
     RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilled", true);
     register_forward(FM_AddToFullPack, "OnFlagPlayerPack", true);
@@ -67,7 +73,7 @@ public plugin_cfg()
     server_exec();
     g_EffectDuration = get_cvar_pointer("incom_newyear_gifts_effect_duration");
     g_Respawn = get_cvar_pointer("amx_incom_respawn_enable");
-    if (g_Respawn && FindDepot(1) && FindDepot(2) && FindCenter())
+    if (g_Respawn && FindDepot(1) && FindDepot(2))
     {
         g_MapReady = true;
         set_task(0.1, "UpdateFlag", .flags = "b");
@@ -158,13 +164,12 @@ bool:FindCenter()
                 return true;
             }
     free_tr2(trace);
-    log_amx("No safe flag origin near the team spawn midpoint.");
     return false;
 }
 
 bool:IsParticipant(id)
 {
-    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+    if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || get_member(id, m_iJoiningState) != JOINED)
         return false;
     new team = get_user_team(id);
     return team == 1 || team == 2;
@@ -172,34 +177,83 @@ bool:IsParticipant(id)
 
 bool:CanPlay()
 {
-    if (!g_MapReady || !get_pcvar_num(g_Respawn) || !incom_teamdm_flag_goal())
-        return false;
-    new count;
+    new teams[3];
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
-            count++;
-    return count >= clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients);
+            teams[get_user_team(id)]++;
+    return teams[1] > 0 && teams[2] > 0
+        && teams[1] + teams[2] >= clamp(get_pcvar_num(g_MinPlayers), 1, MaxClients);
 }
 
 public UpdateFlag()
 {
-    if (!CanPlay())
+    new goal = incom_teamdm_flag_goal();
+    if (!g_MapReady || !get_pcvar_num(g_Respawn) || !goal)
     {
         ClearCarrier();
         RemoveFlag();
+        g_CenterReady = false;
+        g_NextCenterCheck = 0.0;
+        g_PausedAt = 0.0;
         return;
     }
-    new Float:now = get_gametime(), bool:refresh = now >= g_NextHud;
+    new Float:now = get_gametime();
+    if (!CanPlay())
+    {
+        if (!g_PausedAt)
+        {
+            g_PausedAt = now;
+            ClearCarrier();
+            RemoveFlag();
+            g_NextHud = 0.0;
+        }
+        if (now >= g_NextHud)
+        {
+            g_NextHud = now + 0.5;
+            ShowFlagScore(goal, true);
+        }
+        return;
+    }
+    if (g_PausedAt)
+    {
+        g_FlagReady = now + floatmax(0.0, g_FlagReady - g_PausedAt);
+        g_PausedAt = 0.0;
+        g_NextHud = 0.0;
+    }
+    if (!g_CenterReady)
+    {
+        if (now < g_NextCenterCheck)
+            return;
+        new bool:firstCheck = g_NextCenterCheck == 0.0;
+        g_NextCenterCheck = now + 2.0;
+        g_CenterReady = FindCenter();
+        if (!g_CenterReady)
+        {
+            if (firstCheck)
+                log_amx("No safe flag origin near the team spawn midpoint.");
+            return;
+        }
+        BuildCenterRing();
+    }
+    new bool:refresh = now >= g_NextHud;
     if (refresh)
     {
         g_NextHud = now + 0.5;
-        set_hudmessage(247, 215, 150, 0.03, 0.14, 0, 0.0, 0.6, 0.0, 0.0, -1);
-        for (new id = 1; id <= MaxClients; id++)
-            if (IsParticipant(id))
-                ShowSyncHudMsg(id, g_ScoreHud, "Флаги  Т %d : %d КТ  |  Цель %d", g_Score[1], g_Score[2], incom_teamdm_flag_goal());
         // Both delivery zones stay visible to everyone for the whole mode.
         DrawDepots();
     }
+    if (now >= g_NextCenterRing)
+    {
+        g_NextCenterRing = now + 0.2;
+        DrawCenterRing(now);
+    }
+    UpdateFlagState(now, refresh);
+    if (refresh && incom_teamdm_flag_goal() == goal)
+        ShowFlagScore(goal, false);
+}
+
+UpdateFlagState(Float:now, bool:refresh)
+{
     if (now < g_FlagReady)
         return;
     if (!g_Flag || !is_valid_ent(g_Flag))
@@ -225,6 +279,26 @@ public UpdateFlag()
         DropFlag(g_Carrier);
     else
         UpdateCarrier(now, refresh);
+}
+
+public incom_teamdm_match_reset()
+{
+    ClearCarrier();
+    RemoveFlag();
+    g_FlagReady = 0.0;
+    g_Score[1] = g_Score[2] = 0;
+}
+
+ShowFlagScore(goal, bool:paused)
+{
+    set_hudmessage(247, 215, 150, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.85, 0.0, 0.0, HUD_MODE);
+    for (new id = 1; id <= MaxClients; id++)
+    {
+        if (IsParticipant(id))
+            show_hudmessage(id, "Захват флага  |  Т %d : %d КТ  |  Цель %d%s",
+                g_Score[1], g_Score[2], goal, paused ? "^nОжидание соперников" : g_FlagHint[id]);
+        g_FlagHint[id][0] = 0;
+    }
 }
 
 FindCarrier(Float:now, bool:refresh)
@@ -259,11 +333,10 @@ FindCarrier(Float:now, bool:refresh)
         }
         if (refresh && !g_PickupStarted[id])
         {
-            set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
             if (g_ReturnAt > 0.0)
-                ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы перехватить флаг (%.1f с)", g_ReturnAt - now);
+                formatex(g_FlagHint[id], charsmax(g_FlagHint[]), "^nУдерживай E, чтобы перехватить флаг (%.1f с)", g_ReturnAt - now);
             else
-                ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы подобрать флаг");
+                copy(g_FlagHint[id], charsmax(g_FlagHint[]), "^nУдерживай E, чтобы подобрать флаг");
         }
     }
     free_tr2(trace);
@@ -294,6 +367,55 @@ bool:IsInDepot(const Float:point[3], team, Float:radius)
 {
     new Float:x = point[0] - g_Depot[team][0], Float:y = point[1] - g_Depot[team][1];
     return x*x + y*y <= radius*radius && floatabs(point[2] - g_Depot[team][2]) <= 64.0;
+}
+
+BuildCenterRing()
+{
+    new Float:start[3], Float:end[3], Float:fraction;
+    new Float:floor = g_Center[2] - FLAG_BASE_OFFSET;
+    new trace = create_tr2();
+
+    for (new i; i < CENTER_SEGMENTS; i++)
+    {
+        new Float:angle = 360.0 * float(i) / float(CENTER_SEGMENTS);
+        g_CenterRing[i][0] = g_Center[0];
+        g_CenterRing[i][1] = g_Center[1];
+        g_CenterRing[i][2] = floor + 2.0;
+        for (new step = 4; step > 0; step--)
+        {
+            // Pull segments onto the floor when a wide ring would overhang a ledge.
+            new Float:reach = CENTER_RING_RADIUS * float(step) / 4.0;
+            start[0] = end[0] = g_Center[0] + reach * floatcos(angle, degrees);
+            start[1] = end[1] = g_Center[1] + reach * floatsin(angle, degrees);
+            start[2] = floor + 24.0;
+            end[2] = floor - 16.0;
+            engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, trace);
+            get_tr2(trace, TR_flFraction, fraction);
+            if (fraction < 1.0 && !get_tr2(trace, TR_StartSolid))
+            {
+                get_tr2(trace, TR_vecEndPos, g_CenterRing[i]);
+                g_CenterRing[i][2] += 2.0;
+                break;
+            }
+        }
+    }
+
+    free_tr2(trace);
+}
+
+DrawCenterRing(Float:now)
+{
+    new Float:remaining = g_FlagReady - now;
+    new brightness = 190, width = 16;
+    if (remaining > 0.0 && remaining <= CENTER_RING_PULSE_SECONDS)
+    {
+        new Float:pulse = (1.0 + floatcos(remaining * 360.0, degrees)) * 0.5;
+        brightness = 105 + floatround(pulse * 150.0);
+        width = 13 + floatround(pulse * 10.0);
+    }
+
+    for (new i; i < CENTER_SEGMENTS; i += 2)
+        DrawZoneBeam(g_CenterRing[i], g_CenterRing[i + 1], 0.0, 0.0, 0, true, brightness, width, 4);
 }
 
 BuildDepotRings(Float:radius)
@@ -338,19 +460,19 @@ DrawDepotCylinder(team, Float:radius)
     for (new i; i < DEPOT_SEGMENTS; i++)
     {
         new next = (i + 1) % DEPOT_SEGMENTS;
-        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, team, true, 175);
-        DrawDepotBeam(g_Ring[team][i], g_Ring[team][next], height, height, team, true, 145);
+        DrawZoneBeam(g_Ring[team][i], g_Ring[team][next], 0.0, 0.0, team, true, 175);
+        DrawZoneBeam(g_Ring[team][i], g_Ring[team][next], height, height, team, true, 145);
         if (i % 2 == 0)
-            DrawDepotBeam(g_Ring[team][i], g_Ring[team][i], 0.0, height, team, false, 190);
+            DrawZoneBeam(g_Ring[team][i], g_Ring[team][i], 0.0, height, team, false, 190);
     }
 }
 
-DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, team, bool:border, brightness)
+DrawZoneBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float:endHeight, team, bool:border, brightness, width = 16, life = 6)
 {
     // Broadcast through the PVS so every nearby player sees the zone at once.
     new Float:visibilityOrigin[3];
     for (new axis; axis < 3; axis++)
-        visibilityOrigin[axis] = g_Depot[team][axis];
+        visibilityOrigin[axis] = team ? g_Depot[team][axis] : g_Center[axis];
     visibilityOrigin[2] += 36.0;
     engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, visibilityOrigin, 0);
     write_byte(TE_BEAMPOINTS);
@@ -363,12 +485,11 @@ DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float
     write_short(g_Glow);
     write_byte(0);
     write_byte(0);
-    write_byte(6);
-    write_byte(16);
+    write_byte(life);
+    write_byte(width);
     write_byte(0);
-    write_byte(border ? DEPOT_BORDER[team][0] : DEPOT_WALL[team][0]);
-    write_byte(border ? DEPOT_BORDER[team][1] : DEPOT_WALL[team][1]);
-    write_byte(border ? DEPOT_BORDER[team][2] : DEPOT_WALL[team][2]);
+    for (new channel; channel < 3; channel++)
+        write_byte(team ? (border ? DEPOT_BORDER[team][channel] : DEPOT_WALL[team][channel]) : 255);
     write_byte(brightness);
     write_byte(0);
     message_end();
@@ -377,7 +498,6 @@ DrawDepotBeam(const Float:start[3], const Float:end[3], Float:startHeight, Float
 StartFlagHold(id, Float:now, Float:duration, &Float:started)
 {
     started = now;
-    ClearSyncHud(id, g_CarrierHud);
     new seconds = floatround(duration, floatround_ceil);
     rg_send_bartime2(id, seconds, 100.0 * (float(seconds) - duration) / float(seconds), false);
 }
@@ -409,11 +529,10 @@ UpdateCarrier(Float:now, bool:refresh)
     }
     if (!refresh || g_HoldStarted)
         return;
-    set_hudmessage(255, 222, 150, -1.0, 0.69, 0, 0.0, 0.6, 0.0, 0.0, -1);
     if (!inDepot)
-        ShowSyncHudMsg(id, g_CarrierHud, "Отнеси флаг в зону на своём спавне");
+        copy(g_FlagHint[id], charsmax(g_FlagHint[]), "^nОтнеси флаг в зону на своём спавне");
     else
-        ShowSyncHudMsg(id, g_CarrierHud, "Удерживай E, чтобы доставить флаг");
+        copy(g_FlagHint[id], charsmax(g_FlagHint[]), "^nУдерживай E, чтобы доставить флаг");
 }
 
 ReadCarrierColor()
@@ -454,6 +573,7 @@ DeliverFlag()
     if (!CanPlay())
         return;
     g_Score[team]++;
+    incom_teamdm_objective_score(g_Score[1], g_Score[2]);
     incom_teamdm_record_objective(carrier);
     get_user_name(carrier, name, charsmax(name));
     ScheduleFlagSpawn(g_RespawnDelay);
@@ -537,7 +657,7 @@ AnnounceFlagSpawn()
 {
     // Director HUD stack: transient notice, must not steal a regular HUD
     // channel from the permanent blocks (score HUD, gift HUD, AES informer).
-    set_dhudmessage(255, 222, 150, -1.0, 0.45, 0, 0.0, 2.5, 0.0, 0.0);
+    set_dhudmessage(255, 222, 150, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.5, 0.0, 0.0);
     for (new id = 1; id <= MaxClients; id++)
         if (IsParticipant(id))
         {
@@ -624,16 +744,13 @@ ResetPickup()
 {
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (g_PickupStarted[id] && is_user_connected(id))
-            ClearSyncHud(id, g_CarrierHud);
+        g_FlagHint[id][0] = 0;
         StopFlagHold(id, g_PickupStarted[id]);
     }
 }
 
 ClearCarrier()
 {
-    if (g_Carrier && is_user_connected(g_Carrier))
-        ClearSyncHud(g_Carrier, g_CarrierHud);
     if (g_Carrier)
         StopFlagHold(g_Carrier, g_HoldStarted);
     g_Carrier = g_CarrierTeam = 0;

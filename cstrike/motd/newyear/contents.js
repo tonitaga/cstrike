@@ -202,7 +202,6 @@
     if (route.indexOf("#!history;") === 0) {
         showPage("История выпадений");
         nav.style.display = "none";
-        document.getElementById("contents-count").textContent = "Последние 200 открытий";
         var records = route.slice("#!history;".length);
         if (!records) {
             sections.appendChild(element("p", "contents-error", "В истории пока нет выпадений."));
@@ -225,6 +224,7 @@
         historyTable.appendChild(historyHead);
 
         var rows = records.split(";");
+        document.getElementById("contents-count").textContent = "Выпадений на странице: " + (rows.length - 1);
         for (var ri = 0; ri < rows.length - 1; ri++) {
             var row = rows[ri].split(",");
             var skinId = Number(row[1]);

@@ -1,7 +1,9 @@
 #include <amxmodx>
+#include <incom_hud>
 #include <amxmisc>
 #include <engine>
 #include <fakemeta>
+#include <reapi>
 #include <incom_teamdm_shooting>
 #include <incom_teamdm_layout>
 
@@ -24,7 +26,7 @@ new const TEAM_COLORS[3][3] = {{240, 216, 118}, {255, 65, 65}, {60, 170, 255}};
 
 new g_CaptureTime, g_CaptureAward, g_PlayerAward, g_PassiveInterval, g_PassiveAward;
 new g_Radius, g_Height, g_SplitPlayers;
-new g_Beam, g_Hud, g_RenderPoint, g_ActiveGoal;
+new g_Beam, g_RenderPoint, g_ActiveGoal;
 new g_LabelEntities[TEAMDM_POINT_COUNT];
 new Float:g_FlashUntil[TEAMDM_POINT_COUNT];
 new g_Score[3], g_Owner[TEAMDM_POINT_COUNT], g_Attacker[TEAMDM_POINT_COUNT];
@@ -35,6 +37,7 @@ new Float:g_Ring[TEAMDM_POINT_COUNT][SEGMENTS][3];
 new Float:g_Progress[TEAMDM_POINT_COUNT], Float:g_NextPassive[TEAMDM_POINT_COUNT];
 new Float:g_NextPlayerAward[TEAMDM_POINT_COUNT][MAX_PLAYERS + 1];
 new Float:g_NextHud, Float:g_LastTick, Float:g_RingRadius, Float:g_NextReload;
+new Float:g_PausedAt;
 new g_PointDir[160], g_PointFile[224];
 
 public plugin_precache()
@@ -57,7 +60,6 @@ public plugin_init()
     g_Radius = register_cvar("incom_points_radius", "72");
     g_Height = register_cvar("incom_points_height", "8");
     g_SplitPlayers = register_cvar("incom_points_split_players", "4");
-    g_Hud = CreateHudSyncObj();
     register_concmd("amx_point_add", "AddPoint", ADMIN_CFG, "- add a capture point at your feet (max 3)");
     register_concmd("amx_point_remove", "RemovePoint", ADMIN_CFG, "- remove the nearest capture point");
 }
@@ -67,30 +69,20 @@ public plugin_cfg()
     server_cmd("exec ^"addons/amxmodx/configs/plugins/plugin-incom_teamdm_points.cfg^"");
     server_exec();
     LoadCapturePoints();
-    if (g_PointCount >= 2)
-        set_task(TICK, "UpdatePoints", .flags = "b");
+    set_task(TICK, "UpdatePoints", .flags = "b");
 }
 
 LoadCapturePoints()
 {
     BuildPaths();
     new Float:points[TEAMDM_POINT_COUNT][3], count;
-    if (LoadTeamDmCapturePoints(points, count) && count >= 2)
-    {
-        g_PointCount = count;
-        for (new i; i < count; i++)
-            g_Point[i] = points[i];
-        return;
-    }
+    LoadTeamDmCapturePoints(points, count);
+    if (count < 2 && LoadTeamDmLayout(points))
+        count = TEAMDM_POINT_COUNT;
 
-    // Fall back to the shared layout file for maps without per-map points.
-    new Float:layout[TEAMDM_POINT_COUNT][3];
-    if (LoadTeamDmLayout(layout))
-    {
-        g_PointCount = TEAMDM_POINT_COUNT;
-        for (new i; i < TEAMDM_POINT_COUNT; i++)
-            g_Point[i] = layout[i];
-    }
+    g_PointCount = count;
+    for (new i; i < count; i++)
+        g_Point[i] = points[i];
 }
 
 BuildPaths()
@@ -113,21 +105,16 @@ public UpdatePoints()
         return;
     }
 
-    // Points added with amx_point_add mid-map become playable without a map change.
     new Float:now = get_gametime();
-    if (g_PointCount < 2)
-    {
-        if (now >= g_NextReload)
-        {
-            g_NextReload = now + 2.0;
-            LoadCapturePoints();
-        }
-        if (g_PointCount < 2)
-            return;
-    }
-
     if (!g_ActiveGoal)
     {
+        if (now < g_NextReload)
+            return;
+        g_NextReload = now + 2.0;
+        LoadCapturePoints();
+        if (g_PointCount < 2)
+            return;
+
         g_ActiveGoal = goal;
         g_LastTick = now;
         SelectActivePoints();
@@ -139,9 +126,38 @@ public UpdatePoints()
     new Float:radius = floatclamp(get_pcvar_float(g_Radius), 16.0, 256.0);
     if (radius != g_RingRadius)
         BuildRings(radius);
+    new teams[3];
     new standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3];
-    CountOccupants(standing, occupants, radius);
+    CountOccupants(standing, occupants, teams, radius);
     new Float:captureTime = floatmax(0.1, get_pcvar_float(g_CaptureTime));
+    if (!teams[1] || !teams[2])
+    {
+        if (!g_PausedAt)
+        {
+            g_PausedAt = now;
+            g_NextHud = 0.0;
+            for (new point; point < g_ActiveCount; point++)
+            {
+                g_Attacker[point] = 0;
+                g_Progress[point] = 0.0;
+                arrayset(g_NextPlayerAward[point], 0, sizeof g_NextPlayerAward[]);
+            }
+        }
+        if (now >= g_NextHud)
+        {
+            g_NextHud = now + 0.6;
+            ShowPointsHud(standing, captureTime, true);
+        }
+        return;
+    }
+    if (g_PausedAt)
+    {
+        for (new point; point < g_ActiveCount; point++)
+            if (g_NextPassive[point])
+                g_NextPassive[point] += now - g_PausedAt;
+        g_PausedAt = elapsed = 0.0;
+        g_NextHud = 0.0;
+    }
     new playerAward = clamp(get_pcvar_num(g_PlayerAward), 0, 1000);
 
     new captured[3], available[3];
@@ -168,9 +184,10 @@ public UpdatePoints()
     {
         new owner = g_Owner[point];
         if (owner)
-            UpdatePointScore(point, occupants[point][owner], now, playerAward);
+            UpdatePointScore(point, standing[point][3 - owner] ? 0 : occupants[point][owner], now, playerAward);
     }
 
+    incom_teamdm_objective_score(g_Score[1], g_Score[2]);
     if (max(g_Score[1], g_Score[2]) >= goal && g_Score[1] != g_Score[2])
     {
         incom_teamdm_points_win(g_Score[1] > g_Score[2] ? 1 : 2, g_Score[1], g_Score[2]);
@@ -188,7 +205,7 @@ public UpdatePoints()
     if (now >= g_NextHud)
     {
         g_NextHud = now + 0.6;
-        ShowPointsHud(standing, captureTime);
+        ShowPointsHud(standing, captureTime, false);
     }
 }
 
@@ -199,7 +216,7 @@ SelectActivePoints()
     new players;
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || get_member(id, m_iJoiningState) != JOINED)
             continue;
         new team = get_user_team(id);
         if (team == 1 || team == 2)
@@ -238,9 +255,11 @@ SelectActivePoints()
 
 ResetPoints()
 {
+    g_PausedAt = 0.0;
     g_ActiveGoal = 0;
     g_NextHud = 0.0;
     arrayset(g_Score, 0, sizeof g_Score);
+    incom_teamdm_objective_score(0, 0);
     for (new i; i < TEAMDM_POINT_COUNT; i++)
     {
         g_Owner[i] = g_Attacker[i] = 0;
@@ -252,7 +271,7 @@ ResetPoints()
     }
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            ClearSyncHud(id, g_Hud);
+            ClearIncomHud(id, HUD_MODE);
 }
 
 CreatePointLabels()
@@ -312,7 +331,7 @@ AnnounceCaptures(const captured[3])
                 captured[2] ? "Спецназ захватил: " : "", labels[2]);
             // Director HUD stack: transient notice, keeps the regular HUD
             // channels for the permanent blocks.
-            set_dhudmessage(230, 220, 160, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.0);
+            set_dhudmessage(230, 220, 160, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.0, 0.0, 0.0);
         }
         else
         {
@@ -320,7 +339,7 @@ AnnounceCaptures(const captured[3])
                 captured[enemy] ? "Соперник захватил: " : "", labels[enemy],
                 captured[enemy] && captured[team] ? "^n" : "",
                 captured[team] ? "Ваша команда захватила: " : "", labels[team]);
-            set_dhudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, 0.39, 0, 0.0, 2.0, 0.0, 0.0);
+            set_dhudmessage(255, captured[enemy] ? 110 : 220, 100, -1.0, INCOM_MODE_HINT_Y, 0, 0.0, 2.0, 0.0, 0.0);
             // The match announcer owns the airwaves: the jingle is skipped.
             if (!incom_announcer_busy())
                 client_cmd(id, "spk ^"%s^"", captured[enemy] ? LOST_SOUND : CAPTURE_SOUND);
@@ -329,17 +348,20 @@ AnnounceCaptures(const captured[3])
     }
 }
 
-CountOccupants(standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3], Float:radius)
+CountOccupants(standing[TEAMDM_POINT_COUNT][3], occupants[TEAMDM_POINT_COUNT][3], teams[3], Float:radius)
 {
     new Float:origin[3], Float:center[3], Float:x, Float:y, Float:fraction, team;
     new trace = create_tr2();
     for (new id = 1; id <= MaxClients; id++)
     {
-        if (!is_user_alive(id) || is_user_bot(id) || is_user_hltv(id))
+        if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || get_member(id, m_iJoiningState) != JOINED)
             continue;
 
         team = get_user_team(id);
         if (team != 1 && team != 2)
+            continue;
+        teams[team]++;
+        if (!is_user_alive(id))
             continue;
         pev(id, pev_origin, origin);
         for (new point; point < g_ActiveCount; point++)
@@ -463,7 +485,7 @@ RecordPointShares(players, playerCount, points)
         }
 }
 
-ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime)
+ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime, bool:paused)
 {
     new owners[3], points[192], len;
     for (new i; i < g_ActiveCount; i++)
@@ -480,11 +502,12 @@ ShowPointsHud(const standing[TEAMDM_POINT_COUNT][3], Float:captureTime)
             len += formatex(points[len], charsmax(points) - len, "  ");
     }
 
-    set_hudmessage(170, 220, 245, 0.03, 0.14, 0, 0.0, 0.85, 0.0, 0.0, -1);
+    set_hudmessage(170, 220, 245, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.95, 0.0, 0.0, HUD_MODE);
     for (new id = 1; id <= MaxClients; id++)
         if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id))
-            ShowSyncHudMsg(id, g_Hud, "Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s",
-                g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points);
+            show_hudmessage(id, "Захват точек  |  Т %d : %d КТ  |  Цель %d^nТочек: Т %d : %d КТ^n%s%s",
+                g_Score[1], g_Score[2], g_ActiveGoal, owners[1], owners[2], points,
+                paused ? "^nОжидание соперников" : "");
 }
 
 BuildRings(Float:radius)
@@ -570,20 +593,20 @@ public AddPoint(id, flags, command)
 
     if (g_PointCount == MAX_CAPTURE_POINTS)
     {
-        console_print(id, "[Points] Capture point limit reached (%d).", MAX_CAPTURE_POINTS);
+        console_print(id, "[Points] Capture point limit reached (%d). Remove a point with amx_point_remove first.", MAX_CAPTURE_POINTS);
         return PLUGIN_HANDLED;
     }
 
     new Float:origin[3];
     pev(id, pev_origin, origin);
+    if (!TraceTeamDmPointFloor(origin))
+    {
+        console_print(id, "[Points] There is no floor under this position.");
+        return PLUGIN_HANDLED;
+    }
     if (NearPoint(origin) >= 0)
     {
         console_print(id, "[Points] A capture point already exists within %.0f units.", MIN_POINT_DISTANCE);
-        return PLUGIN_HANDLED;
-    }
-    if (!HasFloorUnder(origin))
-    {
-        console_print(id, "[Points] There is no floor under this position.");
         return PLUGIN_HANDLED;
     }
 
@@ -640,20 +663,6 @@ NearPoint(const Float:origin[3], Float:radius = MIN_POINT_DISTANCE)
         if (get_distance_f(origin, g_Point[i]) <= radius)
             return i;
     return -1;
-}
-
-bool:HasFloorUnder(const Float:origin[3])
-{
-    new Float:start[3], Float:end[3], Float:fraction;
-    new trace = create_tr2();
-    start = origin;
-    end = origin;
-    start[2] += 16.0;
-    end[2] -= 64.0;
-    engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, trace);
-    get_tr2(trace, TR_flFraction, fraction);
-    free_tr2(trace);
-    return fraction < 1.0;
 }
 
 // Atomic save: write a temporary file first, then swap it into place.
