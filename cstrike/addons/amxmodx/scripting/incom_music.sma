@@ -150,7 +150,7 @@ public plugin_cfg()
             "amx_incom_music_request_timeout", "60",
             .has_min = true, .min_val = 30.0,
             .has_max = true, .max_val = 180.0,
-            .description = "Максимальное время ожидания между двумя заказами песен"
+            .description = "Интервал после заказа песни до следующего заказа или запуска волны, в секундах"
         ),
         amx_incom_music_request_timeout
     );
@@ -592,7 +592,7 @@ public PollSongRequest()
     if (g_SongRequestCounter <= 0)
     {
         SetSongRequested(false);
-        return;
+        CheckMusicWave();
     }
 }
 
@@ -950,15 +950,14 @@ public CheckMusicWave()
         return;
     }
     new now = get_systime();
-    // The match announcer owns the sound channel: waves start only after it.
-    if (!WaveActive() && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60
-        && !g_MusicPausedByAnnouncer)
+    // Keep an overdue wave pending until the request and announcer have finished.
+    if (!WaveActive() && !IsSongAlreadyRequested() && !g_MusicPausedByAnnouncer
+        && g_WaveTrackCount >= g_WaveSongs && now >= g_WaveLast + minutes * 60)
     {
         g_WaveLast = now;
         g_WaveStep = 0;
         g_WaveLength = g_WaveSongs;
         SelectWaveOrder();
-        SetSongRequested(false);
         StopSound(0);
         client_print(0, print_center, "Начинается «%s»", g_WaveName);
         new announcements = ArraySize(g_WaveAnnouncements);
