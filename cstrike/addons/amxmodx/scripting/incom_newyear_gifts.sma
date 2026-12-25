@@ -6,6 +6,7 @@
 #include <hamsandwich>
 #include <nvault>
 #include <reapi>
+#include <aes_v>
 #include <incom_newyear_gifts>
 #include <incom_currency_admin>
 #include <incom_case_reveal>
@@ -113,8 +114,12 @@ new const INVENTORY_VIEW_NAMES[][] = {"По редкости", "По числу 
 enum
 {
     CONVERT_TOKENS_TO_SNOW,
-    CONVERT_SNOW_TO_TOKENS
+    CONVERT_SNOW_TO_TOKENS,
+    CONVERT_ANEW_TO_TOKENS
 };
+
+#define ANEW_TO_TOKEN_RATE 5
+new const CONVERT_AMOUNTS[] = {1, 5, 10, 25, 50};
 
 new const CASE_EVENTS[][] = {"Новый год", "Кейсы за жетоны"};
 #define CASE_TYPE_PALETTE CASE_TYPE_COUNT
@@ -481,7 +486,8 @@ public FilterGiftHudVoteNatives(const name[], index, trap)
 {
     if (!trap && (equal(name, "is_vote_started") || equal(name, "incom_teamdm_shooting_vote_active")
         || equal(name, "incom_teamdm_ffa_mode") || equal(name, "incom_teamdm_record_mine_blast")
-        || equal(name, "incom_teamdm_match_mode")))
+        || equal(name, "incom_teamdm_match_mode") || equal(name, "aes_get_player_bonus")
+        || equal(name, "aes_set_player_bonus")))
         return PLUGIN_HANDLED;
     return PLUGIN_CONTINUE;
 }
@@ -1966,9 +1972,7 @@ public ShowBalance(id)
 }
 
 // ===== Currency exchange =====
-// Tokens are the permanent currency; seasonal ones (snowflakes today) convert both
-// ways at a per-currency rate. A future seasonal currency plugs in with its own
-// incom_exchange_<name> cvar and two menu rows in ShowConvertMenu.
+// Snowflakes and tokens convert both ways. AES bonuses only convert to tokens.
 
 ExchangeRateHundredth()
 {
@@ -2012,6 +2016,13 @@ public ShowConvertMenu(id)
     ExchangeRateLabel(CONVERT_SNOW_TO_TOKENS, rate, charsmax(rate));
     formatex(label, charsmax(label), "\wСнежинки \y→\w Жетоны \d(%s)", rate);
     menu_additem(menu, label, "1");
+    if (LibraryExists("aes", LibType_Library))
+    {
+        new data[4];
+        num_to_str(CONVERT_ANEW_TO_TOKENS, data, charsmax(data));
+        formatex(label, charsmax(label), "\wANEW \y→\w Жетоны \d(1 ANEW = %d жетонов)", ANEW_TO_TOKEN_RATE);
+        menu_additem(menu, label, data);
+    }
     menu_additem(menu, "\dНазад", "back");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
@@ -2037,6 +2048,8 @@ public SelectConvertDirection(id, menu, item)
 
 ShowConvertAmount(id, direction)
 {
+    if (direction == CONVERT_ANEW_TO_TOKENS)
+        return ShowAnewConvertAmount(id);
     if (direction != CONVERT_TOKENS_TO_SNOW && direction != CONVERT_SNOW_TO_TOKENS)
         return ShowConvertMenu(id);
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
@@ -2054,10 +2067,9 @@ ShowConvertAmount(id, direction)
         formatex(title, charsmax(title), "\yОбмен · Снежинки → Жетоны^n\wСнежинки: \y%d \w| Жетоны: \y%d",
                  balance, tokens);
     new menu = CreateWinterMenu(title, "SelectConvertAmount");
-    new const amounts[] = {1, 5, 10, 25, 50};
-    for (new i; i < sizeof amounts; i++)
+    for (new i; i < sizeof CONVERT_AMOUNTS; i++)
     {
-        new amount = amounts[i], spend, receive, blocked;
+        new amount = CONVERT_AMOUNTS[i], spend, receive, blocked;
         if (direction == CONVERT_TOKENS_TO_SNOW)
         {
             spend = amount;
@@ -2111,6 +2123,42 @@ ShowConvertAmount(id, direction)
     return PLUGIN_HANDLED;
 }
 
+ShowAnewConvertAmount(id)
+{
+    new key[40], title[144], label[104], data[16];
+    if (!LibraryExists("aes", LibType_Library))
+        return ShowConvertMenu(id);
+    if (!GetPlayerKey(id, key, charsmax(key)) || !IsCurrencyAuthKey(key))
+        return ShowBalance(id);
+
+    new bonuses = max(0, aes_get_player_bonus(id)), tokens = incom_tokens_balance(key);
+    new available = AnewExchangeLimit(bonuses, tokens);
+    formatex(title, charsmax(title), "\yОбмен · ANEW → Жетоны^n\wANEW: \y%d \w| Жетоны: \y%d", bonuses, tokens);
+    new menu = CreateWinterMenu(title, "SelectConvertAmount");
+    for (new i; i < sizeof CONVERT_AMOUNTS; i++)
+    {
+        new amount = CONVERT_AMOUNTS[i];
+        formatex(data, charsmax(data), "%d %d", CONVERT_ANEW_TO_TOKENS, amount);
+        formatex(label, charsmax(label), "%s%d ANEW → %d жетонов",
+                 amount <= available ? "\w" : "\d", amount, amount * ANEW_TO_TOKEN_RATE);
+        menu_additem(menu, label, data);
+    }
+    formatex(data, charsmax(data), "%d -1", CONVERT_ANEW_TO_TOKENS);
+    if (available)
+        formatex(label, charsmax(label), "\yВсе возможные \w(%d ANEW → %d жетонов)", available, available * ANEW_TO_TOKEN_RATE);
+    else
+        copy(label, charsmax(label), "\dВсе возможные (обмен недоступен)");
+    menu_additem(menu, label, data);
+    menu_additem(menu, "\dНазад", "back");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+AnewExchangeLimit(bonuses, tokens)
+{
+    return min(max(0, bonuses), max(0, incom_tokens_limit() - tokens) / ANEW_TO_TOKEN_RATE);
+}
+
 public SelectConvertAmount(id, menu, item)
 {
     new data[16], directionText[4], amountText[8], access, callback;
@@ -2126,6 +2174,9 @@ public SelectConvertAmount(id, menu, item)
 
 ExecuteConvert(id, direction, amount)
 {
+    if (direction == CONVERT_ANEW_TO_TOKENS)
+        return ExecuteAnewConvert(id, amount);
+
     new key[40], inventory[GIFT_COLLECTION_SIZE], balance, cases[sizeof CASE_TYPES][CASE_STOCK_MAX + 1];
     if (!GetPlayerKey(id, key, charsmax(key)))
         return ShowBalance(id);
@@ -2189,6 +2240,43 @@ ExecuteConvert(id, direction, amount)
                            spend, receive, balance - spend, incom_tokens_balance(key));
     }
     return ShowConvertAmount(id, direction);
+}
+
+ExecuteAnewConvert(id, amount)
+{
+    new key[40], oldTokens, newTokens;
+    if (!LibraryExists("aes", LibType_Library))
+        return ShowConvertMenu(id);
+    if (!GetPlayerKey(id, key, charsmax(key)) || !IsCurrencyAuthKey(key))
+        return ShowBalance(id);
+
+    new bonuses = aes_get_player_bonus(id);
+    new available = AnewExchangeLimit(bonuses, incom_tokens_balance(key));
+    new spend = amount == -1 ? available : amount;
+    if (spend <= 0 || spend > available)
+    {
+        client_print_color(id, print_team_red, "^4[Конвертация]^1 Не хватает ANEW или места для жетонов.");
+        return ShowAnewConvertAmount(id);
+    }
+    if (aes_set_player_bonus(id, bonuses - spend) != AES_RT_YES)
+    {
+        client_print_color(id, print_team_red, "^4[Конвертация]^1 Не удалось списать ANEW. Попробуй ещё раз.");
+        return ShowAnewConvertAmount(id);
+    }
+
+    new receive = spend * ANEW_TO_TOKEN_RATE;
+    if (!incom_tokens_admin_adjust(key, CURRENCY_ADD, receive, oldTokens, newTokens) || newTokens - oldTokens != receive)
+    {
+        if (aes_set_player_bonus(id, bonuses, .force = true) != AES_RT_YES)
+            log_amx("Could not refund ANEW exchange for %s", key);
+        client_print_color(id, print_team_red, "^4[Конвертация]^1 Не удалось начислить жетоны.");
+        return ShowAnewConvertAmount(id);
+    }
+
+    incom_case_stats_add(id, 0, 0, receive, 0, 0);
+    client_print_color(id, print_team_default, "^4[Конвертация]^1 Обменяно ^3%d ANEW^1 → ^4+%d^1 жетонов. ANEW: ^3%d^1 | Жетоны: ^4%d^1.",
+                       spend, receive, bonuses - spend, newTokens);
+    return ShowAnewConvertAmount(id);
 }
 
 CreateWinterMenu(const title[], const handler[])
