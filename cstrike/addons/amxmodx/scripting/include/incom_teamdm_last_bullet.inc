@@ -20,8 +20,6 @@ EquipLastBulletPlayer(id)
     if (item <= 0)
         return;
 
-    rg_set_iteminfo(item, ItemInfo_iMaxClip, 1);
-    rg_set_iteminfo(item, ItemInfo_iFlags, rg_get_iteminfo(item, ItemInfo_iFlags) | ITEM_FLAG_NOAUTORELOAD);
     set_member(item, m_Weapon_iClip, 1);
     SetLastBulletReserve(id, 0);
     rg_switch_weapon(id, item);
