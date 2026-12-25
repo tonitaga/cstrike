@@ -33,6 +33,8 @@ native bool:is_vote_started();
 new const g_SondRequestTaskId = 20000;
 
 const SONG_QUEUE_LIMIT = 5;
+const SONGS_PER_PAGE = 5;
+new g_CatalogStart[MAX_PLAYERS + 1], g_SongPage[MAX_PLAYERS + 1];
 enum _:SongRequest
 {
     RequestSerial,
@@ -76,7 +78,7 @@ new g_WaveLast, g_WaveStep = -1, g_WaveReadyAt, g_LastAnnouncement = -1;
 new g_WaveOrder[MUSIC_WAVE_MAX_TRACKS];
 new g_WaveTrackCount, g_WaveSongs = MUSIC_WAVE_DEFAULT_TRACKS, g_WaveLength;
 new g_MusicVault = INVALID_HANDLE, g_WaveInterval, g_MusicPrice;
-new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвучка /voice", "Звуки серий"};
+new const SOUND_OPTION_NAMES[INCOM_SOUND_COUNT][] = {"Музыка", "Озвучка /voice", "Звуки серий", "Текущая песня на HUD"};
 const SOUND_DEFAULT_MUTED = 1 << INCOM_SOUND_STREAK;
 new g_SoundMuted[MAX_PLAYERS + 1], bool:g_SoundFromCatalog[MAX_PLAYERS + 1];
 new g_EventMusicOwner[MAX_PLAYERS + 1];
@@ -367,6 +369,8 @@ public OnIniParseEnd(INIParser:handle, bool:halted, any:data)
 public client_connect(playerId)
 {
     g_QueueMenu[playerId] = -1;
+    g_CatalogStart[playerId] = 0;
+    g_SongPage[playerId] = 0;
     g_SoundMuted[playerId] = SOUND_DEFAULT_MUTED;
     g_SoundFromCatalog[playerId] = false;
 }
@@ -696,26 +700,71 @@ CatalogPrice(id)
 
 public ShowCatalogMenu(id)
 {
+    new title[256], label[MAX_STR_LENGTH], data[24], catalogName[96];
+    new menu, price, total, start, end, catalog, pages, first, next, len;
     if (is_user_bot(id) || is_user_hltv(id))
         return PLUGIN_HANDLED;
 
-    new title[160], item[MAX_STR_LENGTH], data[12];
-    new price = CatalogPrice(id);
-    if (is_user_admin(id))
-        copy(title, charsmax(title), "\yМузыка^n\wЗаказ: бесплатно для администратора");
-    else
-        formatex(title, charsmax(title), "\yМузыка^n\wЗаказ: %d ANEW · Баланс: %d", price, max(0, aes_get_player_bonus(id)));
-    new menu = menu_create(title, "SelectCatalog");
-    menu_additem(menu, "Настройки звука", "sound");
-    formatex(item, charsmax(item), "Очередь \y%d/%d", g_QueueCount, SONG_QUEUE_LIMIT);
-    menu_additem(menu, item, "queue");
-    for (new i; i < ArraySize(g_CatalogNames); i++)
-    {
-        ArrayGetString(g_CatalogNames, i, item, charsmax(item));
-        num_to_str(i, data, charsmax(data));
-        menu_additem(menu, item, data);
-    }
+    total = ArraySize(g_CatalogOwners);
+    start = g_CatalogStart[id];
+    end = start;
+    price = CatalogPrice(id);
+    menu = menu_create("INCOM Music", "SelectCatalogSong");
+    menu_setprop(menu, MPROP_PERPAGE, 0);
+    menu_setprop(menu, MPROP_EXIT, MEXIT_FORCE);
     menu_setprop(menu, MPROP_EXITNAME, "Выход");
+
+    if (total)
+    {
+        // Valid songs are appended in catalog order. Empty catalogs have no rows.
+        catalog = ArrayGetCell(g_CatalogOwners, start);
+        while (end < total && ArrayGetCell(g_CatalogOwners, end) == catalog)
+            end++;
+        pages = (end - start + SONGS_PER_PAGE - 1) / SONGS_PER_PAGE;
+        first = start + g_SongPage[id] * SONGS_PER_PAGE;
+        ArrayGetString(g_CatalogNames, catalog, catalogName, charsmax(catalogName));
+        len = formatex(title, charsmax(title), "\y%s \d(%d/%d)^n", catalogName, g_SongPage[id] + 1, pages);
+        if (price)
+            formatex(title[len], charsmax(title) - len, "\wЗаказать за \y%d ANEW \w· Баланс: \y%d", price, max(0, aes_get_player_bonus(id)));
+        else
+            copy(title[len], charsmax(title) - len, "\wЗаказ бесплатно");
+
+        for (new song = first; song < min(first + SONGS_PER_PAGE, end); song++)
+        {
+            ArrayGetString(g_CatalogSongs, song, label, charsmax(label));
+            formatex(data, charsmax(data), "%d %d", song, price);
+            menu_additem(menu, label, data);
+        }
+    }
+    else
+        copy(title, charsmax(title), "\yМузыка^n\dНет доступных песен.");
+
+    menu_setprop(menu, MPROP_TITLE, title);
+    for (new slot = menu_items(menu); slot < SONGS_PER_PAGE; slot++)
+        menu_addblank2(menu);
+
+    if (end - start < total)
+    {
+        next = end == total ? 0 : end;
+        ArrayGetString(g_CatalogNames, ArrayGetCell(g_CatalogOwners, next), catalogName, charsmax(catalogName));
+        formatex(label, charsmax(label), "\yКаталог: \w%s", catalogName);
+        formatex(data, charsmax(data), "catalog %d", next);
+        menu_additem(menu, label, data);
+    }
+    else
+        menu_addblank2(menu);
+    formatex(label, charsmax(label), "Очередь \y%d/%d", g_QueueCount, SONG_QUEUE_LIMIT);
+    menu_additem(menu, label, "queue");
+    menu_additem(menu, "Настройки звука", "sound");
+    if (pages > 1)
+    {
+        next = (g_SongPage[id] + 1) % pages;
+        formatex(data, charsmax(data), "page %d", next);
+        menu_additem(menu, next ? "Дальше" : "На первую страницу", data);
+    }
+    else
+        menu_addblank2(menu);
+
     menu_display(id, menu);
     return PLUGIN_HANDLED;
 }
@@ -735,14 +784,18 @@ public UpdateMusic()
     }
 }
 
+bool:MapVoteUsesMusicHud()
+{
+    return LibraryExists("map_manager_core", LibType_Library) && is_vote_started();
+}
+
 UpdateMusicHud()
 {
     new players[MAX_PLAYERS], count, id, title[96], playing[192];
     new Float:now = get_gametime();
 
     // Map Manager uses channel 4 for its countdown and optional vote results.
-    if (!amx_incom_music_enable || g_MusicPausedByAnnouncer
-        || (LibraryExists("map_manager_core", LibType_Library) && is_vote_started()))
+    if (!amx_incom_music_enable || g_MusicPausedByAnnouncer || MapVoteUsesMusicHud())
         return;
 
     if (IsSongAlreadyRequested())
@@ -760,7 +813,7 @@ UpdateMusicHud()
     for (new i; i < count; i++)
     {
         id = players[i];
-        if (!g_LastMusicFile[id][0] || !SoundEnabled(id, INCOM_SOUND_MUSIC))
+        if (!g_LastMusicFile[id][0] || !SoundEnabled(id, INCOM_SOUND_MUSIC) || !SoundEnabled(id, INCOM_SOUND_MUSIC_HUD))
             continue;
 
         if (playing[0] && equal(g_LastMusicFile[id], g_ActiveTrackPath))
@@ -861,13 +914,14 @@ ShowSoundSettings(id)
         return PLUGIN_HANDLED;
 
     new menu = menu_create("\yНастройки звука", "SelectSoundSetting");
-    new label[80], info[4];
+    new label[80], info[8];
     for (new option; option < INCOM_SOUND_COUNT; option++)
     {
         formatex(label, charsmax(label), "%s: \y%s", SOUND_OPTION_NAMES[option], SoundEnabled(id, option) ? "ВКЛ" : "ВЫКЛ");
         num_to_str(option, info, charsmax(info));
         menu_additem(menu, label, info);
     }
+    menu_additem(menu, "Остановить музыку", "stop");
     menu_additem(menu, "Назад", "back");
     menu_setprop(menu, MPROP_EXITNAME, "Выход");
     menu_display(id, menu);
@@ -889,6 +943,12 @@ public SelectSoundSetting(id, menu, item)
         return PLUGIN_HANDLED;
     }
 
+    if (equal(info, "stop"))
+    {
+        HandleStopSound(id);
+        return ShowSoundSettings(id);
+    }
+
     new auth[40], record[12], option = str_to_num(info);
     get_user_authid(id, auth, charsmax(auth));
     if (g_MusicVault == INVALID_HANDLE || !IsMusicAuth(auth))
@@ -901,16 +961,17 @@ public SelectSoundSetting(id, menu, item)
     nvault_set(g_MusicVault, auth, record);
     if (option == INCOM_SOUND_MUSIC && !SoundEnabled(id, option))
         StopSound(id);
+    if (option == INCOM_SOUND_MUSIC_HUD && !SoundEnabled(id, option) && !MapVoteUsesMusicHud())
+        ClearIncomHud(id, HUD_MUSIC);
     return ShowSoundSettings(id);
 }
 
-public SelectCatalog(id, menu, item)
+public SelectCatalogSong(id, menu, item)
 {
-    new data[12], access;
-    if (item >= 0)
-        menu_item_getinfo(menu, item, access, data, charsmax(data));
+    new data[24], action[12], value[12], access;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data));
     menu_destroy(menu);
-    if (item < 0)
+    if (!valid)
         return PLUGIN_HANDLED;
     if (equal(data, "queue"))
         return ShowSongQueue(id);
@@ -919,49 +980,20 @@ public SelectCatalog(id, menu, item)
         g_SoundFromCatalog[id] = true;
         return ShowSoundSettings(id);
     }
-
-    new catalog = str_to_num(data), title[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
-    ArrayGetString(g_CatalogNames, catalog, title, charsmax(title));
-    menu = menu_create(title, "SelectCatalogSong");
-    for (new i; i < ArraySize(g_CatalogOwners); i++)
-        if (ArrayGetCell(g_CatalogOwners, i) == catalog)
-        {
-            ArrayGetString(g_CatalogSongs, i, song, charsmax(song));
-            num_to_str(i, data, charsmax(data));
-            menu_additem(menu, song, data);
-        }
-    if (!menu_items(menu))
+    if (parse(data, action, charsmax(action), value, charsmax(value)) != 2)
+        return PLUGIN_HANDLED;
+    if (equal(action, "catalog"))
     {
-        menu_destroy(menu);
-        client_print_color(id, print_team_default, "^4[Музыка]^1 В каталоге пока нет доступных песен.");
+        g_CatalogStart[id] = str_to_num(value);
+        g_SongPage[id] = 0;
         return ShowCatalogMenu(id);
     }
-    menu_additem(menu, "К каталогам", "back");
-    menu_setprop(menu, MPROP_EXITNAME, "Выход");
-    menu_display(id, menu);
-    return PLUGIN_HANDLED;
-}
-
-public SelectCatalogSong(id, menu, item)
-{
-    new data[12], access;
-    if (item >= 0)
-        menu_item_getinfo(menu, item, access, data, charsmax(data));
-    menu_destroy(menu);
-    if (item < 0)
-        return PLUGIN_HANDLED;
-    if (equal(data, "back"))
+    if (equal(action, "page"))
+    {
+        g_SongPage[id] = str_to_num(value);
         return ShowCatalogMenu(id);
-
-    new title[MAX_STR_LENGTH + 48], song[MAX_STR_LENGTH];
-    ArrayGetString(g_CatalogSongs, str_to_num(data), song, charsmax(song));
-    formatex(title, charsmax(title), "\y%s^n\wПри запуске: %d ANEW", song, CatalogPrice(id));
-    menu = menu_create(title, "ConfirmCatalogSong");
-    menu_additem(menu, "Поставить", data);
-    menu_additem(menu, "К каталогам", "back");
-    menu_setprop(menu, MPROP_EXITNAME, "Отмена");
-    menu_display(id, menu);
-    return PLUGIN_HANDLED;
+    }
+    return RequestCatalogSong(id, str_to_num(action), str_to_num(value));
 }
 
 bool:CanRequestSong(id, const auth[])
@@ -991,26 +1023,21 @@ bool:CanRequestSong(id, const auth[])
     return false;
 }
 
-public ConfirmCatalogSong(id, menu, item)
+RequestCatalogSong(id, songId, price)
 {
-    new data[12], access, price, auth[40], songId;
-    if (item >= 0)
-        menu_item_getinfo(menu, item, access, data, charsmax(data));
-    menu_destroy(menu);
-    if (item < 0)
-        return PLUGIN_HANDLED;
-    if (equal(data, "back"))
+    new auth[40];
+    if (price != CatalogPrice(id))
+    {
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Цена изменилась. Выберите песню ещё раз.");
         return ShowCatalogMenu(id);
-
+    }
     get_user_authid(id, auth, charsmax(auth));
     if (!CanRequestSong(id, auth))
         return ShowCatalogMenu(id);
 
-    price = CatalogPrice(id);
     if (!CheckSongPayment(id, price, false))
         return ShowCatalogMenu(id);
 
-    songId = str_to_num(data);
     g_SongQueue[g_QueueCount][RequestSerial] = ++g_RequestSerial;
     g_SongQueue[g_QueueCount][RequestPlayer] = id;
     g_SongQueue[g_QueueCount][RequestSong] = songId;
