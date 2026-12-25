@@ -87,7 +87,7 @@ public NativeMusicWaveActive(plugin, params)
 
 public NativePlayEventMusic(plugin, params)
 {
-    if (WaveActive())
+    if (WaveActive() || IsSongAlreadyRequested())
         return 0;
 
     new sound[MAX_STR_LENGTH];
