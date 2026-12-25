@@ -28,12 +28,13 @@ new const g_SondRequestTaskId = 20000;
 const SONG_QUEUE_LIMIT = 5;
 enum _:SongRequest
 {
+    RequestSerial,
     RequestPlayer,
     RequestSong,
     RequestPrice,
     RequestAuth[40]
 };
-new g_SongQueue[SONG_QUEUE_LIMIT][SongRequest], g_QueueCount;
+new g_SongQueue[SONG_QUEUE_LIMIT][SongRequest], g_QueueCount, g_RequestSerial;
 
 // Идентификаторы секций
 enum Sections {
@@ -677,9 +678,10 @@ public ShowCatalogMenu(id)
         copy(title, charsmax(title), "\yМузыка^n\wЗаказ: бесплатно для администратора");
     else
         formatex(title, charsmax(title), "\yМузыка^n\wЗаказ: %d ANEW · Баланс: %d", price, max(0, aes_get_player_bonus(id)));
-    format(title, charsmax(title), "%s^n\wВ очереди: \y%d/%d", title, g_QueueCount, SONG_QUEUE_LIMIT);
     new menu = menu_create(title, "SelectCatalog");
     menu_additem(menu, "Настройки звука", "sound");
+    formatex(item, charsmax(item), "Очередь \y%d/%d", g_QueueCount, SONG_QUEUE_LIMIT);
+    menu_additem(menu, item, "queue");
     for (new i; i < ArraySize(g_CatalogNames); i++)
     {
         ArrayGetString(g_CatalogNames, i, item, charsmax(item));
@@ -689,6 +691,61 @@ public ShowCatalogMenu(id)
     menu_setprop(menu, MPROP_EXITNAME, "Выход");
     menu_display(id, menu);
     return PLUGIN_HANDLED;
+}
+
+ShowSongQueue(id)
+{
+    new title[860], song[97], playerName[32], cancelData[12], menu, len, owner;
+    len = formatex(title, charsmax(title), "\yОчередь песен \w(%d/%d)^n", g_QueueCount, SONG_QUEUE_LIMIT);
+    if (!g_QueueCount)
+        add(title, charsmax(title), "^n\dОчередь пуста.^n");
+
+    for (new i; i < g_QueueCount; i++)
+    {
+        owner = g_SongQueue[i][RequestPlayer];
+        get_user_name(owner, playerName, charsmax(playerName));
+        replace_all(playerName, charsmax(playerName), "\", "/");
+        ArrayGetString(g_CatalogSongs, g_SongQueue[i][RequestSong], song, charsmax(song));
+        len += formatex(title[len], charsmax(title) - len, "^n\y%d. \w%s^n    \dЗаказал: %s%s^n",
+            i + 1, song, owner == id ? "\y" : "\d", playerName);
+        if (owner == id)
+            num_to_str(g_SongQueue[i][RequestSerial], cancelData, charsmax(cancelData));
+    }
+
+    menu = menu_create(title, "SelectSongQueue");
+    if (cancelData[0])
+        menu_additem(menu, "Убрать свою песню", cancelData);
+    menu_additem(menu, "Обновить", "refresh");
+    menu_additem(menu, "Назад", "back");
+    menu_setprop(menu, MPROP_EXITNAME, "Выход");
+    menu_display(id, menu);
+    return PLUGIN_HANDLED;
+}
+
+public SelectSongQueue(id, menu, item)
+{
+    new data[12], access, serial;
+    new bool:valid = item >= 0 && menu_item_getinfo(menu, item, access, data, charsmax(data));
+    menu_destroy(menu);
+    if (!valid)
+        return PLUGIN_HANDLED;
+    if (equal(data, "back"))
+        return ShowCatalogMenu(id);
+    if (equal(data, "refresh"))
+        return ShowSongQueue(id);
+
+    // The queue may have advanced while this menu was open.
+    serial = str_to_num(data);
+    for (new i; i < g_QueueCount; i++)
+    {
+        if (g_SongQueue[i][RequestPlayer] != id || g_SongQueue[i][RequestSerial] != serial)
+            continue;
+        RemoveSongRequest(i);
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Вы убрали свою песню из очереди.");
+        return ShowSongQueue(id);
+    }
+    client_print_color(id, print_team_default, "^4[Музыка]^1 Этой песни уже нет в очереди.");
+    return ShowSongQueue(id);
 }
 
 public OpenSoundSettings(id)
@@ -754,6 +811,8 @@ public SelectCatalog(id, menu, item)
     menu_destroy(menu);
     if (item < 0)
         return PLUGIN_HANDLED;
+    if (equal(data, "queue"))
+        return ShowSongQueue(id);
     if (equal(data, "sound"))
     {
         g_SoundFromCatalog[id] = true;
@@ -851,6 +910,7 @@ public ConfirmCatalogSong(id, menu, item)
         return ShowCatalogMenu(id);
 
     songId = str_to_num(data);
+    g_SongQueue[g_QueueCount][RequestSerial] = ++g_RequestSerial;
     g_SongQueue[g_QueueCount][RequestPlayer] = id;
     g_SongQueue[g_QueueCount][RequestSong] = songId;
     g_SongQueue[g_QueueCount][RequestPrice] = price;
