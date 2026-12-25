@@ -25,6 +25,16 @@ new g_SongRequestCounter = 0;
 
 new const g_SondRequestTaskId = 20000;
 
+const SONG_QUEUE_LIMIT = 5;
+enum _:SongRequest
+{
+    RequestPlayer,
+    RequestSong,
+    RequestPrice,
+    RequestAuth[40]
+};
+new g_SongQueue[SONG_QUEUE_LIMIT][SongRequest], g_QueueCount;
+
 // Идентификаторы секций
 enum Sections {
     MUSIC_NONE_SECTION,
@@ -150,7 +160,7 @@ public plugin_cfg()
             "amx_incom_music_request_timeout", "60",
             .has_min = true, .min_val = 30.0,
             .has_max = true, .max_val = 180.0,
-            .description = "Интервал после заказа песни до следующего заказа или запуска волны, в секундах"
+            .description = "Время воспроизведения заказа до следующей песни или волны, в секундах"
         ),
         amx_incom_music_request_timeout
     );
@@ -177,7 +187,7 @@ public plugin_cfg()
         log_amx("Unable to open music vault");
     else
         LoadWave();
-    set_task(1.0, "CheckMusicWave", .flags = "b");
+    set_task(1.0, "CheckMusicSchedule", .flags = "b");
 }
 
 public plugin_precache()
@@ -363,6 +373,12 @@ public client_authorized(playerId, const authId[])
 
 public client_disconnected(playerId)
 {
+    for (new i; i < g_QueueCount; i++)
+        if (g_SongQueue[i][RequestPlayer] == playerId)
+        {
+            RemoveSongRequest(i);
+            break;
+        }
     StopSound(playerId);
 }
 
@@ -516,8 +532,8 @@ public HandleStopSound(playerId)
         }
 
         SetSongRequested(false);
-
         client_print_color(playerId, print_team_default, "^4[Музыка]^1 Воспроизведение остановлено.");
+        CheckMusicSchedule();
     }
     else
     {
@@ -592,7 +608,7 @@ public PollSongRequest()
     if (g_SongRequestCounter <= 0)
     {
         SetSongRequested(false);
-        CheckMusicWave();
+        CheckMusicSchedule();
     }
 }
 
@@ -661,6 +677,7 @@ public ShowCatalogMenu(id)
         copy(title, charsmax(title), "\yМузыка^n\wЗаказ: бесплатно для администратора");
     else
         formatex(title, charsmax(title), "\yМузыка^n\wЗаказ: %d ANEW · Баланс: %d", price, max(0, aes_get_player_bonus(id)));
+    format(title, charsmax(title), "%s^n\wВ очереди: \y%d/%d", title, g_QueueCount, SONG_QUEUE_LIMIT);
     new menu = menu_create(title, "SelectCatalog");
     menu_additem(menu, "Настройки звука", "sound");
     for (new i; i < ArraySize(g_CatalogNames); i++)
@@ -778,7 +795,7 @@ public SelectCatalogSong(id, menu, item)
 
     new title[MAX_STR_LENGTH + 48], song[MAX_STR_LENGTH];
     ArrayGetString(g_CatalogSongs, str_to_num(data), song, charsmax(song));
-    formatex(title, charsmax(title), "\y%s^n\wПоставить для сервера за %d ANEW?", song, CatalogPrice(id));
+    formatex(title, charsmax(title), "\y%s^n\wПри запуске: %d ANEW", song, CatalogPrice(id));
     menu = menu_create(title, "ConfirmCatalogSong");
     menu_additem(menu, "Поставить", data);
     menu_additem(menu, "К каталогам", "back");
@@ -787,9 +804,36 @@ public SelectCatalogSong(id, menu, item)
     return PLUGIN_HANDLED;
 }
 
+bool:CanRequestSong(id, const auth[])
+{
+    if (!amx_incom_music_enable)
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Музыка на сервере отключена.");
+    else if (!amx_incom_music_request_enable)
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Заказы песен на сервере отключены.");
+    else if (WaveActive())
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Сейчас идёт ^3музыкальная волна^1. Заказать песню можно после её окончания.");
+    else
+    {
+        for (new i; i < g_QueueCount; i++)
+            if (g_SongQueue[i][RequestPlayer] == id || (IsMusicAuth(auth) && equal(g_SongQueue[i][RequestAuth], auth)))
+            {
+                client_print_color(id, print_team_default, "^4[Музыка]^1 Ваша песня уже в очереди. Место ^3%d^1.", i + 1);
+                return false;
+            }
+        if (g_QueueCount >= SONG_QUEUE_LIMIT)
+        {
+            client_print_color(id, print_team_default, "^4[Музыка]^1 Все ^3%d^1 мест в очереди заняты. Попробуйте позже.", SONG_QUEUE_LIMIT);
+            return false;
+        }
+        return true;
+    }
+
+    return false;
+}
+
 public ConfirmCatalogSong(id, menu, item)
 {
-    new data[12], access;
+    new data[12], access, price, auth[40], songId;
     if (item >= 0)
         menu_item_getinfo(menu, item, access, data, charsmax(data));
     menu_destroy(menu);
@@ -798,31 +842,77 @@ public ConfirmCatalogSong(id, menu, item)
     if (equal(data, "back"))
         return ShowCatalogMenu(id);
 
-    if (!amx_incom_music_enable || !amx_incom_music_request_enable || WaveActive()
-        || IsSongAlreadyRequested())
-    {
-        client_print_color(id, print_team_default, "^4[Музыка]^1 Сейчас заказать песню нельзя.");
+    get_user_authid(id, auth, charsmax(auth));
+    if (!CanRequestSong(id, auth))
         return ShowCatalogMenu(id);
-    }
-    new price = CatalogPrice(id);
-    if (price > 0)
-    {
-        new points = aes_get_player_bonus(id);
-        if (points < price || aes_set_player_bonus(id, points - price) != AES_RT_YES)
-        {
-            client_print_color(id, print_team_default, "^4[Музыка]^1 Нужно ^3%d ANEW^1. Очки не списаны.", price);
-            return ShowCatalogMenu(id);
-        }
-    }
 
-    new songId = str_to_num(data), path[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
-    ArrayGetString(g_CatalogPaths, songId, path, charsmax(path));
-    ArrayGetString(g_CatalogSongs, songId, song, charsmax(song));
-    SetSongRequested(true);
-    StopSound(0);
-    PlayMusicFile(0, path);
-    client_print_color(id, print_team_default, "^4[Музыка]^1 Вы заказали «%s».", song);
+    price = CatalogPrice(id);
+    if (!CheckSongPayment(id, price, false))
+        return ShowCatalogMenu(id);
+
+    songId = str_to_num(data);
+    g_SongQueue[g_QueueCount][RequestPlayer] = id;
+    g_SongQueue[g_QueueCount][RequestSong] = songId;
+    g_SongQueue[g_QueueCount][RequestPrice] = price;
+    copy(g_SongQueue[g_QueueCount][RequestAuth], charsmax(auth), auth);
+    g_QueueCount++;
+    CheckMusicSchedule();
+    if (g_QueueCount && g_SongQueue[g_QueueCount - 1][RequestPlayer] == id)
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Песня добавлена в очередь. Ваше место ^3%d^1.", g_QueueCount);
     return PLUGIN_HANDLED;
+}
+
+bool:CheckSongPayment(id, price, bool:charge)
+{
+    new points;
+    if (!price)
+        return true;
+    points = aes_get_player_bonus(id);
+    if (points < 0)
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Баланс ANEW пока недоступен. Попробуйте позже.");
+    else if (points < price)
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Не хватает ANEW. Нужно ^3%d^1, у вас ^3%d^1.", price, points);
+    else if (charge && aes_set_player_bonus(id, points - price) != AES_RT_YES)
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Не удалось списать ANEW. Попробуйте позже.");
+    else
+        return true;
+    return false;
+}
+
+RemoveSongRequest(index)
+{
+    g_QueueCount--;
+    for (new i = index; i < g_QueueCount; i++)
+        g_SongQueue[i] = g_SongQueue[i + 1];
+}
+
+public CheckMusicSchedule()
+{
+    new id, songId, price, path[MAX_STR_LENGTH], song[MAX_STR_LENGTH];
+
+    // A due wave takes the next slot before any waiting song.
+    CheckMusicWave();
+    if (!amx_incom_music_enable || !amx_incom_music_request_enable || g_MusicPausedByAnnouncer
+        || IsSongAlreadyRequested() || WaveActive())
+        return;
+
+    while (g_QueueCount)
+    {
+        id = g_SongQueue[0][RequestPlayer];
+        songId = g_SongQueue[0][RequestSong];
+        price = g_SongQueue[0][RequestPrice];
+        RemoveSongRequest(0);
+        if (!is_user_connected(id) || !CheckSongPayment(id, price, true))
+            continue;
+
+        ArrayGetString(g_CatalogPaths, songId, path, charsmax(path));
+        ArrayGetString(g_CatalogSongs, songId, song, charsmax(song));
+        SetSongRequested(true);
+        StopSound(0);
+        PlayMusicFile(0, path);
+        client_print_color(id, print_team_default, "^4[Музыка]^1 Сейчас играет ваша песня «%s».", song);
+        break;
+    }
 }
 
 LoadWave()
@@ -932,7 +1022,7 @@ bool:WaveActive()
     return g_WaveStep >= 0 || task_exists(MUSIC_WAVE_AUDIO_TASK) || get_systime() < g_WaveReadyAt;
 }
 
-public CheckMusicWave()
+CheckMusicWave()
 {
     new minutes = clamp(get_pcvar_num(g_WaveInterval), 0, 1440);
     if (g_MusicVault == INVALID_HANDLE)
