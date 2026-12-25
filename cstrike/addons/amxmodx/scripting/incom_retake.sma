@@ -69,12 +69,29 @@ new const ROUND_CVARS[][] =
     "mp_plant_c4_anywhere", "mp_give_player_c4", "mp_roundtime"
 };
 new const ROUND_VALUES[][] = {"0", "0", "0", "0", "0", "0", "0", "35", "0", "0", "0"};
-new const LOADOUT_WEAPONS[][] =
+enum _:LoadoutWeapon
 {
-    "weapon_m4a1", "weapon_ak47", "weapon_awp", "weapon_scout",
-    "weapon_galil", "weapon_famas", "weapon_ump45", "weapon_mp5navy"
+    WEAPON_CLASSNAME[20],
+    WEAPON_LABEL[12],
+    bool:IS_SMG
 };
-new const LOADOUT_LABELS[][] = {"M4A1", "AK-47", "AWP", "Scout", "Galil", "FAMAS", "UMP45", "MP5"};
+new const LOADOUT_WEAPONS[][LoadoutWeapon] =
+{
+    {"weapon_m4a1", "M4A1", false},
+    {"weapon_ak47", "AK-47", false},
+    {"weapon_scout", "Scout", false},
+    {"weapon_galil", "Galil", false},
+    {"weapon_famas", "FAMAS", false},
+    {"weapon_ump45", "UMP45", true},
+    {"weapon_mp5navy", "MP5", true},
+    {"weapon_mac10", "MAC-10", true},
+    {"weapon_tmp", "TMP", true},
+    {"weapon_p90", "P90", true},
+    {"weapon_awp", "AWP", false}
+};
+const AWP_INDEX = sizeof LOADOUT_WEAPONS - 1;
+new g_SmgChance, g_AwpChance;
+new bool:g_SmgRound;
 
 new g_State, g_Site, g_Goal, g_Wins[2], g_TSquad, g_RoundNumber, g_Hud, g_ResultForward, g_StartedForward;
 new g_VoteSeconds, g_VoteDelay, g_MinPlayers, g_C4Seconds, g_TeamDM, g_PistolInterval, g_BombDropMsg;
@@ -144,6 +161,8 @@ public plugin_init()
 
     g_C4Seconds = register_cvar("incom_retake_c4_seconds", "35");
     g_PistolInterval = register_cvar("incom_retake_pistol_interval", "5");
+    g_SmgChance = register_cvar("incom_retake_smg_chance", "25");
+    g_AwpChance = register_cvar("incom_retake_awp_chance", "10");
     g_MinPlayers = register_cvar("amx_incom_teamdm_vote_min_players", "4");
     g_VoteDelay = register_cvar("incom_retake_vote_delay", "30");
     g_VoteSeconds = register_cvar("incom_retake_vote_seconds", "10");
@@ -1134,6 +1153,7 @@ public AfterRestart()
     g_RoundNumber++;
     new interval = get_pcvar_num(g_PistolInterval);
     g_PistolRound = interval > 0 && g_RoundNumber % interval == 0;
+    g_SmgRound = !g_PistolRound && random_num(1, 100) <= get_pcvar_num(g_SmgChance);
 
     EquipSide(tPlayers, tCount, TEAM_TERRORIST);
     EquipSide(ctPlayers, ctCount, TEAM_CT);
@@ -1167,23 +1187,28 @@ public BeginRoundPreparation()
 
 DrawLoadoutOffer(id)
 {
-    new pool[sizeof LOADOUT_WEAPONS];
-    for (new i; i < sizeof pool; i++)
-        pool[i] = i;
+    new pool[sizeof LOADOUT_WEAPONS], count, index, menu[256], len;
+    for (new i; i < AWP_INDEX; i++)
+        if (LOADOUT_WEAPONS[i][IS_SMG] == g_SmgRound)
+            pool[count++] = i;
     for (new i; i < LOADOUT_CHOICES; i++)
     {
-        new index = random_num(i, sizeof pool - 1);
+        index = random_num(i, count - 1);
         g_LoadoutOffers[id][i] = pool[index];
         pool[index] = pool[i];
     }
+    // Roll for a visible slot so the pool size cannot dilute the configured chance.
+    if (!g_SmgRound && random_num(1, 100) <= get_pcvar_num(g_AwpChance))
+        g_LoadoutOffers[id][random(LOADOUT_CHOICES)] = AWP_INDEX;
 
     g_LoadoutPending[id] = true;
     if (!is_user_bot(id))
     {
-        new menu[256], len = formatex(menu, charsmax(menu), "\yПерехват \w| Выбери комплект за 5 секунд^n");
+        len = formatex(menu, charsmax(menu), "\yПерехват \w| Выбери %s за 5 секунд^n",
+            g_SmgRound ? "ПП" : "комплект");
         for (new i; i < LOADOUT_CHOICES; i++)
-            len += formatex(menu[len], charsmax(menu) - len, "^n\w%d. %s + Deagle",
-                i + 1, LOADOUT_LABELS[g_LoadoutOffers[id][i]]);
+            len += formatex(menu[len], charsmax(menu) - len, "^n\w%d. %s%s",
+                i + 1, LOADOUT_WEAPONS[g_LoadoutOffers[id][i]][WEAPON_LABEL], g_SmgRound ? "" : " + Deagle");
         show_menu(id, (1 << LOADOUT_CHOICES) - 1, menu, floatround(LOADOUT_SECONDS), LOADOUT_MENU);
     }
 }
@@ -1210,8 +1235,9 @@ bool:HasPendingLoadouts()
 
 GiveLoadout(id, choice)
 {
-    GiveWeapon(id, LOADOUT_WEAPONS[g_LoadoutOffers[id][choice]]);
-    GiveWeapon(id, "weapon_deagle");
+    GiveWeapon(id, LOADOUT_WEAPONS[g_LoadoutOffers[id][choice]][WEAPON_CLASSNAME]);
+    if (!g_SmgRound)
+        GiveWeapon(id, "weapon_deagle");
     CloseLoadout(id);
 }
 
@@ -1481,7 +1507,8 @@ ShowMatchHud()
 
     set_hudmessage(235, 231, 210, -1.0, INCOM_MODE_HUD_Y, 0, 0.0, 0.3, 0.0, 0.0);
     ShowSyncHudMsg(0, g_Hud, "Перехват%s | Плент %c | %s^nСостав 1 (%s)  %d:%d  Состав 2 (%s) | До %d",
-        g_PistolRound ? " • Пистолетный раунд" : "", 'A' + g_Site, status, g_TSquad == 0 ? "T" : "CT", g_Wins[0], g_Wins[1],
+        g_PistolRound ? " • Пистолетный раунд" : (g_SmgRound ? " • ПП-раунд" : ""),
+        'A' + g_Site, status, g_TSquad == 0 ? "T" : "CT", g_Wins[0], g_Wins[1],
         g_TSquad == 0 ? "CT" : "T", g_Goal);
 }
 
